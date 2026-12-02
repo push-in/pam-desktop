@@ -1386,10 +1386,14 @@ static void drain(pd_trace *trace) {
     pd_trace_clear(trace);
 }
 
+#include "presenters.inc"
+
 static void scene_script(char **lines, size_t count) {
     pd_scene scene;
     pd_trace trace;
+    pstate presenters;
     pd_scene_init(&scene);
+    p_init(&presenters);
     pd_trace_init(&trace);
     pam_desktop_backend backend = pd_trace_backend(&trace);
     size_t i = 0;
@@ -1559,12 +1563,14 @@ static void scene_script(char **lines, size_t count) {
         } else if (strcmp(op, "environment") == 0) {
             scene.environment.scale = t_f32(&t);
             scene.environment.font_scale = t_f32(&t);
+        } else if (presenter_op(&presenters, &scene, op, &t)) {
         } else {
             fprintf(stderr, "bad scene op %s\n", op);
             exit(2);
         }
         drain(&trace);
     }
+    p_free(&presenters);
     pd_scene_free(&scene);
     pd_trace_free(&trace);
 }

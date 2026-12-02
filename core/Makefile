@@ -26,6 +26,7 @@ SAN_OBJECTS = $(patsubst src/%.c,$(BUILD)/san/%.o,$(SOURCES))
 HEADERS = $(wildcard include/*.h) src/unicode_tables.inc
 TEST_SOURCES = $(wildcard tests/unit/*.c)
 PARITY_SOURCES = tests/parity/driver.c tests/parity/trace.c
+PARITY_INCLUDES = tests/parity/presenters.inc
 
 all: $(BUILD)/libpam_desktop_core.a
 
@@ -40,16 +41,16 @@ $(BUILD)/san/%.o: src/%.c $(HEADERS)
 $(BUILD)/libpam_desktop_core.a: $(OBJECTS)
 	$(AR) rcs $@ $^
 
-$(BUILD)/unit_tests: $(TEST_SOURCES) $(OBJECTS) tests/parity/trace.c
+$(BUILD)/unit_tests: $(TEST_SOURCES) $(OBJECTS) tests/parity/trace.c $(HEADERS)
 	$(CC) $(CFLAGS_BASE) $(CFLAGS) -Itests -o $@ $(TEST_SOURCES) tests/parity/trace.c $(OBJECTS) -lm -lpthread
 
-$(BUILD)/unit_tests_san: $(TEST_SOURCES) $(SAN_OBJECTS) tests/parity/trace.c
+$(BUILD)/unit_tests_san: $(TEST_SOURCES) $(SAN_OBJECTS) tests/parity/trace.c $(HEADERS)
 	$(CC) $(CFLAGS_BASE) -O1 -g $(SAN) -Itests -o $@ $(TEST_SOURCES) tests/parity/trace.c $(SAN_OBJECTS) -lm -lpthread
 
-$(BUILD)/parity_driver: $(PARITY_SOURCES) $(OBJECTS)
+$(BUILD)/parity_driver: $(PARITY_SOURCES) $(PARITY_INCLUDES) $(OBJECTS)
 	$(CC) $(CFLAGS_BASE) $(CFLAGS) -Itests -o $@ $(PARITY_SOURCES) $(OBJECTS) -lm -lpthread
 
-$(BUILD)/parity_driver_san: $(PARITY_SOURCES) $(SAN_OBJECTS)
+$(BUILD)/parity_driver_san: $(PARITY_SOURCES) $(PARITY_INCLUDES) $(SAN_OBJECTS)
 	$(CC) $(CFLAGS_BASE) -O1 -g $(SAN) -Itests -o $@ $(PARITY_SOURCES) $(SAN_OBJECTS) -lm -lpthread
 
 test: $(BUILD)/unit_tests
@@ -59,6 +60,8 @@ asan: $(BUILD)/unit_tests_san $(BUILD)/parity_driver_san
 	ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 $(BUILD)/unit_tests_san
 	python3 tests/parity/gen_cases.py include/pd_keys.h 7 3000 > $(BUILD)/asan_cases.txt
 	ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 $(BUILD)/parity_driver_san < $(BUILD)/asan_cases.txt > $(BUILD)/asan_out.txt
+	python3 tests/parity/gen_presenter_cases.py include/pd_keys.h 7 150 > $(BUILD)/asan_presenter_cases.txt
+	ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 $(BUILD)/parity_driver_san < $(BUILD)/asan_presenter_cases.txt > $(BUILD)/asan_presenter_out.txt
 	@echo "parity driver under ASan/UBSan: clean"
 
 parity: $(BUILD)/parity_driver $(BUILD)/parity_driver_san
