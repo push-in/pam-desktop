@@ -30,6 +30,8 @@ int pgtk_test_failures;
     X(view_flattening_skips_what_earlier_siblings_paint)           \
     X(view_backdrop_matrix_rounds_to_the_skia_blend)               \
     X(view_translucent_fills_composite_like_skia)                  \
+    X(share_the_menu_follows_what_is_shared)                       \
+    X(system_reads_the_color_scheme_whatever_its_nesting)          \
     PGTK_MORE_TESTS(X)
 
 #define GTK_TESTS(X) PGTK_MORE_GTK_TESTS(X)

@@ -75,6 +75,20 @@ char *pgtk_trim_dup(const char *text);
    2.72 (no g_timeout_add_once). */
 guint pgtk_timeout_once(guint ms, void (*function)(gpointer data), gpointer data);
 guint pgtk_idle_once(gint priority, void (*function)(gpointer data), gpointer data);
+/* With `destroy` called on `data` after the run (or when removed unrun). */
+guint pgtk_timeout_once_full(guint ms, void (*function)(gpointer data), gpointer data, GDestroyNotify destroy);
+guint pgtk_idle_once_full(gint priority, void (*function)(gpointer data), gpointer data, GDestroyNotify destroy);
+
+/* ---- events -------------------------------------------------------------- */
+
+static inline void pgtk_push(pam_desktop_event_queue *queue, const pam_desktop_backend_event *event)
+{
+    pam_desktop_event_queue_push(queue, event);
+}
+/* `emit`: pushes a copy of `event` from an idle source of `priority`. */
+void pgtk_push_later(pam_desktop_event_queue *queue, const pam_desktop_backend_event *event, gint priority);
+pam_desktop_backend_event *pgtk_event_copy(const pam_desktop_backend_event *event);
+void pgtk_event_free(pam_desktop_backend_event *event);
 
 /* ---- fonts.rs ------------------------------------------------------------ */
 
@@ -348,5 +362,65 @@ bool pgtk_raster_append(GtkWidget *widget, GtkSnapshot *snapshot, PangoLayout *l
                         const GdkRGBA *color, double origin_x, double origin_y, double phase,
                         int scale);
 void pgtk_raster_clear(void);
+
+/* ---- input.rs ------------------------------------------------------------ */
+
+typedef struct PgtkInputHost PgtkInputHost;
+uint32_t pgtk_char_to_utf16(const char *text, uint32_t chars);
+uint32_t pgtk_utf16_to_char(const char *text, uint32_t offset);
+PgtkInputHost *pgtk_input_host_new(pam_desktop_node_id id, bool multiline, PamView *container,
+                                   pam_desktop_event_queue *events);
+void pgtk_input_host_free(PgtkInputHost *host);
+GtkWidget *pgtk_input_host_focus_target(PgtkInputHost *host);
+void pgtk_input_host_layout(PgtkInputHost *host, pam_desktop_size size, PamView *container);
+void pgtk_input_host_configure(PgtkInputHost *host, const pam_desktop_input_config *config, PamView *container);
+void pgtk_input_host_set_text(PgtkInputHost *host, const char *value, bool has_selection, uint32_t start,
+                              uint32_t end);
+void pgtk_input_host_set_selection(PgtkInputHost *host, uint32_t start, uint32_t end);
+void pgtk_input_host_destroy(PgtkInputHost *host);
+void pgtk_input_show_placeholder(PamView *container, const pam_desktop_input_config *config, bool empty);
+
+/* ---- system.rs ----------------------------------------------------------- */
+
+bool pgtk_unwrap_number(GVariant *value, uint32_t *out);
+int8_t pgtk_scheme_is_dark(uint32_t scheme);
+bool pgtk_prefers_dark(bool forced);
+float pgtk_font_scale(void);
+bool pgtk_reduced_motion(void);
+typedef struct PgtkSystemWatch PgtkSystemWatch;
+PgtkSystemWatch *pgtk_system_watch_new(pam_desktop_event_queue *events);
+void pgtk_system_watch_free(PgtkSystemWatch *watch);
+
+/* ---- shell.rs ------------------------------------------------------------ */
+
+char *pgtk_accelerator_string(const pam_desktop_accelerator *accelerator);
+typedef struct PgtkShell PgtkShell;
+/* `id` NULL: dismissed. */
+typedef void (*PgtkMenuChosen)(void *data, const char *id);
+typedef void (*PgtkPathsDone)(void *data, const char *const *paths, size_t count);
+typedef void (*PgtkStateChanged)(void *data, pam_desktop_window_state state);
+PgtkShell *pgtk_shell_new(GtkApplication *application, pam_desktop_event_queue *events);
+void pgtk_shell_free(PgtkShell *shell);
+void pgtk_shell_set_menu_bar(PgtkShell *shell, const pam_desktop_menu_node *menu, size_t count, GtkWindow *window,
+                             pam_desktop_window_id main);
+void pgtk_shell_popup_menu(PgtkShell *shell, PamView *host, pam_desktop_point position,
+                           const pam_desktop_menu_node *menu, size_t count, PgtkMenuChosen done, void *data,
+                           GDestroyNotify destroy);
+void pgtk_shell_pick_files(PgtkShell *shell, GtkWindow *parent, const pam_desktop_file_dialog_config *config,
+                           PgtkPathsDone done, void *data);
+void pgtk_shell_notify(PgtkShell *shell, const pam_desktop_notification_config *notification);
+void pgtk_window_command(GtkWindow *window, PamView *host, const pam_desktop_window_command *command);
+pam_desktop_window_state pgtk_window_state(GtkWindow *window);
+void pgtk_watch_toplevel_state(GtkWindow *window, PgtkStateChanged changed, void *data, GDestroyNotify destroy);
+void pgtk_watch_window_state(GtkWindow *window, pam_desktop_window_id id, pam_desktop_event_queue *events);
+void pgtk_accept_file_drops(PamView *host, pam_desktop_window_id window, pam_desktop_event_queue *events);
+void pgtk_accept_text_drops(PamView *host, pam_desktop_window_id window, pam_desktop_event_queue *events);
+const char *pgtk_cursor_name(pam_desktop_cursor cursor);
+
+/* ---- share.rs ------------------------------------------------------------ */
+
+bool pgtk_share_is_link(const char *text);
+pam_desktop_menu_node *pgtk_share_entries(const pam_desktop_share_request *request, bool attachments, size_t *count);
+bool pgtk_share_open(PgtkShell *shell, GtkWindow *window, PamView *host, const pam_desktop_share_request *request);
 
 #endif

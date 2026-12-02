@@ -526,7 +526,6 @@ static void backdrop_timeout(gpointer data)
 {
     GWeakRef *ref = data;
     PamView *view = g_weak_ref_get(ref);
-    weak_free(ref);
     if (view) {
         refresh_cpu_backdrop(view);
         g_object_unref(view);
@@ -538,7 +537,7 @@ static void schedule_cpu_backdrop(PamView *view)
 {
     GWeakRef *ref = g_new0(GWeakRef, 1);
     g_weak_ref_init(ref, view);
-    pgtk_timeout_once(80, backdrop_timeout, ref);
+    pgtk_timeout_once_full(80, backdrop_timeout, ref, weak_free);
 }
 
 void pgtk_skia_over_matrix(pam_desktop_color fill, graphene_matrix_t *matrix, graphene_vec4_t *offset)
@@ -1212,8 +1211,6 @@ static void rows_timeout(gpointer data)
 {
     GWeakRef *ref = data;
     PamView *view = g_weak_ref_get(ref);
-    g_weak_ref_clear(ref);
-    g_free(ref);
     if (!view)
         return;
     gint64 remaining = view->rows ? pgtk_row_cache_release(view->rows) : -1;
@@ -1228,7 +1225,7 @@ static void release_rows(PamView *view, gint64 delay_us)
 {
     GWeakRef *ref = g_new0(GWeakRef, 1);
     g_weak_ref_init(ref, view);
-    pgtk_timeout_once((guint)(delay_us / 1000), rows_timeout, ref);
+    pgtk_timeout_once_full((guint)(delay_us / 1000), rows_timeout, ref, weak_free);
 }
 
 /* The scroll view this view is the content of moved. */

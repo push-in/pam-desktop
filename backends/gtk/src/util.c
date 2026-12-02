@@ -93,6 +93,7 @@ char *pgtk_trim_dup(const char *text)
 typedef struct {
     void (*function)(gpointer data);
     gpointer data;
+    GDestroyNotify destroy;
 } Once;
 
 static gboolean run_once(gpointer data)
@@ -102,18 +103,39 @@ static gboolean run_once(gpointer data)
     return G_SOURCE_REMOVE;
 }
 
-guint pgtk_timeout_once(guint ms, void (*function)(gpointer data), gpointer data)
+static void once_free(gpointer data)
+{
+    Once *once = data;
+    if (once->destroy)
+        once->destroy(once->data);
+    g_free(once);
+}
+
+static Once *once_new(void (*function)(gpointer data), gpointer data, GDestroyNotify destroy)
 {
     Once *once = g_new(Once, 1);
     once->function = function;
     once->data = data;
-    return g_timeout_add_full(G_PRIORITY_DEFAULT, ms, run_once, once, g_free);
+    once->destroy = destroy;
+    return once;
+}
+
+guint pgtk_timeout_once(guint ms, void (*function)(gpointer data), gpointer data)
+{
+    return g_timeout_add_full(G_PRIORITY_DEFAULT, ms, run_once, once_new(function, data, NULL), once_free);
+}
+
+guint pgtk_timeout_once_full(guint ms, void (*function)(gpointer data), gpointer data, GDestroyNotify destroy)
+{
+    return g_timeout_add_full(G_PRIORITY_DEFAULT, ms, run_once, once_new(function, data, destroy), once_free);
 }
 
 guint pgtk_idle_once(gint priority, void (*function)(gpointer data), gpointer data)
 {
-    Once *once = g_new(Once, 1);
-    once->function = function;
-    once->data = data;
-    return g_idle_add_full(priority, run_once, once, g_free);
+    return g_idle_add_full(priority, run_once, once_new(function, data, NULL), once_free);
+}
+
+guint pgtk_idle_once_full(gint priority, void (*function)(gpointer data), gpointer data, GDestroyNotify destroy)
+{
+    return g_idle_add_full(priority, run_once, once_new(function, data, destroy), once_free);
 }
