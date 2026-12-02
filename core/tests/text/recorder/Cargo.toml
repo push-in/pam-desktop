@@ -1,0 +1,19 @@
+# Rust side of the core/ parity check: replays core/tests/text cases against
+# crates/pam-desktop-ui and prints the same serialization as driver.c.
+# Standalone (not a workspace member); Cargo.lock is a copy of the root lock.
+[package]
+name = "pam-desktop-text-recorder"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+pam-desktop-ui = { path = "../../../../crates/pam-desktop-ui" }
+
+[workspace]
+
+[profile.release]
+opt-level = 2
+overflow-checks = false
+debug-assertions = false
+panic = "unwind"
