@@ -100,6 +100,7 @@ static void string_fragment(VTerm *vt, const char *str, size_t len, bool final)
     case CSI_LEADER:
     case CSI_ARGS:
     case CSI_INTERMED:
+    case CSI_IGNORE:
     case OSC_COMMAND:
     case DCS_COMMAND:
       break;
@@ -108,16 +109,23 @@ static void string_fragment(VTerm *vt, const char *str, size_t len, bool final)
   vt->parser.string_initial = false;
 }
 
+#include "parser_vte.inc"
+
+
 size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
 {
   size_t pos = 0;
   const char *string_start;
+
+  if(vt->parser.vte)
+    return input_write_vte(vt, bytes, len);
 
   switch(vt->parser.state) {
   case NORMAL:
   case CSI_LEADER:
   case CSI_ARGS:
   case CSI_INTERMED:
+  case CSI_IGNORE:
   case OSC_COMMAND:
   case DCS_COMMAND:
     string_start = NULL;
@@ -222,8 +230,13 @@ size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
       if(c >= '0' && c <= '9') {
         if(vt->parser.v.csi.args[vt->parser.v.csi.argi] == CSI_ARG_MISSING)
           vt->parser.v.csi.args[vt->parser.v.csi.argi] = 0;
-        vt->parser.v.csi.args[vt->parser.v.csi.argi] *= 10;
-        vt->parser.v.csi.args[vt->parser.v.csi.argi] += c - '0';
+        /* PAM patch: saturate instead of overflowing a long. */
+        if(vt->parser.v.csi.args[vt->parser.v.csi.argi] < 65535) {
+          vt->parser.v.csi.args[vt->parser.v.csi.argi] *= 10;
+          vt->parser.v.csi.args[vt->parser.v.csi.argi] += c - '0';
+          if(vt->parser.v.csi.args[vt->parser.v.csi.argi] > 65535)
+            vt->parser.v.csi.args[vt->parser.v.csi.argi] = 65535;
+        }
         break;
       }
       if(c == ':') {
@@ -231,8 +244,12 @@ size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
         c = ';';
       }
       if(c == ';') {
-        vt->parser.v.csi.argi++;
-        vt->parser.v.csi.args[vt->parser.v.csi.argi] = CSI_ARG_MISSING;
+        /* PAM patch: upstream wrote past args[CSI_ARGS_MAX]; extra
+         * arguments are now dropped. */
+        if(vt->parser.v.csi.argi < CSI_ARGS_MAX - 1) {
+          vt->parser.v.csi.argi++;
+          vt->parser.v.csi.args[vt->parser.v.csi.argi] = CSI_ARG_MISSING;
+        }
         break;
       }
 
@@ -255,6 +272,10 @@ size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
       }
       /* else was invalid CSI */
 
+      ENTER_NORMAL_STATE();
+      break;
+
+    case CSI_IGNORE: /* only entered in vte mode */
       ENTER_NORMAL_STATE();
       break;
 
@@ -399,4 +420,23 @@ void *vterm_parser_get_cbdata(VTerm *vt)
 void vterm_parser_set_emit_nul(VTerm *vt, bool emit)
 {
   vt->parser.emit_nul = emit;
+}
+
+/* PAM patches. */
+void vterm_parser_set_vte_mode(VTerm *vt, bool vte)
+{
+  vt->parser.vte = vte;
+  vt->parser.state = NORMAL;
+  vt->parser.in_esc = false;
+  vt->parser.intermedlen = 0;
+}
+
+bool vterm_parser_string_bel(const VTerm *vt)
+{
+  return vt->parser.string_bel;
+}
+
+void vterm_parser_stop(VTerm *vt)
+{
+  vt->parser.stop = true;
 }

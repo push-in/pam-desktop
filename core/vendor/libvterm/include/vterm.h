@@ -420,6 +420,22 @@ void *vterm_parser_get_cbdata(VTerm *vt);
  */
 void vterm_parser_set_emit_nul(VTerm *vt, bool emit);
 
+/* PAM patches (core/vendor/libvterm/PATCHES.md).
+ *
+ * vte mode: the byte state machine of vte 0.15 (alacritty's parser): CSI
+ * ignore state, one private marker, C0 controls dropped inside strings, OSC
+ * ended by BEL/ESC/CAN/SUB only and delivered raw (the command number is
+ * part of the string, command = -1), DCS/SOS/PM/APC not ended by BEL, raw
+ * 0x9C ends a DCS passthrough, DEL reported only in the ground state, ESC
+ * reported as control 0x1B, at most 32 CSI values (more drops the
+ * sequence), values saturate at 65535. Off by default. */
+void vterm_parser_set_vte_mode(VTerm *vt, bool vte);
+/* Whether the OSC string just ended was terminated by BEL (vte mode). */
+bool vterm_parser_string_bel(const VTerm *vt);
+/* Called from a callback: vterm_input_write() returns after the current
+ * byte, with the number of bytes consumed. */
+void vterm_parser_stop(VTerm *vt);
+
 // -----------
 // State layer
 // -----------

@@ -21,7 +21,8 @@
 
 #define INTERMED_MAX 16
 
-#define CSI_ARGS_MAX 16
+/* PAM patch: 32 values (parameters and sub-parameters), as vte. */
+#define CSI_ARGS_MAX 32
 #define CSI_LEADER_MAX 16
 
 #define BUFIDX_PRIMARY   0
@@ -193,6 +194,7 @@ struct VTerm
       CSI_ARGS,
       CSI_INTERMED,
       DCS_COMMAND,
+      CSI_IGNORE, /* PAM patch (vte mode): swallow up to the final byte */
       /* below here are the "string states" */
       OSC_COMMAND,
       OSC,
@@ -230,6 +232,14 @@ struct VTerm
     bool string_initial;
 
     bool emit_nul;
+
+    /* PAM patches (see core/vendor/libvterm/PATCHES.md). */
+    bool vte;             /* vte (alacritty) compatible state machine */
+    bool csi_ignoring;    /* too many parameters: the sequence is dropped */
+    bool csi_digits;      /* the current parameter has digits */
+    int  dcs_sub;         /* vte DCS sub-state: 0 entry, 1 param, 2 intermediate, 3 ignore, 4 passthrough */
+    bool string_bel;      /* the last OSC ended with BEL */
+    bool stop;            /* vterm_parser_stop() was called by a callback */
   } parser;
 
   /* len == malloc()ed size; cur == number of valid bytes */
