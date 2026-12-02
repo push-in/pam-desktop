@@ -11,9 +11,11 @@
 #include "pd_context.h"
 #include "pd_driver.h"
 #include "pd_runtime.h"
+#include "pd_shell.h"
 #include "pd_trace.h"
 #include "pd_trace_hooks.h"
 #include "pd_trace_types.h"
+#include "pd_wiremap.h"
 #include "pd_worker.h"
 
 static int failures = 0;
@@ -415,6 +417,118 @@ static void test_driver_parses_steps(void) {
     free(error);
 }
 
+/* ---- shell ---------------------------------------------------------------------------------- */
+
+static bool accelerator(const char *text, const char *key, pam_desktop_modifiers *modifiers) {
+    char *parsed = NULL;
+    pam_desktop_modifiers ignored;
+    if (!pd_accelerator_parse(pd_str_c(text), &parsed, modifiers ? modifiers : &ignored)) {
+        return key == NULL;
+    }
+    bool same = key && strcmp(parsed, key) == 0;
+    free(parsed);
+    return same;
+}
+
+static void test_accelerators_parse_like_rust(void) {
+    pam_desktop_modifiers save;
+    CHECK(accelerator("Ctrl+Shift+S", "s", &save));
+    CHECK(save.control && save.shift && !save.alt && !save.meta);
+    pam_desktop_str upper = {"S", 1}, lower = {"s", 1};
+    pam_desktop_modifiers none = {0};
+    CHECK(pd_accelerator_matches(lower, save, upper, save));
+    CHECK(!pd_accelerator_matches(lower, save, lower, none));
+    CHECK(accelerator("Alt+F4", "F4", NULL));
+    CHECK(accelerator("CmdOrCtrl+KeyP", "p", NULL));
+    CHECK(accelerator("Ctrl++", "+", NULL));
+    CHECK(accelerator("Ctrl+Plus", "+", NULL));
+    CHECK(accelerator("Esc", "Escape", NULL));
+    CHECK(accelerator("Shift+Left", "ArrowLeft", NULL));
+    CHECK(accelerator(" Ctrl + Digit1 ", "1", NULL));
+    CHECK(accelerator("F", "f", NULL));
+    pam_desktop_modifiers portable;
+    CHECK(accelerator("CmdOrCtrl+N", "n", &portable));
+#ifdef __APPLE__
+    CHECK(portable.meta && !portable.control);
+#else
+    CHECK(portable.control && !portable.meta);
+#endif
+    CHECK(accelerator("Ctrl", NULL, NULL));
+    CHECK(accelerator("Ctrl+A+B", NULL, NULL));
+    CHECK(accelerator("Ctrl+F99", NULL, NULL));
+    CHECK(accelerator("Ctrl++A", NULL, NULL));
+    CHECK(accelerator("", NULL, NULL));
+}
+
+static void test_menus_decode_like_rust(void) {
+    pam_desktop_menu menu;
+    CHECK(pd_menu_parse(pd_str_c("[{\"label\":\"File\",\"children\":[{\"id\":\"new\",\"label\":\"New\",\"shortcut\":"
+                                 "\"CmdOrCtrl+N\"},{\"separator\":true},{\"id\":\"wrap\",\"label\":\"Wrap\",\"checked\":"
+                                 "true,\"enabled\":false},{\"role\":\"quit\",\"label\":\"Quit\"}]}]"),
+                        &menu));
+    CHECK(menu.count == 1 && menu.nodes[0].kind == PAM_DESKTOP_MENU_SUBMENU && menu.nodes[0].child_count == 4);
+    if (menu.count == 1 && menu.nodes[0].child_count == 4) {
+        const pam_desktop_menu_node *children = menu.nodes[0].children;
+        CHECK(children[0].has_accelerator && strcmp(children[0].id.ptr, "new") == 0);
+        CHECK(children[1].kind == PAM_DESKTOP_MENU_SEPARATOR);
+        CHECK(children[2].checked == 1 && !children[2].enabled);
+        CHECK(children[3].role == PAM_DESKTOP_MENU_ROLE_QUIT && children[3].checked == PAM_DESKTOP_UNSET);
+    }
+    pd_menu_free(&menu);
+    CHECK(!pd_menu_parse(pd_str_c("[{\"label\":\"Broken\"}]"), &menu));
+    CHECK(!pd_menu_parse(pd_str_c("{}"), &menu));
+    char deep[1024] = "{\"id\":\"leaf\",\"label\":\"Leaf\"}";
+    for (int i = 0; i < 8; i++) {
+        char next[1024];
+        snprintf(next, sizeof next, "{\"label\":\"Level\",\"children\":[%s]}", deep);
+        strcpy(deep, next);
+    }
+    char wrapped[1100];
+    snprintf(wrapped, sizeof wrapped, "[%s]", deep);
+    CHECK(!pd_menu_parse(pd_str_c(wrapped), &menu));
+
+    const char context[] = "[{\"id\":\"copy\",\"title\":\"Copy\"},{\"id\":\"delete\",\"title\":\"Delete\","
+                           "\"destructive\":true,\"disabled\":true},{\"title\":\"No id\"}]";
+    CHECK(pd_context_menu_parse((const uint8_t *)context, sizeof context - 1, &menu));
+    CHECK(menu.count == 2 && menu.nodes[1].destructive && !menu.nodes[1].enabled);
+    pd_menu_free(&menu);
+    CHECK(!pd_context_menu_parse((const uint8_t *)"[]", 2, &menu));
+}
+
+static void test_shell_events_queue_until_php_polls(void) {
+    pd_inbox *inbox = pd_inbox_new(count_wake, NULL);
+    pd_controller *shell = pd_shell_new(NULL);
+    for (int i = 0; i < 80; i++) {
+        char id[8];
+        snprintf(id, sizeof id, "%d", i);
+        pd_shell_emit(shell, "menu", pd_str_c(id), pd_str_c("{}"));
+    }
+    /* 64 kept: `next` gets "16" first. */
+    pd_shell_desktop_module(NULL, shell, pd_str_c("next"), NULL, 0, pd_reply_new(inbox, 1, 1));
+    pd_inbound *items = pd_inbox_take(inbox);
+    CHECK(items && items->kind == PD_INBOUND_MODULE_RESULT && items->status == PD_MODULE_SUCCESS);
+    if (items) {
+        pd_wiremap map;
+        pd_str id;
+        CHECK(pd_wiremap_decode(items->payload, items->payload_len, &map) == PD_WIREMAP_OK &&
+              pd_wiremap_text(&map, "id", &id) && pd_str_eq_c(id, "16"));
+        pd_wiremap_free(&map);
+    }
+    pd_inbound_list_free(items);
+    pd_shell_reset(shell);
+    pd_shell_desktop_module(NULL, shell, pd_str_c("next"), NULL, 0, pd_reply_new(inbox, 1, 2));
+    pd_shell_desktop_module(NULL, shell, pd_str_c("next"), NULL, 0, pd_reply_new(inbox, 1, 3));
+    items = pd_inbox_take(inbox); /* the second listener is refused */
+    CHECK(items && items->request == 3 && items->status != PD_MODULE_SUCCESS && !items->next);
+    pd_inbound_list_free(items);
+    pd_shell_emit(shell, "shortcut", pd_str_c("search"), pd_str_c("{}"));
+    items = pd_inbox_take(inbox);
+    CHECK(items && items->request == 2 && items->status == PD_MODULE_SUCCESS);
+    pd_inbound_list_free(items);
+    pd_shell_free(shell);
+    pd_inbox_release(inbox);
+}
+
 int main(void) {
     test_writer_escapes_like_rust();
     test_reader_round_trips();
@@ -427,6 +541,9 @@ int main(void) {
     test_worker_decode_rejects_short_calls();
     test_environment_json();
     test_driver_parses_steps();
+    test_accelerators_parse_like_rust();
+    test_menus_decode_like_rust();
+    test_shell_events_queue_until_php_polls();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

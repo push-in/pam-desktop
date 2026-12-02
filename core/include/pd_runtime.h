@@ -76,6 +76,8 @@ pd_inbox *pd_inbox_retain(pd_inbox *inbox);
 void pd_inbox_release(pd_inbox *inbox);
 /* Takes `item`. Any thread. */
 void pd_inbox_post(pd_inbox *inbox, pd_inbound *item);
+/* Everything posted so far, oldest first (through the trace hook). */
+pd_inbound *pd_inbox_take(pd_inbox *inbox);
 
 /* ---- module replies and modules (modules/mod.rs `Reply`, `Module`) ----------------- */
 

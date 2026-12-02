@@ -92,7 +92,7 @@ void pd_inbox_post(pd_inbox *inbox, pd_inbound *item) {
     }
 }
 
-static pd_inbound *inbox_take(pd_inbox *inbox) {
+pd_inbound *pd_inbox_take(pd_inbox *inbox) {
     atomic_store_explicit(&inbox->wake_pending, false, memory_order_release);
     pthread_mutex_lock(&inbox->lock);
     pd_inbound *items = inbox->head;
@@ -945,7 +945,7 @@ static void drain_pass(pd_runtime *runtime) {
             settle(runtime);
             progressed = true;
         }
-        pd_inbound *inbound = EVENTS_ONLY ? NULL : inbox_take(runtime->inbox);
+        pd_inbound *inbound = EVENTS_ONLY ? NULL : pd_inbox_take(runtime->inbox);
         while (inbound) {
             pd_inbound *item = inbound;
             inbound = item->next;
