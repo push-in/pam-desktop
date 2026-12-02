@@ -95,10 +95,12 @@ impl Inbox {
 
     fn take(&self) -> VecDeque<Inbound> {
         self.wake_pending.store(false, Ordering::Release);
-        self.queue
-            .lock()
-            .map(|mut queue| std::mem::take(&mut *queue))
-            .unwrap_or_default()
+        crate::trace::take_inbox(
+            self.queue
+                .lock()
+                .map(|mut queue| std::mem::take(&mut *queue))
+                .unwrap_or_default(),
+        )
     }
 }
 
@@ -128,17 +130,23 @@ impl EventQueue {
         EVENTS_ONLY.with(|only| only.set(outer));
     }
 
+    /// Takes every queued event (a trace replay, which has no runtime,
+    /// watches what its backend reports).
+    pub fn take_all(&self) -> Vec<BackendEvent> {
+        self.events.borrow_mut().drain(..).collect()
+    }
+
     /// Queues an event without draining (the caller pumps later).
     pub fn push_deferred(&self, event: BackendEvent) {
         self.events.borrow_mut().push_back(event);
     }
 
     fn pop(&self) -> Option<BackendEvent> {
-        self.events.borrow_mut().pop_front()
+        crate::trace::pop_event(|| self.events.borrow_mut().pop_front())
     }
 
     fn is_empty(&self) -> bool {
-        self.events.borrow().is_empty()
+        !crate::trace::events_pending(!self.events.borrow().is_empty())
     }
 }
 
@@ -146,6 +154,12 @@ thread_local! {
     static PUMP: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
     /// The current pump came from a backend event (see [`EventQueue::push`]).
     static EVENTS_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Sets whether the current pump handles backend events only (the trace
+/// driver replays both kinds of pumps); answers the previous value.
+pub(crate) fn set_events_only(only: bool) -> bool {
+    EVENTS_ONLY.with(|cell| cell.replace(only))
 }
 
 /// Installs the UI thread's drain function (see [`Shared::install`]).
@@ -378,7 +392,7 @@ macro_rules! ctx {
             timers: &mut $runtime.timers,
             events: &mut $runtime.outbox,
             commands: &mut $runtime.commands,
-            now_ms: u64::try_from($runtime.started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            now_ms: $crate::trace::now_ms($runtime.started),
             viewport: $runtime.metrics.size,
             reduced_motion: $runtime.metrics.reduced_motion,
         }
@@ -636,7 +650,7 @@ impl<B: Backend> Runtime<B> {
     }
 
     pub(crate) fn now_ms(&self) -> u64 {
-        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
+        crate::trace::now_ms(self.started)
     }
 
     /// Applies all queued work, then flushes the scene and the worker once.
@@ -645,6 +659,7 @@ impl<B: Backend> Runtime<B> {
             return;
         }
         self.draining = true;
+        crate::trace::drain_started(self.started, EVENTS_ONLY.with(std::cell::Cell::get));
         // Backends report from inside the calls of a pass (a scroll that
         // lands, a focus that moves): those events get a pass of their own.
         for _ in 0..8 {
@@ -2211,6 +2226,10 @@ fn spawn_worker(
         "PAM_SYSTEM_DARK".into(),
         if metrics.dark { "1" } else { "0" }.into(),
     ));
+    if crate::trace::driving() {
+        // A driven runtime has no PHP process: the trace holds its messages.
+        return Ok(Worker::detached());
+    }
     let inbox = Arc::clone(inbox);
     Worker::spawn(&command, move |message| {
         inbox.post(Inbound::Worker(generation, message))

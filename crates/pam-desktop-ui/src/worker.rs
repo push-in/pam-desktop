@@ -65,7 +65,8 @@ pub struct WorkerCommand {
 }
 
 pub struct Worker {
-    child: Child,
+    /// `None` for the detached worker of a trace driver.
+    child: Option<Child>,
     outbox: Option<Sender<Vec<u8>>>,
     events_since_flush: bool,
 }
@@ -216,13 +217,25 @@ impl Worker {
             })?;
 
         Ok(Self {
-            child,
+            child: Some(child),
             outbox: Some(outbox),
             events_since_flush: false,
         })
     }
 
+    /// A worker without a process (the trace driver): messages are only
+    /// traced.
+    #[must_use]
+    pub fn detached() -> Self {
+        Self {
+            child: None,
+            outbox: None,
+            events_since_flush: false,
+        }
+    }
+
     fn send(&mut self, message: Vec<u8>) {
+        crate::trace::worker_message(&message);
         if let Some(outbox) = &self.outbox
             && outbox.send(message).is_err()
         {
@@ -272,7 +285,9 @@ impl Worker {
 
     #[must_use]
     pub fn is_alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        self.child
+            .as_mut()
+            .is_none_or(|child| matches!(child.try_wait(), Ok(None)))
     }
 }
 
@@ -280,14 +295,17 @@ impl Drop for Worker {
     fn drop(&mut self) {
         // Closing stdin ends the worker loop; do not leave an orphan behind.
         self.outbox = None;
+        let Some(child) = &mut self.child else {
+            return;
+        };
         for _ in 0..50 {
-            match self.child.try_wait() {
+            match child.try_wait() {
                 Ok(Some(_)) | Err(_) => return,
                 Ok(None) => thread::sleep(std::time::Duration::from_millis(10)),
             }
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 
