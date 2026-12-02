@@ -453,3 +453,71 @@ void pam_desktop_backdrop_composite(uint8_t *pixels, size_t width, size_t height
                                  box_count);
     free(painted);
 }
+
+/* ---- webview.rs ------------------------------------------------------------ */
+
+const char PAM_DESKTOP_WEBVIEW_BRIDGE_SCRIPT[] =
+    "(function(){if(window.PamNative)return;var post=function(value){__PAM_POST__(String(value));};var "
+    "bridge=Object.freeze({postMessage:post});window.PamNative=bridge;window.ReactNativeWebView=bridge;})();";
+
+/* `host_of`: the lower-cased host of a URL, without credentials or port
+   (malloc'ed, NULL for none). `url` is already lower-cased. */
+static char *host_of(const char *url)
+{
+    const char *rest = strstr(url, "://");
+    if (!rest)
+        return NULL;
+    rest += 3;
+    size_t authority_len = strcspn(rest, "/?#");
+    const char *authority = rest;
+    const char *at = NULL;
+    for (size_t i = 0; i < authority_len; i++)
+        if (authority[i] == '@')
+            at = authority + i;
+    const char *host = at ? at + 1 : authority;
+    size_t host_len = (size_t)(authority + authority_len - host);
+    if (host_len && host[0] == '[') {
+        host++;
+        host_len--;
+        const char *close = memchr(host, ']', host_len);
+        if (close)
+            host_len = (size_t)(close - host);
+    } else {
+        const char *colon = memchr(host, ':', host_len);
+        if (colon)
+            host_len = (size_t)(colon - host);
+    }
+    if (!host_len)
+        return NULL;
+    char *copy = malloc(host_len + 1);
+    for (size_t i = 0; i < host_len; i++)
+        copy[i] = (char)((host[i] >= 'A' && host[i] <= 'Z') ? host[i] + 32 : host[i]);
+    copy[host_len] = 0;
+    return copy;
+}
+
+bool pam_desktop_webview_navigation_allowed(const pam_desktop_str_list *allowed_hosts, const char *url)
+{
+    if (allowed_hosts->count == 0)
+        return true;
+    /* trim (Unicode whitespace approximated by ASCII) and ASCII lower-case. */
+    while (*url == ' ' || (*url >= '\t' && *url <= '\r'))
+        url++;
+    size_t len = strlen(url);
+    while (len && (url[len - 1] == ' ' || (url[len - 1] >= '\t' && url[len - 1] <= '\r')))
+        len--;
+    char *lower = malloc(len + 1);
+    for (size_t i = 0; i < len; i++)
+        lower[i] = (char)((url[i] >= 'A' && url[i] <= 'Z') ? url[i] + 32 : url[i]);
+    lower[len] = 0;
+    bool allowed = strncmp(lower, "about:", 6) == 0 || strncmp(lower, "data:", 5) == 0;
+    if (!allowed) {
+        char *host = host_of(lower);
+        for (size_t i = 0; host && i < allowed_hosts->count && !allowed; i++)
+            allowed = strlen(host) == allowed_hosts->items[i].len &&
+                      memcmp(host, allowed_hosts->items[i].ptr, allowed_hosts->items[i].len) == 0;
+        free(host);
+    }
+    free(lower);
+    return allowed;
+}

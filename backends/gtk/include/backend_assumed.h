@@ -127,6 +127,14 @@ uint32_t pam_desktop_spacer_map_layout_index(const pam_desktop_spacer_map *map, 
                                              bool after);
 uint32_t pam_desktop_spacer_map_paragraph_index(const pam_desktop_spacer_map *map, uint32_t layout);
 
+/* ---- webview.rs (stage 5a) ------------------------------------------------ */
+
+/* `webview::BRIDGE_SCRIPT`, with `__PAM_POST__` where the platform's post
+   function goes. */
+extern const char PAM_DESKTOP_WEBVIEW_BRIDGE_SCRIPT[];
+/* `webview::navigation_allowed(allowed_hosts, url)`. */
+bool pam_desktop_webview_navigation_allowed(const pam_desktop_str_list *allowed_hosts, const char *url);
+
 #ifdef __cplusplus
 }
 #endif

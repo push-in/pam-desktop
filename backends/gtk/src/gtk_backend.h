@@ -450,4 +450,22 @@ PgtkTrayHost *pgtk_tray_new(const char *application_id, const char *title, pam_d
 void pgtk_tray_set(PgtkTrayHost *tray, const pam_desktop_tray_config *config);
 void pgtk_tray_free(PgtkTrayHost *tray);
 
+/* ---- media.rs -------------------------------------------------------------- */
+
+typedef struct PgtkMediaHost PgtkMediaHost;
+PgtkMediaHost *pgtk_media_new(pam_desktop_node_id id, PamView *container, pam_desktop_event_queue *events);
+GtkWidget *pgtk_media_widget(PgtkMediaHost *host);
+void pgtk_media_apply(PgtkMediaHost *host, const pam_desktop_media_state *state);
+bool pgtk_media_position(PgtkMediaHost *host, double *position, double *duration);
+void pgtk_media_destroy(PgtkMediaHost *host);
+
+/* ---- webview.rs ------------------------------------------------------------ */
+
+extern const char PGTK_WEBVIEW_UNAVAILABLE[];
+typedef struct PgtkWebHost PgtkWebHost;
+PgtkWebHost *pgtk_web_new(pam_desktop_node_id id, PamView *container, pam_desktop_event_queue *events);
+GtkWidget *pgtk_web_widget(PgtkWebHost *host);
+void pgtk_web_apply(PgtkWebHost *host, const pam_desktop_web_view_state *state);
+void pgtk_web_destroy(PgtkWebHost *host);
+
 #endif
