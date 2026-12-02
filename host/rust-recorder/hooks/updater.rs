@@ -145,6 +145,60 @@ pub fn command(name: &str, arguments: &[String]) -> ExitCode {
                     .map(|authorization| format!("{} {}", authorization.sha256, authorization.bytes)),
                 )
             }
+            // "<project directory>"
+            "manifest" => {
+                let project = Path::new(&line);
+                let read = match crate::manifest::Manifest::read(project) {
+                    Ok(_) => String::from("ok"),
+                    Err(error) => format!("err {error}"),
+                };
+                let manifest = crate::manifest::Manifest::load(project);
+                let window = manifest.window();
+                let size = |size: &pam_desktop_ui::geometry::Size| {
+                    format!("{:08x}x{:08x}", size.width.to_bits(), size.height.to_bits())
+                };
+                format!(
+                    "{read} | id={} entry={} version={:?} build={:?} schemes={:?} single={}/{} window={:?}/{}/{}/{}/{}/{} updates={}",
+                    manifest.application_id(),
+                    manifest.entry(),
+                    manifest.text("version"),
+                    manifest.text("build"),
+                    manifest.url_schemes(),
+                    manifest.single_instance(false),
+                    manifest.single_instance(true),
+                    window.title,
+                    size(&window.size),
+                    window.min_size.as_ref().map_or_else(|| String::from("none"), size),
+                    window.resizable,
+                    window.decorated,
+                    window.remember,
+                    match manifest.updates() {
+                        Ok(Some(config)) => format!(
+                            "{} {} {} {}",
+                            config.endpoint,
+                            config.public_key,
+                            config.channel,
+                            config.policy.keyword()
+                        ),
+                        Ok(None) => String::from("none"),
+                        Err(error) => format!("err {error}"),
+                    }
+                )
+            }
+            // "<application id> <project>"
+            "paths" => {
+                let (id, project) = line.split_once(' ').unwrap();
+                let show = |paths: crate::paths::AppPaths| {
+                    format!("{}|{}|{}", paths.data.display(), paths.cache.display(), paths.state.display())
+                };
+                format!(
+                    "{} {} {} {}",
+                    show(crate::paths::AppPaths::for_application(id)),
+                    show(crate::paths::AppPaths::for_application(id).with_overrides()),
+                    show(crate::paths::AppPaths::for_development(Path::new(project))),
+                    crate::paths::valid_application_id(id)
+                )
+            }
             "release-tag" => format!("{}", crate::runtime_install::valid_release(&line)),
             "set-default" => {
                 // "<hex contents> <mime> <hex handler or ->"

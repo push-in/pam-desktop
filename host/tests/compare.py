@@ -816,6 +816,46 @@ def apply_scenarios():
     print(f"apply: {passed}/{total}" + (f"\n  first divergence {first}" if first else ""), flush=True)
 
 
+def manifest_cases(directory):
+    key = "ab" * 32
+    documents = [
+        {}, {"id": "dev.pam.app", "name": "App", "version": "1.0.0", "build": 7},
+        {"id": "Bad Id"}, {"id": 5}, {"entry": "public/index.php"}, {"entry": "../x.php"}, {"entry": ""},
+        {"urlSchemes": ["myapp", "other-scheme"]}, {"urlSchemes": ["http"]}, {"urlSchemes": ["My"]},
+        {"urlSchemes": "x"}, {"urlSchemes": ["a"] * 9}, {"urlSchemes": []}, {"urlSchemes": [5]},
+        {"singleInstance": False}, {"singleInstance": True}, {"singleInstance": "yes"},
+        {"window": {"title": "T", "width": 800, "height": 600.5, "minWidth": 0, "minHeight": 300,
+                    "resizable": False, "remember": False}},
+        {"window": {"width": 50, "height": 100000}}, {"window": {"width": 800}}, {"window": 5}, {"window": {"title": 7}},
+        {"window": {"width": 1e38, "height": -5, "minWidth": 1e39, "minHeight": 2}},
+        {"updates": {"endpoint": "https://u.example.test/feed.json", "publicKey": key}},
+        {"updates": {"endpoint": "https://u.example.test/feed.json", "publicKey": key, "channel": "beta",
+                     "policy": "automatic"}},
+        {"updates": {"endpoint": "http://u.example.test/feed.json", "publicKey": key}},
+        {"updates": {"endpoint": "http://127.0.0.1:8080/feed.json", "publicKey": key}},
+        {"updates": {"endpoint": "https://u.example.test/", "publicKey": "AB" * 32}},
+        {"updates": {"endpoint": "https://u.example.test/", "publicKey": key, "policy": "sometimes"}},
+        {"updates": {"endpoint": "https://u.example.test/", "publicKey": key, "extra": 1}},
+        {"updates": {"publicKey": key}}, {"updates": "x"}, {"updates": None}, {"updates": {}},
+        {"updates": {"endpoint": 5, "publicKey": key}}, {"version": 1.5, "build": True},
+    ]
+    roots = []
+    for index, document in enumerate(documents):
+        root = os.path.join(directory, f"m{index}")
+        os.makedirs(root, exist_ok=True)
+        with open(os.path.join(root, "pam-desktop.json"), "w") as handle:
+            handle.write(json.dumps(document))
+        roots.append(root)
+    for index, text in enumerate(["{", "[]", "", "null", '{"id":"a","id":"dev.pam.b"}', "\xff"]):
+        root = os.path.join(directory, f"raw{index}")
+        os.makedirs(root, exist_ok=True)
+        with open(os.path.join(root, "pam-desktop.json"), "w") as handle:
+            handle.write(text)
+        roots.append(root)
+    roots.append(os.path.join(directory, "none"))
+    return roots
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     compare("json:value", ["json", "value"], json_cases())
@@ -862,6 +902,10 @@ def main():
     compare("bundle", ["bundle"], bundle_cases(f"{WORK}/bundles"))
     compare("apply-options", ["apply-options"], apply_option_cases())
     compare("authorize", ["authorize"], authorize_cases())
+    if not ONLY or "manifest" in ONLY:
+        compare("manifest", ["manifest"], manifest_cases(f"{WORK}/manifests"))
+    compare("paths", ["paths"], [f"{i} {p}" for i in ["dev.pam.app", "bad", "a.b", "x" * 300 + ".y", "é.x"]
+                                 for p in ["/tmp/project", "relative/dir"]])
     compare("release-tag", ["release-tag"], ["v1.2.3", "1.2.3", "v1.2", "v01.2.3", "v1.2.3-rc.1", "v1.2.3-rc.01",
                                              "v1.2.3+b", "v1.2.3-", "v1.2.3-a..b", "v0.0.0", "v" + "1" * 70,
                                              "v1.2.3-x-y", "v1.2.3-é"])

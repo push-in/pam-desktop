@@ -13,7 +13,9 @@
 #include "dev_links.h"
 #include "ed25519.h"
 #include "json.h"
+#include "manifest.h"
 #include "module_assumed.h"
+#include "paths.h"
 #include "runtime_install.h"
 #include "secure_storage.h"
 #include "sqlite_module.h"
@@ -415,6 +417,90 @@ static int command(const char *name, int argc, char **argv) {
             print_hex(signature, 64);
             printf("\n");
             pam_buf_free(&seed);
+        } else if (!strcmp(name, "manifest")) {
+            pam_manifest manifest;
+            char *error = pam_manifest_read(&manifest, line);
+            if (error) printf("err %s | ", error);
+            else printf("ok | "), pam_manifest_free(&manifest);
+            free(error);
+            pam_manifest_load(&manifest, line);
+            pam_buf out = {0};
+            char *id = pam_manifest_application_id(&manifest), *entry = pam_manifest_entry(&manifest);
+            pam_buf_printf(&out, "id=%s entry=%s version=", id, entry);
+            free(id);
+            free(entry);
+            const char *keys[2] = {"version", "build"};
+            for (int index = 0; index < 2; index++) {
+                char *text = pam_manifest_text(&manifest, keys[index]);
+                if (index) pam_buf_append_str(&out, " build=");
+                if (text) {
+                    pam_buf_append_str(&out, "Some(");
+                    pam_buf_debug_str(&out, text, strlen(text));
+                    pam_buf_push(&out, ')');
+                } else {
+                    pam_buf_append_str(&out, "None");
+                }
+                free(text);
+            }
+            char **schemes = NULL;
+            error = pam_manifest_url_schemes(&manifest, &schemes);
+            pam_buf_append_str(&out, " schemes=");
+            if (error) {
+                pam_buf_append_str(&out, "Err(");
+                pam_buf_debug_str(&out, error, strlen(error));
+                pam_buf_push(&out, ')');
+                free(error);
+            } else {
+                pam_buf_append_str(&out, "Ok([");
+                for (size_t index = 0; schemes[index]; index++) {
+                    if (index) pam_buf_append_str(&out, ", ");
+                    pam_buf_debug_str(&out, schemes[index], strlen(schemes[index]));
+                }
+                pam_buf_append_str(&out, "])");
+                pam_string_list_free(schemes);
+            }
+            pam_window_config window = pam_manifest_window(&manifest);
+            uint32_t bits[4];
+            memcpy(&bits[0], &window.width, 4);
+            memcpy(&bits[1], &window.height, 4);
+            memcpy(&bits[2], &window.min_width, 4);
+            memcpy(&bits[3], &window.min_height, 4);
+            pam_buf_printf(&out, " single=%s/%s window=", pam_manifest_single_instance(&manifest, false) ? "true" : "false",
+                           pam_manifest_single_instance(&manifest, true) ? "true" : "false");
+            pam_buf_debug_str(&out, window.title, strlen(window.title));
+            pam_buf_printf(&out, "/%08xx%08x/", bits[0], bits[1]);
+            if (window.has_min_size) pam_buf_printf(&out, "%08xx%08x", bits[2], bits[3]);
+            else pam_buf_append_str(&out, "none");
+            pam_buf_printf(&out, "/%s/%s/%s updates=", window.resizable ? "true" : "false",
+                           window.decorated ? "true" : "false", window.remember ? "true" : "false");
+            free(window.title);
+            pam_update_config *config = NULL;
+            error = pam_manifest_updates(&manifest, &config);
+            if (error) {
+                pam_buf_printf(&out, "err %s", error);
+                free(error);
+            } else if (config) {
+                const char *policies[] = {"manual", "notify", "automatic"};
+                pam_buf_printf(&out, "%s %s %s %s", config->endpoint, config->public_key, config->channel,
+                               policies[config->policy]);
+                pam_update_config_free(config);
+            } else {
+                pam_buf_append_str(&out, "none");
+            }
+            pam_manifest_free(&manifest);
+            printf("%.*s\n", (int)out.length, (const char *)out.data);
+            pam_buf_free(&out);
+        } else if (!strcmp(name, "paths")) {
+            char *project = strchr(line, ' ');
+            *project++ = 0;
+            pam_app_paths sets[3] = {pam_app_paths_for_application(line), pam_app_paths_for_application(line),
+                                     pam_app_paths_for_development(project)};
+            pam_app_paths_with_overrides(&sets[1]);
+            for (int index = 0; index < 3; index++) {
+                printf("%s|%s|%s ", sets[index].data, sets[index].cache, sets[index].state);
+                pam_app_paths_free(&sets[index]);
+            }
+            printf("%s\n", pam_valid_application_id(line) ? "true" : "false");
         } else if (!strcmp(name, "release-tag")) {
             printf("%s\n", pam_valid_release(line) ? "true" : "false");
         } else if (!strcmp(name, "set-default")) {
