@@ -1,0 +1,432 @@
+/* Unit tests of stage 5b: the `.pdt` codec, the trace script, the timers,
+ * the event queue and inbox, the worker channel against a real child
+ * process, the settings and the script driver's parser. */
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "pd_context.h"
+#include "pd_driver.h"
+#include "pd_runtime.h"
+#include "pd_trace.h"
+#include "pd_trace_hooks.h"
+#include "pd_trace_types.h"
+#include "pd_worker.h"
+
+static int failures = 0;
+static int checks = 0;
+
+#define CHECK(condition)                                                                                         \
+    do {                                                                                                         \
+        checks++;                                                                                                \
+        if (!(condition)) {                                                                                      \
+            failures++;                                                                                          \
+            fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #condition);                        \
+        }                                                                                                        \
+    } while (0)
+
+#define CHECK_STR(actual, expected)                                                                              \
+    do {                                                                                                         \
+        checks++;                                                                                                \
+        if (strcmp((actual), (expected)) != 0) {                                                                 \
+            failures++;                                                                                          \
+            fprintf(stderr, "%s:%d: got\n  %s\nexpected\n  %s\n", __FILE__, __LINE__, (actual), (expected));     \
+        }                                                                                                        \
+    } while (0)
+
+/* ---- codec -------------------------------------------------------------------------- */
+
+static void test_writer_escapes_like_rust(void) {
+    pdt_writer w;
+    pdt_writer_init(&w, "m");
+    pdt_string(&w, "a\"b\\c\nd\te\rf\x01g\x7f", 14);
+    pdt_string(&w, "\xc3\xa9", 2);         /* valid UTF-8 stays */
+    pdt_string(&w, "\xff\xc3", 2);         /* invalid bytes escape */
+    pdt_string(&w, "\xe2\x82", 2);         /* a cut sequence escapes every byte */
+    pdt_hex(&w, (const uint8_t *)"\x00\xab", 2);
+    pdt_hex(&w, NULL, 0);
+    pdt_u64(&w, 18446744073709551615ull);
+    pdt_i64(&w, -5);
+    pdt_bool(&w, true);
+    pdt_f32(&w, 1.0f);
+    pdt_f64(&w, -2.0);
+    pam_desktop_color color = {0x3a, 0x3a, 0x3c, 0xff};
+    pdt_color(&w, color);
+    pdt_none(&w);
+    pdt_open(&w, '{');
+    pdt_u64(&w, 1);
+    pdt_open(&w, '[');
+    pdt_close(&w, ']');
+    pdt_close(&w, '}');
+    CHECK_STR(w.text.ptr, "m \"a\\\"b\\\\c\\nd\\te\\rf\\x01g\\x7f\" \"\xc3\xa9\" \"\\xff\\xc3\" \"\\xe2\\x82\" x00ab x "
+                          "18446744073709551615 -5 1 #3f800000 ##c000000000000000 %3a3a3cff - {1 []}");
+    pdt_writer_free(&w);
+}
+
+static void test_reader_round_trips(void) {
+    const char *text = "\"a\\\"b\\x01\\n\" x00ab +7 #3f800000 ##c000000000000000 %3a3a3cff - {1 [2]}";
+    pdt_reader r;
+    CHECK(pdt_reader_init(&r, text, strlen(text)));
+    pd_str s;
+    CHECK(pdt_r_string(&r, &s));
+    CHECK(s.len == 5 && memcmp(s.ptr, "a\"b\x01\n", 5) == 0);
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    CHECK(pdt_r_hex(&r, &bytes, &len));
+    CHECK(len == 2 && bytes[0] == 0 && bytes[1] == 0xab);
+    free(bytes);
+    uint64_t value = 0;
+    CHECK(pdt_r_u64(&r, &value) && value == 7);
+    float f = 0;
+    CHECK(pdt_r_f32(&r, &f) && f == 1.0f);
+    double d = 0;
+    CHECK(pdt_r_f64(&r, &d) && d == -2.0);
+    pam_desktop_color color;
+    CHECK(pdt_r_color(&r, &color) && color.r == 0x3a && color.a == 0xff);
+    bool some = true;
+    CHECK(pdt_r_none(&r, &some) && !some);
+    CHECK(pdt_r_open(&r, '{') && pdt_r_u64(&r, &value) && value == 1);
+    CHECK(pdt_r_open(&r, '[') && pdt_r_u64(&r, &value) && value == 2 && pdt_r_close(&r, ']'));
+    CHECK(pdt_r_close(&r, '}') && pdt_r_at_end(&r));
+    pdt_reader_free(&r);
+
+    CHECK(!pdt_reader_init(&r, "\"open", 5));
+    pdt_reader_free(&r);
+}
+
+static void test_events_round_trip(void) {
+    const char *lines[] = {
+        "pointer {1 down {#41200000 #41a00000} primary {0 1 0 0} 2 403}",
+        "focus-changed 29757589732198854 1",
+        "window-focus-changed 1 1",
+        "key {1 1 \"a\" {0 0 0 1} 0}",
+    };
+    for (size_t i = 0; i < sizeof lines / sizeof *lines; i++) {
+        pdt_reader r;
+        pam_desktop_backend_event event;
+        bool ok = pdt_reader_init(&r, lines[i], strlen(lines[i])) && pdt_get_event(&r, &event);
+        if (!ok) {
+            fprintf(stderr, "event %zu: %s\n", i, r.error);
+        }
+        CHECK(ok);
+        pdt_reader_free(&r);
+        if (!ok) {
+            continue;
+        }
+        pam_desktop_backend_event copy;
+        pd_event_clone(&event, &copy);
+        pd_event_free(&event);
+        pdt_writer w;
+        pdt_writer_init(&w, "");
+        pdt_put_event(&w, &copy);
+        CHECK_STR(w.text.ptr, lines[i]);
+        pdt_writer_free(&w);
+        pd_event_free(&copy);
+    }
+}
+
+/* ---- script and inbox lines ------------------------------------------------------------- */
+
+static void test_inbox_lines_round_trip(void) {
+    const char *lines[] = {
+        "worker 1 commit x504e",       "worker 2 call 7 \"text\" \"measure\" x",
+        "worker 1 call-typed 3 10 x01", "worker 1 error \"boom\"",
+        "worker 1 ready",              "worker 1 exited 0",
+        "result 1 7 1 x",              "context-menu 5 \"copy\"",
+        "open-url \"pam://x\"",        "image-progress 3 10 20",
+        "image-fetched 3 ok {file \"/a.png\"}", "image-fetched 3 err \"404\"",
+        "media-stored 4 9 ok \"/m\" 12", "terminal 8",
+    };
+    for (size_t i = 0; i < sizeof lines / sizeof *lines; i++) {
+        char error[256] = "";
+        pd_inbound *item = pd_trace_parse_inbound(lines[i], strlen(lines[i]), error, sizeof error);
+        CHECK(item != NULL);
+        if (!item) {
+            fprintf(stderr, "inbox %zu: %s\n", i, error);
+            continue;
+        }
+        pd_string line = {0};
+        pd_trace_inbound_line(item, &line);
+        char expected[256];
+        snprintf(expected, sizeof expected, "< %s", lines[i]);
+        CHECK_STR(line.ptr, expected);
+        pd_string_free(&line);
+        pd_inbound_free(item);
+    }
+}
+
+static void test_driving_consumes_inputs_after_their_outputs(void) {
+    const char *trace = "PDT1\n"
+                        "@platform \"macos\"\n"
+                        "> window_metrics 1 => {{#44480000 #44160000} #3f800000 #3f800000 0 #42700000 0}\n"
+                        "< pump 5\n"
+                        "< event window-focus-changed 1 1\n"
+                        "> request_frame\n"
+                        "< inbox\n"
+                        "< worker 1 ready\n"
+                        "< capture\n";
+    char error[128] = "";
+    pd_trace_header header;
+    pd_trace_header_init(&header);
+    CHECK(pd_trace_header_parse(&header, trace, strlen(trace), error, sizeof error));
+    CHECK(header.platform.len == 5 && memcmp(header.platform.ptr, "macos", 5) == 0);
+    pd_trace_script *script = pd_trace_script_parse(trace, strlen(trace), error, sizeof error);
+    CHECK(script != NULL);
+    char *buffer = NULL;
+    size_t size = 0;
+    FILE *out = open_memstream(&buffer, &size);
+    pd_trace_start_driving(out, true, &header, script);
+    pd_trace_input_kind kind;
+    uint64_t time;
+    bool events_only;
+    CHECK(pd_trace_next_input(&kind, &time, &events_only) && kind == PD_TRACE_INPUT_PUMP && time == 5);
+    /* One output recorded before the event: not due yet. */
+    CHECK(!pd_trace_events_pending(false));
+    pdt_writer w;
+    pdt_writer_init(&w, "window_metrics 1");
+    pd_trace_output(w.text.ptr, w.text.len);
+    pdt_writer_free(&w);
+    CHECK(pd_trace_events_pending(false));
+    pam_desktop_backend_event event;
+    CHECK(pd_trace_script_event(&event));
+    CHECK(event.kind == PAM_DESKTOP_EVENT_WINDOW_FOCUS_CHANGED && event.u.window_focus_changed.focused);
+    pd_event_free(&event);
+    /* The inbox waits for the second output; real items are dropped. */
+    CHECK(pd_trace_take_inbox(pd_inbound_new(PD_INBOUND_RELOAD)) == NULL);
+    pd_trace_output("request_frame", 13);
+    pd_inbound *items = pd_trace_take_inbox(NULL);
+    CHECK(items && items->kind == PD_INBOUND_WORKER && items->message.kind == PD_MESSAGE_READY && !items->next);
+    pd_inbound_list_free(items);
+    pdt_reader r;
+    CHECK(pd_trace_recorded_answer("window_metrics", &r));
+    pam_desktop_window_metrics metrics;
+    CHECK(pdt_get_window_metrics(&r, &metrics) && metrics.size.width == 800.0f && metrics.refresh_rate == 60.0f);
+    pdt_reader_free(&r);
+    CHECK(!pd_trace_recorded_answer("window_metrics", &r));
+    CHECK(pd_trace_next_input(&kind, &time, &events_only) && kind == PD_TRACE_INPUT_CAPTURE);
+    CHECK(!pd_trace_next_input(&kind, &time, &events_only));
+    pd_trace_finish();
+    pd_trace_header_free(&header);
+    CHECK(strstr(buffer, "PDT1\n@window ") == buffer);
+    CHECK(strstr(buffer, "> window_metrics 1\n< event window-focus-changed 1 1\n> request_frame\n< inbox\n< worker 1 "
+                         "ready\n") != NULL);
+    free(buffer);
+}
+
+/* ---- timers ---------------------------------------------------------------------------- */
+
+static void test_timers_fire_in_order_and_can_be_replaced(void) {
+    pd_timers timers = {0};
+    pd_timers_schedule(&timers, pd_timer_make(PD_TIMER_LONG_PRESS, 1), 300);
+    pd_timers_schedule(&timers, pd_timer_make(PD_TIMER_PRESS_IN, 2), 100);
+    pd_timers_schedule(&timers, pd_timer_make(PD_TIMER_SCRIPT, 0), 100);
+    pd_timers_schedule(&timers, pd_timer_make(PD_TIMER_LONG_PRESS, 1), 200); /* replaces 300 */
+    uint64_t deadline = 0;
+    CHECK(pd_timers_next_deadline(&timers, &deadline) && deadline == 100);
+    CHECK(pd_timers_is_pending(&timers, pd_timer_make(PD_TIMER_LONG_PRESS, 1)));
+    size_t count = 0;
+    pd_timer *due = pd_timers_take_due(&timers, 250, &count);
+    CHECK(count == 3);
+    CHECK(pd_timer_eq(due[0], pd_timer_make(PD_TIMER_PRESS_IN, 2)));
+    CHECK(pd_timer_eq(due[1], pd_timer_make(PD_TIMER_SCRIPT, 0)));
+    CHECK(pd_timer_eq(due[2], pd_timer_make(PD_TIMER_LONG_PRESS, 1)));
+    free(due);
+    CHECK(!pd_timers_next_deadline(&timers, &deadline));
+    pd_timers_schedule(&timers, pd_timer_make(PD_TIMER_MARQUEE, 9), 10);
+    CHECK(pd_timers_cancel(&timers, pd_timer_make(PD_TIMER_MARQUEE, 9)));
+    CHECK(!pd_timers_cancel(&timers, pd_timer_make(PD_TIMER_MARQUEE, 9)));
+    pd_timers_free(&timers);
+}
+
+/* ---- event queue and inbox ------------------------------------------------------------------ */
+
+static int wakes = 0;
+static void count_wake(void *context) {
+    (void)context;
+    wakes++;
+}
+
+static void test_queue_and_inbox(void) {
+    pam_desktop_event_queue *queue = pam_desktop_event_queue_new();
+    char text[] = "hello";
+    pam_desktop_backend_event event;
+    memset(&event, 0, sizeof event);
+    event.kind = PAM_DESKTOP_EVENT_MENU_ACTION;
+    event.u.menu_action.id.ptr = text;
+    event.u.menu_action.id.len = 5;
+    for (int i = 0; i < 40; i++) {
+        pam_desktop_event_queue_push(queue, &event); /* no runtime installed: no drain */
+    }
+    text[0] = 'j'; /* the queue holds its own copy */
+    size_t count = 0;
+    pam_desktop_backend_event *events = pd_event_queue_take_all(queue, &count);
+    CHECK(count == 40);
+    CHECK(events[39].u.menu_action.id.len == 5 && memcmp(events[39].u.menu_action.id.ptr, "hello", 5) == 0);
+    for (size_t i = 0; i < count; i++) {
+        pd_event_free(&events[i]);
+    }
+    free(events);
+    pam_desktop_event_queue_push_deferred(queue, &event);
+    pam_desktop_event_queue_free(queue); /* frees the queued copy */
+
+    pd_inbox *inbox = pd_inbox_new(count_wake, NULL);
+    pd_inbox_post(inbox, pd_inbound_new(PD_INBOUND_RELOAD));
+    pd_inbox_post(inbox, pd_inbound_new(PD_INBOUND_TERMINAL));
+    CHECK(wakes == 1); /* one wake until the UI thread takes the batch */
+    pd_reply reply = pd_reply_new(inbox, 3, 11);
+    pd_reply_failure(reply, "nope");
+    pd_inbox_release(inbox); /* the posted items go with the last reference */
+}
+
+/* ---- worker ---------------------------------------------------------------------------------- */
+
+typedef struct received {
+    pthread_mutex_t lock;
+    pthread_cond_t changed;
+    int kinds[8];
+    int count;
+    bool exited;
+} received;
+
+static void sink(void *context, pd_worker_message *message) {
+    received *r = context;
+    pthread_mutex_lock(&r->lock);
+    if (r->count < 8) {
+        r->kinds[r->count++] = message->kind;
+    }
+    if (message->kind == PD_MESSAGE_EXITED) {
+        r->exited = true;
+    }
+    pd_worker_message_free(message);
+    pthread_cond_broadcast(&r->changed);
+    pthread_mutex_unlock(&r->lock);
+}
+
+static void test_worker_frames_with_a_child(void) {
+    char path[] = "/tmp/pd-worker-test-XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    close(fd);
+    char script[512];
+    /* Reads the first host frame, answers ready and a call, then exits. */
+    snprintf(script, sizeof script,
+             "head -c 5 > '%s'; printf '\\001\\000\\000\\000\\005';"
+             " printf '\\027\\000\\000\\000\\002\\007\\000\\000\\000\\000\\000\\000\\000\\004\\000\\004\\000textmeas\\001\\002';"
+             " test \"$1\" = entry.php",
+             path);
+    pd_worker_command command;
+    pd_worker_command_init(&command, "/bin/sh", "entry.php");
+    pd_worker_command_add_argument(&command, "-c");
+    pd_worker_command_add_argument(&command, script);
+    pd_worker_command_add_argument(&command, "worker");
+    pd_worker_command_set_env(&command, "PAM_TEST", "1");
+    received r;
+    memset(&r, 0, sizeof r);
+    pthread_mutex_init(&r.lock, NULL);
+    pthread_cond_init(&r.changed, NULL);
+    char error[256] = "";
+    pd_worker *worker = pd_worker_spawn(&command, sink, &r, error, sizeof error);
+    CHECK(worker != NULL);
+    if (worker) {
+        pd_worker_resynchronize(worker);
+        struct timespec deadline;
+        clock_gettime(CLOCK_REALTIME, &deadline);
+        deadline.tv_sec += 10;
+        pthread_mutex_lock(&r.lock);
+        while (!r.exited) {
+            if (pthread_cond_timedwait(&r.changed, &r.lock, &deadline) != 0) {
+                break;
+            }
+        }
+        pthread_mutex_unlock(&r.lock);
+        CHECK(r.exited);
+        CHECK(r.count == 3 && r.kinds[0] == PD_MESSAGE_READY && r.kinds[1] == PD_MESSAGE_CALL &&
+              r.kinds[2] == PD_MESSAGE_EXITED);
+        pd_worker_free(worker);
+    } else {
+        fprintf(stderr, "spawn: %s\n", error);
+    }
+    FILE *file = fopen(path, "rb");
+    unsigned char bytes[8] = {0};
+    size_t n = file ? fread(bytes, 1, sizeof bytes, file) : 0;
+    if (file) {
+        fclose(file);
+    }
+    CHECK(n == 5 && bytes[0] == 1 && bytes[1] == 0 && bytes[4] == PD_HOST_RESYNC);
+    unlink(path);
+    pd_worker_command_free(&command);
+    pthread_cond_destroy(&r.changed);
+    pthread_mutex_destroy(&r.lock);
+}
+
+static void test_worker_decode_rejects_short_calls(void) {
+    pd_worker_message message;
+    const uint8_t ready[1] = {0};
+    CHECK(pd_worker_decode(PD_WORKER_READY, ready, 0, &message) && message.kind == PD_MESSAGE_READY);
+    pd_worker_message_free(&message);
+    const uint8_t short_call[4] = {1, 2, 3, 4};
+    CHECK(!pd_worker_decode(PD_WORKER_CALL, short_call, 4, &message));
+    const uint8_t invalid[2] = {0xff, 'a'};
+    CHECK(pd_worker_decode(PD_WORKER_ERROR, invalid, 2, &message) && message.kind == PD_MESSAGE_ERROR);
+    CHECK(message.payload_len == 4 && memcmp(message.payload, "\xef\xbf\xbd" "a", 4) == 0);
+    pd_worker_message_free(&message);
+}
+
+/* ---- misc ---------------------------------------------------------------------------------- */
+
+static void test_environment_json(void) {
+    pam_desktop_window_metrics metrics = {{800.0f, 600.5f}, 1.25f, 1.0f, false, 60.0f, true};
+    char *json = pd_boot_metrics_json(&metrics);
+    CHECK_STR(json, "{\"width\":800,\"height\":600.5,\"density\":1.25,\"fontScale\":1,\"safeAreaTop\":0,"
+                    "\"safeAreaRight\":0,\"safeAreaBottom\":0,\"safeAreaLeft\":0,\"refreshRate\":60,"
+                    "\"reducedMotion\":true,\"deviceType\":\"desktop\",\"pointer\":\"fine\",\"inputMode\":\"mouse\","
+                    "\"displayMode\":\"window\"}");
+    free(json);
+    char *contract = pd_renderer_contract_json();
+    CHECK_STR(contract, "{\"abi\":1,\"events\":[80,2011],\"properties\":[543,2052],\"protocol\":[1,1]}");
+    free(contract);
+    const char report[] = "PAMERR1\n{\"type\":\"Error\",\"phase\":\"render\",\"message\":\"boom\",\"file\":\"a.php\","
+                          "\"line\":3,\"frames\":[{\"call\":\"f()\",\"file\":\"b.php\",\"line\":9}]}";
+    char *description = pd_describe_php_error(report, sizeof report - 1);
+    CHECK_STR(description, "PHP Error in render phase: boom\n    at a.php:3\n    f() (b.php:9)");
+    free(description);
+    description = pd_describe_php_error("plain", 5);
+    CHECK_STR(description, "PHP error: plain");
+    free(description);
+}
+
+static void test_driver_parses_steps(void) {
+    char *error = NULL;
+    pd_driver *driver = pd_driver_parse(
+        pd_str_c("{\"steps\":[{\"wait\":\"#a\"},{\"doubleClick\":\"Go\",\"timeout\":5},{\"type\":\"hi\",\"into\":\"@f\"},"
+                 "{\"sleep\":90000},{\"expectNot\":\"x\"}]}"),
+        &error);
+    CHECK(driver != NULL && pd_driver_steps(driver) == 5);
+    pd_driver_free(driver);
+    driver = pd_driver_parse(pd_str_c("[{\"jump\":1}]"), &error);
+    CHECK(driver == NULL && error && strstr(error, "step 1 is not one the driver knows") == error);
+    free(error);
+    error = NULL;
+    driver = pd_driver_parse(pd_str_c("{\"a\":1}"), &error);
+    CHECK(driver == NULL && error && strcmp(error, "a script is a list of steps") == 0);
+    free(error);
+}
+
+int main(void) {
+    test_writer_escapes_like_rust();
+    test_reader_round_trips();
+    test_events_round_trip();
+    test_inbox_lines_round_trip();
+    test_driving_consumes_inputs_after_their_outputs();
+    test_timers_fire_in_order_and_can_be_replaced();
+    test_queue_and_inbox();
+    test_worker_frames_with_a_child();
+    test_worker_decode_rejects_short_calls();
+    test_environment_json();
+    test_driver_parses_steps();
+    printf("%d checks, %d failures\n", checks, failures);
+    return failures ? 1 : 0;
+}
