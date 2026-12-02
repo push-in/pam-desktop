@@ -426,8 +426,8 @@ static bool failure_contains(pam_module *module, const char *method, const char 
 
 static void a_manifest_without_updates_answers_disabled(void) {
     atomic_store(&exits, 0);
-    pam_module *module = pam_updates_module_new("com.pushin.test", "1.0.0", NULL, NULL, pam_http_client_new(), false,
-                                                count_exit);
+    pam_http_client *client = pam_http_client_new();
+    pam_module *module = pam_updates_module_new("com.pushin.test", "1.0.0", NULL, NULL, client, false, count_exit);
     uint8_t status;
     pam_buf payload = {0};
     CHECK(answer(module, "state", &status, &payload) && status == PAM_MODULE_SUCCESS);
@@ -444,6 +444,7 @@ static void a_manifest_without_updates_answers_disabled(void) {
     CHECK(atomic_load(&exits) == 0);
     pam_buf_free(&payload);
     module->destroy(module);
+    client->destroy(client);
 }
 
 static served not_a_feed(const received *request, void *context) {

@@ -52,7 +52,7 @@ char *pam_strdup(const char *text) { return pam_strndup(text, strlen(text)); }
 
 char *pam_strndup(const char *text, size_t length) {
     char *copy = pam_xmalloc(length + 1);
-    memcpy(copy, text, length);
+    if (length) memcpy(copy, text, length);
     copy[length] = 0;
     return copy;
 }
