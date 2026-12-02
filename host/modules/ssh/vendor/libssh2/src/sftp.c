@@ -819,8 +819,10 @@ static LIBSSH2_SFTP *sftp_init(LIBSSH2_SESSION *session)
                                "Would block starting up channel");
             }
             else {
-                _libssh2_error(session, LIBSSH2_ERROR_CHANNEL_FAILURE,
-                               "Unable to startup channel");
+                /* pam: keep the channel open failure (and its reason) */
+                if(libssh2_session_last_errno(session) == 0)
+                    _libssh2_error(session, LIBSSH2_ERROR_CHANNEL_FAILURE,
+                                   "Unable to startup channel");
                 session->sftpInit_state = libssh2_NB_state_idle;
             }
             return NULL;
@@ -2755,6 +2757,35 @@ sftp_close_handle(LIBSSH2_SFTP_HANDLE *handle)
     LIBSSH2_FREE(session, handle);
 
     return rc;
+}
+
+/* pam: libssh2_sftp_handle_discard
+ * Frees a handle without telling the server: for a subsystem that is broken
+ * or a session that is ending. */
+LIBSSH2_API void
+libssh2_sftp_handle_discard(LIBSSH2_SFTP_HANDLE *handle)
+{
+    LIBSSH2_SFTP *sftp;
+    LIBSSH2_SESSION *session;
+
+    if(!handle)
+        return;
+    sftp = handle->sftp;
+    session = sftp->channel->session;
+    if(handle->close_packet)
+        LIBSSH2_FREE(session, handle->close_packet);
+    _libssh2_list_remove(&handle->node);
+    if(handle->handle_type == LIBSSH2_SFTP_HANDLE_DIR) {
+        if(handle->u.dir.names_left)
+            LIBSSH2_FREE(session, handle->u.dir.names_packet);
+    }
+    else if(handle->handle_type == LIBSSH2_SFTP_HANDLE_FILE) {
+        if(handle->u.file.data)
+            LIBSSH2_FREE(session, handle->u.file.data);
+    }
+    sftp_packetlist_flush(handle);
+    sftp->read_state = libssh2_NB_state_idle;
+    LIBSSH2_FREE(session, handle);
 }
 
 /* libssh2_sftp_close_handle
