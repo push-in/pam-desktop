@@ -9,4 +9,8 @@
 /* `extract_tar_gz`: NULL, or the message updater.rs gives. */
 char *pam_extract_tar_gz(const char *archive, const char *destination);
 
+/* runtime_install::extract: the PAM runtime archive, every entry a file or
+ * folder under `root`. */
+char *pam_extract_pam_archive(const char *archive, const char *destination, const char *root);
+
 #endif

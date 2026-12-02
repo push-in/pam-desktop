@@ -721,28 +721,35 @@ static int unpack_in(archive *a, const entry *e, const pam_buf *path, const char
     return 1;
 }
 
-char *pam_extract_tar_gz(const char *archive_path, const char *destination) {
+/* The update archive (`root` NULL) or the PAM runtime archive of
+ * runtime_install.rs (`root` the release folder). */
+static char *walk(const char *archive_path, const char *destination, const char *root) {
+    const char *what = root ? "the PAM archive" : "the update archive";
     archive a;
     memset(&a, 0, sizeof a);
     a.s.fd = open(archive_path, O_RDONLY | O_CLOEXEC);
     if (a.s.fd < 0) {
         char *reason = pam_os_error(errno);
-        char *message = pam_format("cannot read the update archive: %s", reason);
+        char *message = root ? pam_format("cannot read the PAM archive: %s", reason)
+                             : pam_format("cannot read the update archive: %s", reason);
         free(reason);
         return message;
     }
     if (inflateInit2(&a.s.z, 16 + MAX_WBITS) != Z_OK) {
         close(a.s.fd);
-        return pam_strdup("the update archive is unreadable: cannot start zlib");
+        return pam_format("%s is unreadable: cannot start zlib", what);
     }
     char *message = NULL;
     entry e = {0};
     pam_buf path = {0}, link = {0};
+    size_t entries = 0;
+    uint64_t total = 0;
+    size_t root_length = root ? strlen(root) : 0;
     for (;;) {
         char *error = NULL;
         int got = next_entry(&a, &e, &error);
         if (got < 0) {
-            message = pam_format("the update archive is unreadable: %s", error);
+            message = pam_format("%s is unreadable: %s", what, error);
             free(error);
             break;
         }
@@ -753,38 +760,55 @@ char *pam_extract_tar_gz(const char *archive_path, const char *destination) {
         size_t starts[4096], sizes[4096];
         size_t count = components(path.data, path.length, kinds, starts, sizes, 4096);
         if (count > 4096) count = 4096;
-        bool outside = false;
-        for (size_t index = 0; index < count; index++) {
-            if (kinds[index] != C_NORMAL && kinds[index] != C_CURDIR) outside = true;
-        }
         uint8_t type = e.header[156];
-        if (outside) {
-            message = pam_format("the update archive has a path outside its folder: %s", shown);
-        } else if (type == '2') {
-            if (!entry_link(&e, &link)) {
-                message = pam_strdup("the update archive has a symlink without a target");
+        if (root) {
+            entries++;
+            bool inside = count > 0 && kinds[0] == C_NORMAL && sizes[0] == root_length &&
+                          !memcmp(path.data + starts[0], root, root_length);
+            for (size_t index = 1; inside && index < count; index++) inside = kinds[index] == C_NORMAL;
+            if (entries > 100000) {
+                message = pam_strdup("the PAM archive has too many entries");
+            } else if (!inside) {
+                message = pam_format("the PAM archive has a path outside %s: %s", root, shown);
+            } else if (type != '0' && type != 0 && type != '5') {
+                message = pam_format("the PAM archive has an unexpected special entry: %s", shown);
             } else {
-                long depth = (long)count - 1;
-                if (depth < 0) depth = 0;
-                component link_kinds[4096];
-                size_t link_starts[4096], link_sizes[4096];
-                size_t link_count = components(link.data, link.length, link_kinds, link_starts, link_sizes, 4096);
-                if (link_count > 4096) link_count = 4096;
-                for (size_t index = 0; index < link_count; index++) {
-                    switch (link_kinds[index]) {
-                    case C_NORMAL: depth++; break;
-                    case C_CURDIR: break;
-                    case C_PARENT: depth--; break;
-                    default: depth = -1; break;
-                    }
-                    if (depth < 0) {
-                        message = pam_format("the update archive has a symlink leaving it: %s", shown);
-                        break;
+                total = total > UINT64_MAX - e.size ? UINT64_MAX : total + e.size;
+                if (total > (4ull << 30)) message = pam_strdup("the PAM archive expands beyond 4 GiB");
+            }
+        } else {
+            bool outside = false;
+            for (size_t index = 0; index < count; index++) {
+                if (kinds[index] != C_NORMAL && kinds[index] != C_CURDIR) outside = true;
+            }
+            if (outside) {
+                message = pam_format("the update archive has a path outside its folder: %s", shown);
+            } else if (type == '2') {
+                if (!entry_link(&e, &link)) {
+                    message = pam_strdup("the update archive has a symlink without a target");
+                } else {
+                    long depth = (long)count - 1;
+                    if (depth < 0) depth = 0;
+                    component link_kinds[4096];
+                    size_t link_starts[4096], link_sizes[4096];
+                    size_t link_count = components(link.data, link.length, link_kinds, link_starts, link_sizes, 4096);
+                    if (link_count > 4096) link_count = 4096;
+                    for (size_t index = 0; index < link_count; index++) {
+                        switch (link_kinds[index]) {
+                        case C_NORMAL: depth++; break;
+                        case C_CURDIR: break;
+                        case C_PARENT: depth--; break;
+                        default: depth = -1; break;
+                        }
+                        if (depth < 0) {
+                            message = pam_format("the update archive has a symlink leaving it: %s", shown);
+                            break;
+                        }
                     }
                 }
+            } else if (type != '0' && type != 0 && type != '5') {
+                message = pam_format("the update archive has an unexpected special entry: %s", shown);
             }
-        } else if (type != '0' && type != 0 && type != '5') {
-            message = pam_format("the update archive has an unexpected special entry: %s", shown);
         }
         if (!message) {
             int unpacked = unpack_in(&a, &e, &path, destination, &error);
@@ -792,7 +816,7 @@ char *pam_extract_tar_gz(const char *archive_path, const char *destination) {
                 message = pam_format("cannot unpack %s: %s", shown, error);
                 free(error);
             } else if (unpacked == 0) {
-                message = pam_format("the update archive escapes its folder: %s", shown);
+                message = pam_format("%s escapes its folder: %s", what, shown);
             }
         }
         free(shown);
@@ -804,5 +828,18 @@ char *pam_extract_tar_gz(const char *archive_path, const char *destination) {
     inflateEnd(&a.s.z);
     free(a.s.error);
     close(a.s.fd);
+    if (!message && root) {
+        char *folder = pam_path_join(destination, root);
+        if (!pam_is_dir(folder)) message = pam_format("the PAM archive has no %s folder", root);
+        free(folder);
+    }
     return message;
+}
+
+char *pam_extract_tar_gz(const char *archive_path, const char *destination) {
+    return walk(archive_path, destination, NULL);
+}
+
+char *pam_extract_pam_archive(const char *archive_path, const char *destination, const char *root) {
+    return walk(archive_path, destination, root);
 }
