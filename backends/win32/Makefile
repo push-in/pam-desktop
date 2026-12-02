@@ -1,0 +1,50 @@
+# Win32 backend of PAM Desktop in C (stage 9 of docs/rustless-plan.md).
+#
+# Cross-builds with mingw-w64 (x86_64-w64-mingw32-gcc; arm64 with
+# llvm-mingw: make CC=aarch64-w64-mingw32-clang) and runs the tests and the
+# trace replay under Wine (see tools/Dockerfile and tools/run.sh).
+#
+#   make            backend library, unit tests, replay tool
+#   make test       unit tests under Wine
+CC ?= x86_64-w64-mingw32-gcc
+AR ?= x86_64-w64-mingw32-ar
+ifeq ($(origin CC),default)
+CC = x86_64-w64-mingw32-gcc
+endif
+ifeq ($(origin AR),default)
+AR = x86_64-w64-mingw32-ar
+endif
+WINE ?= wine
+OUT ?= build
+
+CFLAGS ?= -O2 -g
+CFLAGS += -std=c11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
+	-ffp-contract=off -fno-fast-math -I../../include -Iinclude
+LIBS = -ld2d1 -ldwrite -ld3d11 -ldxgi -lwindowscodecs -lole32 -loleaut32 -luuid -ldwmapi \
+	-lgdi32 -luser32 -lshell32 -lshlwapi -lcomctl32 -luxtheme -lcomdlg32 -limm32
+
+SRC = $(wildcard src/*.c) shim/core_shim.c
+OBJ = $(patsubst %.c,$(OUT)/%.o,$(SRC))
+
+all: $(OUT)/libpam_desktop_win32.a $(OUT)/w32_tests.exe $(OUT)/trace_replay.exe
+
+$(OUT)/%.o: %.c src/w32.h include/backend_assumed.h include/pam_desktop_win32.h ../../include/pam_desktop_backend.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -DPAM_DESKTOP_NO_PIXELS -c $< -o $@
+
+$(OUT)/libpam_desktop_win32.a: $(OBJ)
+	$(AR) rcs $@ $^
+
+$(OUT)/w32_tests.exe: tests/w32_tests.c tests/core_stub.c $(OUT)/libpam_desktop_win32.a
+	$(CC) $(CFLAGS) -DPAM_DESKTOP_NO_PIXELS -Isrc $^ -o $@ $(LIBS)
+
+$(OUT)/trace_replay.exe: replay/main.c replay/pdt.c replay/core_events.c $(OUT)/libpam_desktop_win32.a
+	$(CC) $(CFLAGS) -DPAM_DESKTOP_NO_PIXELS -Isrc -Ireplay $^ -o $@ $(LIBS)
+
+test: $(OUT)/w32_tests.exe
+	$(WINE) $(OUT)/w32_tests.exe
+
+clean:
+	rm -rf $(OUT)
+
+.PHONY: all test clean
