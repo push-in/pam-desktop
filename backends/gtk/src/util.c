@@ -89,3 +89,31 @@ char *pgtk_trim_dup(const char *text)
        trims (CSS lists, names). */
     return g_strstrip(g_strdup(text));
 }
+
+typedef struct {
+    void (*function)(gpointer data);
+    gpointer data;
+} Once;
+
+static gboolean run_once(gpointer data)
+{
+    Once *once = data;
+    once->function(once->data);
+    return G_SOURCE_REMOVE;
+}
+
+guint pgtk_timeout_once(guint ms, void (*function)(gpointer data), gpointer data)
+{
+    Once *once = g_new(Once, 1);
+    once->function = function;
+    once->data = data;
+    return g_timeout_add_full(G_PRIORITY_DEFAULT, ms, run_once, once, g_free);
+}
+
+guint pgtk_idle_once(gint priority, void (*function)(gpointer data), gpointer data)
+{
+    Once *once = g_new(Once, 1);
+    once->function = function;
+    once->data = data;
+    return g_idle_add_full(priority, run_once, once, g_free);
+}

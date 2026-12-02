@@ -71,6 +71,11 @@ char *pgtk_fmt_f64(double value, char buffer[64]);
 /* A copy of `text` without leading and trailing whitespace (g_free). */
 char *pgtk_trim_dup(const char *text);
 
+/* glib::timeout_add_local_once / idle_add_local_full(.., Break) for GLib
+   2.72 (no g_timeout_add_once). */
+guint pgtk_timeout_once(guint ms, void (*function)(gpointer data), gpointer data);
+guint pgtk_idle_once(gint priority, void (*function)(gpointer data), gpointer data);
+
 /* ---- fonts.rs ------------------------------------------------------------ */
 
 void pgtk_invalidate_map(PangoFontMap *map);
@@ -147,6 +152,104 @@ void pgtk_text_set_selection(PangoLayout *layout, const pam_desktop_text_block *
 uint32_t pgtk_text_index_at(PangoLayout *layout, const pam_desktop_spacer_map *map, float x, float y);
 /* GArray of PgtkFragment (g_array_unref). */
 GArray *pgtk_text_box_fragments(PangoLayout *layout, const pam_desktop_text_block *block);
+
+/* ---- values (owned copies of ABI values) ---------------------------------- */
+
+pam_desktop_str pgtk_str_dup(pam_desktop_str text);
+void pgtk_str_clear(pam_desktop_str *text);
+bool pgtk_str_eq(pam_desktop_str a, pam_desktop_str b);
+/* A borrowed view of a C string ("" for NULL). */
+pam_desktop_str pgtk_str_from(const char *text);
+void pgtk_decoration_copy(pam_desktop_decoration *dst, const pam_desktop_decoration *src);
+void pgtk_decoration_clear(pam_desktop_decoration *decoration);
+void pgtk_text_block_copy(pam_desktop_text_block *dst, const pam_desktop_text_block *src);
+void pgtk_text_block_clear(pam_desktop_text_block *block);
+pam_desktop_draw_command *pgtk_draw_commands_copy(const pam_desktop_draw_command *commands, size_t count);
+void pgtk_draw_commands_free(pam_desktop_draw_command *commands, size_t count);
+bool pgtk_backdrop_box_eq(const pam_desktop_backdrop_box *a, const pam_desktop_backdrop_box *b);
+
+/* ---- view.rs ------------------------------------------------------------- */
+
+/* Where a parent places a child widget. */
+typedef struct {
+    pam_desktop_rect frame;
+    pam_desktop_affine transform;
+    bool pointer_targetable;
+    /* The child takes exactly its frame width and clips what does not fit. */
+    bool clip_width;
+} PgtkChildLayout;
+
+bool pgtk_layout_of(GtkWidget *widget, PgtkChildLayout *out);
+/* `set_layout`: the widget's layout, created with the defaults if needed,
+   for the caller to update. */
+PgtkChildLayout *pgtk_layout_entry(GtkWidget *widget);
+void pgtk_forget_layout(GtkWidget *widget);
+
+static inline bool pgtk_affine_is_identity(pam_desktop_affine t)
+{
+    return t.a == 1.0f && t.b == 0.0f && t.c == 0.0f && t.d == 1.0f && t.tx == 0.0f && t.ty == 0.0f;
+}
+static inline bool pgtk_affine_is_translation(pam_desktop_affine t)
+{
+    return t.a == 1.0f && t.b == 0.0f && t.c == 0.0f && t.d == 1.0f;
+}
+
+typedef struct {
+    pam_desktop_text_content content; /* owned */
+    PangoLayout *layout;
+    float wrapped_to;
+    bool has_selection;
+    uint32_t selection_start, selection_end;
+    pam_desktop_spacer_map spacers;
+    GArray *boxes; /* PgtkFragment */
+    float baseline_shift;
+    float line_phase;
+} PgtkTextState;
+
+typedef void (*PgtkResize)(void *data, float width, float height);
+
+typedef struct {
+    bool pointer_passthrough;
+    bool has_image;
+    pam_desktop_image_content image;
+    GdkTexture *texture;
+    pam_desktop_draw_command *drawing;
+    size_t drawing_count;
+    pam_desktop_size size;
+    bool has_text_geometry;
+    pam_desktop_text_geometry text_geometry;
+    pam_desktop_decoration decoration; /* owned */
+    PgtkTextState *text;
+    bool has_content_size;
+    pam_desktop_size content_size;
+    PgtkResize on_resize;
+    void *on_resize_data;
+    GDestroyNotify on_resize_destroy;
+    float blur;
+} PgtkViewState;
+
+#define PAM_TYPE_VIEW (pam_view_get_type())
+G_DECLARE_FINAL_TYPE(PamView, pam_view, PAM, VIEW, GtkWidget)
+
+PamView *pam_view_new(void);
+PgtkViewState *pam_view_state(PamView *view);
+void pam_view_set_text_geometry(PamView *view, pam_desktop_text_geometry geometry);
+void pam_view_set_size(PamView *view, pam_desktop_size size);
+void pam_view_set_decoration(PamView *view, const pam_desktop_decoration *decoration);
+void pam_view_set_text(PamView *view, const pam_desktop_text_content *content);
+void pam_view_set_text_selection(PamView *view, bool has_range, uint32_t start, uint32_t end);
+bool pam_view_text_index_at(PamView *view, float x, float y, uint32_t *out);
+/* Takes a reference to `texture`; NULL clears the image. */
+void pam_view_set_image(PamView *view, const pam_desktop_image_content *content, GdkTexture *texture);
+void pam_view_set_drawing(PamView *view, const pam_desktop_draw_command *commands, size_t count);
+void pam_view_cache_rows(PamView *view, GtkScrolledWindow *scrolled);
+void pam_view_set_content_size(PamView *view, bool has_size, pam_desktop_size size);
+void pam_view_set_on_resize(PamView *view, PgtkResize on_resize, void *data, GDestroyNotify destroy);
+bool pgtk_view_backdrop_inside(GtkWidget *widget);
+float pgtk_snap_text_top(float top);
+/* `subtract(area, holes)`: GArray of pam_desktop_rect. */
+GArray *pgtk_subtract(pam_desktop_rect area, const pam_desktop_rect *holes, size_t count);
+void pgtk_skia_over_matrix(pam_desktop_color fill, graphene_matrix_t *matrix, graphene_vec4_t *offset);
 
 /* ---- prof.rs ------------------------------------------------------------- */
 

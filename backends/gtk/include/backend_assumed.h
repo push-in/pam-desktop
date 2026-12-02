@@ -76,6 +76,19 @@ pam_desktop_color pam_desktop_gradient_color_at(const pam_desktop_gradient *grad
 /* `Shadow::bounds(rect)`. */
 pam_desktop_rect pam_desktop_shadow_bounds(const pam_desktop_shadow *shadow, pam_desktop_rect rect);
 
+/* ---- backdrop.rs (stage 5a, over pam_desktop_pixels of stage 2) ---------- */
+
+/* `backdrop::skia_over(source, under)`: Skia's 8-bit blend, opaque result. */
+pam_desktop_color pam_desktop_backdrop_skia_over(pam_desktop_color source, pam_desktop_color under);
+/* `backdrop::backdrop_fill(decoration)`: false when there is none. */
+bool pam_desktop_backdrop_fill(const pam_desktop_decoration *decoration, pam_desktop_color *fill);
+/* `backdrop::composite(pixels, width, height, stride, sigma, fill, boxes,
+ * scale)` (`fill` NULL for None); pixels are 4-byte, `stride` per row. */
+void pam_desktop_backdrop_composite(uint8_t *pixels, size_t width, size_t height, size_t stride,
+                                    float sigma, const pam_desktop_color *fill,
+                                    const pam_desktop_backdrop_box *boxes, size_t box_count,
+                                    float scale);
+
 /* ---- text.rs (stage 5a): inline boxes ------------------------------------ */
 
 /* `SPACER_OPEN` '(' and `SPACER_CLOSE` U+2060 (WORD JOINER). */

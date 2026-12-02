@@ -6,12 +6,14 @@
 # PKG_CONFIG_PATH may point at a sysroot of the GTK 4 -dev packages.
 
 BUILD ?= build
+# The C pam_desktop_pixels of stage 2 (pixels/ at the repository root).
+PIXELS ?= ../../pixels
 PACKAGES = gtk4 gtk4-x11 pangoft2 fontconfig harfbuzz gstreamer-1.0 gstreamer-video-1.0 gio-unix-2.0
 CC ?= cc
 CFLAGS ?= -O2 -g
 CFLAGS += -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Wno-missing-field-initializers \
-          -Wno-unused-parameter -ffp-contract=off -fno-fast-math -fPIC \
-          $(shell pkg-config --cflags $(PACKAGES))
+          -Wno-unused-parameter -Werror=implicit-function-declaration -ffp-contract=off -fno-fast-math -fPIC \
+          -I$(PIXELS)/include $(shell pkg-config --cflags $(PACKAGES))
 LDLIBS += $(shell pkg-config --libs $(PACKAGES)) -ldl -lm
 ifeq ($(SAN),1)
 CFLAGS += -O1 -fsanitize=address,undefined -fno-omit-frame-pointer
@@ -34,7 +36,11 @@ $(BUILD)/%.o: %.c $(wildcard src/*.h include/*.h tests/*.h)
 $(BUILD)/libpam_desktop_gtk.a: $(OBJECTS)
 	ar rcs $@ $^
 
-$(BUILD)/pam-desktop-gtk-tests: $(TEST_OBJECTS) $(OBJECTS) $(SHIM_OBJECTS)
+$(BUILD)/pixels.o: $(PIXELS)/src/pixels.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/pam-desktop-gtk-tests: $(TEST_OBJECTS) $(OBJECTS) $(SHIM_OBJECTS) $(BUILD)/pixels.o
 	$(CC) $(LDFLAGS) $^ -o $@ $(LDLIBS)
 
 test: $(BUILD)/pam-desktop-gtk-tests

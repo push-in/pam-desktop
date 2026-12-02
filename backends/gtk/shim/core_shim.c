@@ -376,3 +376,80 @@ pam_desktop_rect pam_desktop_shadow_bounds(const pam_desktop_shadow *shadow, pam
     return (pam_desktop_rect){rect.x + shadow->offset.x - amount, rect.y + shadow->offset.y - amount,
                               fmaxf(rect.width + amount * 2.0f, 0.0f), fmaxf(rect.height + amount * 2.0f, 0.0f)};
 }
+
+/* backdrop.rs, over the C pam_desktop_pixels of stage 2. */
+#include "pam_desktop_pixels.h"
+
+pam_desktop_color pam_desktop_backdrop_skia_over(pam_desktop_color source, pam_desktop_color under)
+{
+    uint32_t alpha = source.a;
+#define CHANNEL(s, d) pam_desktop_pixels_over_channel(((uint32_t)(s) * alpha + 127) / 255, alpha, (d))
+    pam_desktop_color out = {CHANNEL(source.r, under.r), CHANNEL(source.g, under.g), CHANNEL(source.b, under.b), 255};
+#undef CHANNEL
+    return out;
+}
+
+bool pam_desktop_backdrop_fill(const pam_desktop_decoration *decoration, pam_desktop_color *fill)
+{
+    pam_desktop_color background = decoration->background;
+    if (decoration->backdrop_blur > 0.0f && background.a > 0 && background.a < 255 && decoration->gradient_count == 0) {
+        *fill = background;
+        return true;
+    }
+    return false;
+}
+
+void pam_desktop_backdrop_composite(uint8_t *pixels, size_t width, size_t height, size_t stride, float sigma,
+                                    const pam_desktop_color *fill, const pam_desktop_backdrop_box *boxes,
+                                    size_t box_count, float scale)
+{
+    pam_desktop_pixels_painted_box *painted = calloc(box_count + 1, sizeof *painted);
+    for (size_t i = 0; i < box_count; i++) {
+        const pam_desktop_backdrop_box *b = &boxes[i];
+        pam_desktop_pixels_painted_box *p = &painted[i];
+        p->rect[0] = b->rect.x * scale;
+        p->rect[1] = b->rect.y * scale;
+        p->rect[2] = (b->rect.x + b->rect.width) * scale;
+        p->rect[3] = (b->rect.y + b->rect.height) * scale;
+        p->radii[0] = b->radii.top_left * scale;
+        p->radii[1] = b->radii.top_right * scale;
+        p->radii[2] = b->radii.bottom_right * scale;
+        p->radii[3] = b->radii.bottom_left * scale;
+        if (b->has_shadow && !b->shadow.inset) {
+            p->has_shadow = 1;
+            p->shadow.offset[0] = b->shadow.offset.x * scale;
+            p->shadow.offset[1] = b->shadow.offset.y * scale;
+            p->shadow.blur = b->shadow.blur * scale;
+            p->shadow.spread = b->shadow.spread * scale;
+            p->shadow.color[0] = b->shadow.color.r;
+            p->shadow.color[1] = b->shadow.color.g;
+            p->shadow.color[2] = b->shadow.color.b;
+            p->shadow.color[3] = b->shadow.color.a;
+        }
+        if (b->has_fill) {
+            p->has_fill = 1;
+            p->fill[0] = b->fill.r;
+            p->fill[1] = b->fill.g;
+            p->fill[2] = b->fill.b;
+            p->fill[3] = b->fill.a;
+        }
+        if (b->has_clip) {
+            p->has_clip = 1;
+            p->clip[0] = b->clip.x * scale;
+            p->clip[1] = b->clip.y * scale;
+            p->clip[2] = (b->clip.x + b->clip.width) * scale;
+            p->clip[3] = (b->clip.y + b->clip.height) * scale;
+        }
+    }
+    uint8_t rgba[4];
+    if (fill) {
+        rgba[0] = fill->r;
+        rgba[1] = fill->g;
+        rgba[2] = fill->b;
+        rgba[3] = fill->a;
+    }
+    size_t length = height ? stride * (height - 1) + width * 4 : 0;
+    pam_desktop_pixels_composite(pixels, length, width, height, stride, sigma, fill ? rgba : NULL, painted,
+                                 box_count);
+    free(painted);
+}

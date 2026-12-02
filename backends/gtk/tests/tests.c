@@ -26,6 +26,10 @@ int pgtk_test_failures;
     X(glyphs_release_drops_every_page)                             \
     X(text_line_heights_are_blink_layout_units)                    \
     X(text_faces_are_sized_in_freetype_26_6)                       \
+    X(view_text_tops_snap_half_up_like_chromium)                   \
+    X(view_flattening_skips_what_earlier_siblings_paint)           \
+    X(view_backdrop_matrix_rounds_to_the_skia_blend)               \
+    X(view_translucent_fills_composite_like_skia)                  \
     PGTK_MORE_TESTS(X)
 
 #define GTK_TESTS(X) PGTK_MORE_GTK_TESTS(X)
