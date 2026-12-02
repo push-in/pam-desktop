@@ -95,3 +95,8 @@ core headers of stages 5a, 5e and 5f and to the engine header.
 `.pdt` traces (`docs/trace-format.md`) write one line per call of this
 vtable, with every field of every argument, so a C backend and the Rust
 backend can be driven by the same trace.
+A backend is checked by replaying a recorded trace into it (the `>` lines,
+in order, up to `< capture`) and comparing its window capture with the
+live run's, pixel for pixel (`trace_replay` does this for GTK; the C GTK
+backend of stage 6 needs the same entry point: apply calls, capture the
+main window content to PNG).
