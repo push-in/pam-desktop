@@ -468,4 +468,16 @@ GtkWidget *pgtk_web_widget(PgtkWebHost *host);
 void pgtk_web_apply(PgtkWebHost *host, const pam_desktop_web_view_state *state);
 void pgtk_web_destroy(PgtkWebHost *host);
 
+
+/* ---- backend.rs -------------------------------------------------------- */
+
+/* GDK key symbol to the W3C UI Events `key` value (g_free). */
+char *pgtk_key_name(guint key);
+/* The widget opacity of a layer: 0 becomes the lowest pickable alpha step. */
+float pgtk_pickable_opacity(float opacity);
+/* `decode_side(longest, limit, vector)`: `limit` <= 0 is none; 0 is none. */
+int pgtk_decode_side(int longest, int limit, bool vector);
+void pgtk_style_scrollbar(GtkScrolledWindow *scrolled, const pam_desktop_scroll_config *config);
+void pgtk_style_gutter(GtkScrolledWindow *scrolled, const pam_desktop_decoration *decoration);
+
 #endif
