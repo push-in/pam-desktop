@@ -120,14 +120,14 @@ static char *check(const char *text) {
 
 static void structs(void) {
     EXPECT_STRUCT("{\"schemaVersion\":1,\"version\":\"1\",\"artifacts\":[]}", "ok");
-    EXPECT_STRUCT("{\"schemaVersion\":1,\"version\":\"1\"}", "missing field `artifacts` at line 1 column 34");
+    EXPECT_STRUCT("{\"schemaVersion\":1,\"version\":\"1\"}", "missing field `artifacts` at line 1 column 33");
     EXPECT_STRUCT("{\"schemaVersion\":1,\"x\":1}",
                   "unknown field `x`, expected one of `schemaVersion`, `version`, `notesUrl`, `artifacts` at line 1 column 22");
     EXPECT_STRUCT("{\"schemaVersion\":\"1\"}", "invalid type: string \"1\", expected u16 at line 1 column 20");
     EXPECT_STRUCT("{\"schemaVersion\":70000}", "invalid value: integer `70000`, expected u16 at line 1 column 22");
     EXPECT_STRUCT("{\"schemaVersion\":1,\"schemaVersion\":1}", "duplicate field `schemaVersion` at line 1 column 34");
     EXPECT_STRUCT("{\"schemaVersion\":1,\"version\":\"1\",\"artifacts\":[{\"platform\":1}]}",
-                  "missing field `url` at line 1 column 61");
+                  "missing field `url` at line 1 column 60");
     EXPECT_STRUCT("[]", "invalid length 0, expected struct Release with 4 elements at line 1 column 2");
     EXPECT_STRUCT("{\"schemaVersion\":1", "EOF while parsing an object at line 1 column 18");
     EXPECT_STRUCT("3", "invalid type: integer `3`, expected struct Release at line 1 column 1");

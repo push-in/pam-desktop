@@ -62,6 +62,14 @@ static void sha1(const uint8_t *data, size_t length, uint8_t digest[20]) {
     }
 }
 
+void pam_ws_accept_digest(const char *text, char out[29]) {
+    uint8_t digest[20];
+    sha1((const uint8_t *)text, strlen(text), digest);
+    char *encoded = pam_base64_encode(digest, 20);
+    memcpy(out, encoded, 29);
+    free(encoded);
+}
+
 /* ---- the event queue ------------------------------------------------------------------------------ */
 
 typedef struct event {

@@ -19,4 +19,7 @@ bool pam_ws_events_offer(pam_ws_events *events, long kind, const char *text);
 void pam_ws_events_next(pam_ws_events *events, pam_reply *reply);
 void pam_ws_events_release(pam_ws_events *events);
 
+/* base64(SHA-1(text)): the Sec-WebSocket-Accept of `key + GUID` (tests). */
+void pam_ws_accept_digest(const char *text, char out[29]);
+
 #endif
