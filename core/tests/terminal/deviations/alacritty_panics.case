@@ -1,0 +1,37 @@
+# Inputs on which alacritty_terminal 0.26 panics or never returns; the C
+# port gives them a defined result (docs/terminal.md, "Deviations"). Run
+# only by the C driver (make -f terminal.mk asan), not compared.
+#
+# 1. A wide character on a one-column grid: index out of bounds in
+#    Grid::cursor_cell (grid/mod.rs:439). C drops the character.
+term 1 3 10
+feed a\xe4\xb8\xadb\xf0\x9f\x98\x80
+snap
+paint
+# 2. Shrinking to one column with a wide character on screen: endless
+#    loop in shrink_columns (grid/resize.rs:290) that allocates rows until
+#    memory runs out. C keeps the character in the single column.
+term 4 2 10
+feed \xe4\xb8\xad
+resize 1 2
+snap
+resize 3 2
+snap
+paint
+# 3. A block selection starting on the right half of the last column:
+#    index out of bounds in line_to_string (term/mod.rs:584). C selects
+#    nothing.
+term 3 3 0
+feed abcdefghi
+select block 0 2 r
+update 2 0 l
+snap
+paint
+# 4. Selection points outside the grid: index out of bounds. C clamps
+#    them to the last line and column.
+term 4 2 0
+feed abcd
+select simple 0 30 l
+update 9 2 r
+snap
+paint

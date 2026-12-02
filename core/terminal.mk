@@ -76,7 +76,7 @@ parity: $(BUILD)/terminal_driver $(BUILD)/terminal_driver_san
 
 asan: $(BUILD)/terminal_unit_san $(BUILD)/terminal_driver_san $(BUILD)/terminal_fuzz_san
 	$(RUN_SAN) $(BUILD)/terminal_unit_san
-	$(RUN_SAN) $(BUILD)/terminal_driver_san tests/terminal/cases/*.case > /dev/null
+	$(RUN_SAN) $(BUILD)/terminal_driver_san tests/terminal/cases/*.case tests/terminal/deviations/*.case > /dev/null
 	$(RUN_SAN) $(BUILD)/terminal_fuzz_san 1 20000
 	@echo "terminal under ASan/UBSan: clean"
 

@@ -1,0 +1,13 @@
+{"argv": ["bash", "--norc", "--noprofile", "-i"],
+ "env": {"PS1": "\\[\\e[1;32m\\]pam\\[\\e[0m\\]:\\[\\e[34m\\]\\w\\[\\e[0m\\]$ "},
+ "timeout": 20,
+ "steps": [[0.5, "ls --color=always -la /usr/share/terminfo | head -20\r"],
+           [0.5, "printf '\\e[1;31mred \\e[42mgreen bg\\e[0m \\e[4munder\\e[0m \\e[7mrev\\e[0m\\n'\r"],
+           [0.3, "printf 'wide: \\u4e2d\\u6587\\u5b57 emoji: \\U1F600\\U1F44D\\U1F3FD combining: e\\u0301 a\\u0300\\u0301 Z\\u0336\\u0336\\n'\r"],
+           [0.3, "for i in $(seq 1 40); do printf 'line %02d %s\\n' $i $(printf '%*s' $i '' | tr ' ' '#'); done\r"],
+           [0.3, "tput cup 3 10; printf HERE; tput cup 30 0; tput setaf 3; echo yellow; tput sgr0\r"],
+           [0.3, "printf '\\e[3;6r\\e[6;1Hregion\\n1\\n2\\n3\\e[r\\e[25;1H'\r"],
+           [0.3, "echo a long command line that will certainly wrap around the right edge of the terminal window xxxxxxxxxxxx\r"],
+           [0.3, "printf 'tab\\tstops\\tare\\there\\n'; clear; echo after clear\r"],
+           [0.3, "printf '\\e]0;my title\\a\\e]2;second\\e\\\\'; printf '\\e[?2004h'; printf '\\e[?2004l'\r"],
+           [0.3, "exit\r"]]}

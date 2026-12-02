@@ -1,0 +1,3 @@
+{"argv": ["bash", "-c", "for i in $(seq 1 300); do printf '\\e[3%dmrow %03d\\e[0m \\e[1mbold\\e[0m text \\u00e9\\u4e2d %s\\n' $((i % 8)) $i $(printf '%*s' $((i % 50)) '' | tr ' ' '='); done | less -R"],
+ "timeout": 20,
+ "steps": [[0.8, " "], [0.3, " "], [0.3, "b"], [0.3, "/row 150\r"], [0.3, "n"], [0.3, "G"], [0.3, "g"], [0.3, "jjjjj"], [0.3, "kk"], [0.3, "q"]]}

@@ -21,7 +21,7 @@ static uint32_t below(uint32_t n) { return n ? next() % n : 0; }
 static const char *const PIECES[] = {
     "\x1b[", "\x1b]", "\x1bP", "\x1b[?", "\x1b[?2026h", "\x1b[?2026l", "\x1b[?1049h", "\x1b[?1049l", ";", ":",
     "m", "H", "J", "K", "L", "M", "P", "@", "X", "r", "S", "T", "b", "h", "l", "\x07", "\x1b\\", "\x1b(0",
-    "\x1b(B", "\x1b#8", "\x1bc", "\x1bM", "\x1bD", "\x1bE", "\x0e", "\x0f", "\t", "\r", "\n", "\b",
+    "\x1b(B", "\x1b#8", "\x1b" "c", "\x1bM", "\x1b" "D", "\x1b" "E", "\x0e", "\x0f", "\t", "\r", "\n", "\b",
     "\xe4\xb8\xad", "\xcc\x81", "\xf0\x9f\x98\x80", "\xe2", "\x80", "\xc3", "\xff", "0;title", "4;1;rgb:ff/00/00",
     "8;id=x;http://a", "10;?", "11;?", "\x1b[38;2;1;2;3m", "\x1b[58:2::1:2:3m", "\x1b[4:3m", "\x1b[6n", "\x1b[c",
     "\x1b[>c", "\x1b[14t", "\x1b[18t", "\x1b[22t", "\x1b[23t", "\x1b[?1$p", "\x1b[4$p", "\x1b[3 q", "\x1b[4h",
@@ -80,10 +80,13 @@ int main(int argc, char **argv) {
             case 1: pd_vt_scroll_display(term, (pd_vt_scroll_kind)below(5), (int32_t)below(20) - 10); break;
             case 2: {
                 int32_t lines = (int32_t)pd_vt_screen_lines(term), history = (int32_t)pd_vt_history_size(term);
-                pd_vt_point a = {(int32_t)below((uint32_t)(lines + history)) - history,
-                                 below((uint32_t)pd_vt_columns(term))};
-                pd_vt_point b = {(int32_t)below((uint32_t)(lines + history)) - history,
-                                 below((uint32_t)pd_vt_columns(term))};
+                /* Mostly points inside the grid; sometimes past it (the API
+                 * clamps those, alacritty would panic). */
+                uint32_t over = below(4) ? 0 : 6;
+                pd_vt_point a = {(int32_t)below((uint32_t)(lines + history) + over) - history - (int32_t)over,
+                                 below((uint32_t)pd_vt_columns(term) + over)};
+                pd_vt_point b = {(int32_t)below((uint32_t)(lines + history) + over) - history - (int32_t)over,
+                                 below((uint32_t)pd_vt_columns(term) + over)};
                 pd_vt_selection selection = pd_vt_selection_new((pd_vt_selection_type)below(4), a, below(2));
                 pd_vt_selection_update(&selection, b, below(2));
                 pd_vt_set_selection(term, &selection);

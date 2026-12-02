@@ -1,0 +1,4 @@
+{"argv": ["nano", "--ignorercfiles", "notes.txt"],
+ "timeout": 15,
+ "steps": [[0.8, "first line\rsecond line with \u4e2d\u6587 and \u00e9\r"], [0.3, "a very long line that goes past the right border of the terminal and keeps going on and on"],
+           [0.3, "\u0001"], [0.3, "\u0005"], [0.3, "\u000b"], [0.3, "\u0015"], [0.3, "\u0018"], [0.5, "n"]]}
