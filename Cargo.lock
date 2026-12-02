@@ -2639,6 +2639,9 @@ dependencies = [
 [[package]]
 name = "pam-desktop-pixels"
 version = "2.3.1"
+dependencies = [
+ "cc",
+]
 
 [[package]]
 name = "pam-desktop-ui"
