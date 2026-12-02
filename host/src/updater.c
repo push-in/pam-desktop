@@ -1133,7 +1133,7 @@ static int spawn(const char *program, char *const argv[], const char *directory,
     }
     if (directory) posix_spawn_file_actions_addchdir_np(&actions, directory);
     pid_t child;
-    int code = posix_spawn(&child, program, &actions, NULL, argv, environ);
+    int code = posix_spawn(&child, program, &actions, pam_spawn_attributes(), argv, environ);
     posix_spawn_file_actions_destroy(&actions);
     return code;
 }
@@ -1346,7 +1346,7 @@ static char *verify_replacement(const char *root, pam_bundle_manifest *manifest)
 #ifdef __APPLE__
         char *argv[] = {"/usr/bin/codesign", "--verify", "--deep", "--strict", (char *)root, NULL};
         pid_t child;
-        int code = posix_spawn(&child, argv[0], NULL, NULL, argv, environ);
+        int code = posix_spawn(&child, argv[0], NULL, pam_spawn_attributes(), argv, environ);
         if (code) return io_error("cannot start the macOS signature verification", code);
         int status = 0;
         while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
@@ -1380,7 +1380,7 @@ static char *process_exists(uint32_t pid, bool *exists) {
     posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
     posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);
     posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
-    int code = posix_spawn(&child, argv[0], &actions, NULL, argv, environ);
+    int code = posix_spawn(&child, argv[0], &actions, pam_spawn_attributes(), argv, environ);
     posix_spawn_file_actions_destroy(&actions);
     if (code) return io_error("cannot inspect the parent process with ps", code);
     int status = 0;
@@ -1618,7 +1618,7 @@ static char *extract_archive(const char *archive, const char *destination) {
 #if defined(__APPLE__)
     char *argv[] = {"/usr/bin/ditto", "-x", "-k", (char *)archive, (char *)destination, NULL};
     pid_t child;
-    int code = posix_spawn(&child, argv[0], NULL, NULL, argv, environ);
+    int code = posix_spawn(&child, argv[0], NULL, pam_spawn_attributes(), argv, environ);
     if (code) return io_error("cannot start the portable archive extraction", code);
     int status = 0;
     while (waitpid(child, &status, 0) < 0 && errno == EINTR) {

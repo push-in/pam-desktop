@@ -1,6 +1,7 @@
 /* pam-desktop: the native host. Until the render core and the platform
  * backends are C (stages 3 and 5), `pam_backend_run` is a weak stand-in so
  * every other command works and links. */
+#include <signal.h>
 #include <stdio.h>
 
 #include "host.h"
@@ -13,4 +14,7 @@ __attribute__((weak)) int pam_backend_run(const char *application_id, pam_runtim
 
 __attribute__((weak)) bool pam_driver_failed(void) { return false; }
 
-int main(int argc, char **argv) { return pam_host_main(argc, argv); }
+int main(int argc, char **argv) {
+    signal(SIGPIPE, SIG_IGN); /* as the Rust runtime does before main */
+    return pam_host_main(argc, argv);
+}

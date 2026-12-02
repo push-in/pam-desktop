@@ -2,6 +2,7 @@
  * as rust-recorder (src/record.rs and hooks/updater.rs), so the two can be
  * compared byte for byte (tests/compare.py). */
 #define _GNU_SOURCE
+#include <signal.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +23,7 @@
 #include "tar_gz.h"
 #include "updater.h"
 #include "util.h"
+#include "websocket_module.h"
 
 static char *read_line(void) {
     char *line = NULL;
@@ -139,6 +141,97 @@ static int trace(int argc, char **argv) {
     module->destroy(module);
     pam_buf_free(&payload);
     pam_buf_free(&answer);
+    return 0;
+}
+
+static bool ws_call(pam_module *module, const char *method, const pam_wiremap *map, uint8_t *status, pam_buf *answer) {
+    pam_buf payload = {0};
+    pam_wiremap_encode(map, &payload);
+    pam_reply_box *box = pam_reply_box_new();
+    module->call(module, method, payload.data, payload.length, pam_reply_box_reply(box));
+    answer->length = 0;
+    bool ok = pam_reply_box_wait(box, 20000, status, answer);
+    pam_reply_box_free(box);
+    pam_buf_free(&payload);
+    return ok;
+}
+
+/* ws: see rust-recorder/src/record.rs. */
+static int ws(void) {
+    pam_buf answer = {0}, bytes = {0};
+    for (char *line; (line = read_line()); free(line)) {
+        char *text = strchr(line, ' ');
+        if (text) *text++ = 0;
+        pam_module *module = pam_websocket_module_new(true);
+        pam_wiremap map = {0};
+        pam_wiremap_set_str(&map, "url", line);
+        uint8_t status;
+        bool answered = ws_call(module, "open", &map, &status, &answer);
+        pam_wiremap_free(&map);
+        if (!answered) {
+            printf("none\n");
+        } else if (status != 1) {
+            printf("open %u ", status);
+            pam_buf lossy = {0};
+            pam_buf_utf8_lossy(&lossy, answer.data, answer.length);
+            printf("%.*s\n", (int)lossy.length, (const char *)lossy.data);
+            pam_buf_free(&lossy);
+        } else {
+            pam_wiremap opened;
+            pam_wiremap_decode(answer.data, answer.length, &opened);
+            size_t id_length;
+            const char *id_text = pam_wiremap_text(&opened, "id", &id_length);
+            char *id = pam_strndup(id_text, id_length);
+            pam_wiremap_free(&opened);
+            pam_buf row = {0};
+            for (int round = 0; round < 3; round++) {
+                pam_wiremap request = {0};
+                pam_wiremap_set_str(&request, "id", id);
+                answered = ws_call(module, "next", &request, &status, &answer);
+                pam_wiremap_free(&request);
+                if (row.length) pam_buf_append_str(&row, " | ");
+                if (!answered) {
+                    pam_buf_append_str(&row, "timeout");
+                    break;
+                }
+                if (status != 1) {
+                    pam_buf_printf(&row, "next %u ", status);
+                    pam_buf_utf8_lossy(&row, answer.data, answer.length);
+                    break;
+                }
+                pam_wiremap event;
+                pam_wiremap_decode(answer.data, answer.length, &event);
+                int64_t kind = 0;
+                pam_wiremap_integer(&event, "kind", &kind);
+                size_t length = 0;
+                const char *message = pam_wiremap_text(&event, "text", &length);
+                pam_buf_printf(&row, "%lld:", (long long)kind);
+                if (message) pam_buf_append(&row, message, length);
+                pam_wiremap_free(&event);
+                if (kind == 1 && text) {
+                    unhex(text, &bytes);
+                    pam_wiremap send = {0};
+                    pam_wiremap_set_str(&send, "id", id);
+                    pam_wiremap_set_text(&send, "text", (const char *)bytes.data, bytes.length);
+                    bool sent = ws_call(module, "send", &send, &status, &answer);
+                    pam_wiremap_free(&send);
+                    pam_buf_printf(&row, " | send:%u", sent ? status : 0);
+                }
+                if (kind >= 3) break;
+            }
+            pam_wiremap request = {0};
+            pam_wiremap_set_str(&request, "id", id);
+            ws_call(module, "close", &request, &status, &answer);
+            pam_wiremap_free(&request);
+            printf("ok %.*s\n", (int)row.length, (const char *)row.data);
+            pam_buf_free(&row);
+            free(id);
+        }
+        module->destroy(module);
+        fflush(stdout);
+    }
+    pam_buf_free(&answer);
+    pam_buf_free(&bytes);
     return 0;
 }
 
@@ -551,6 +644,7 @@ static int command(const char *name, int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+    signal(SIGPIPE, SIG_IGN); /* like the host, like every Rust program */
     if (argc < 2) {
         fprintf(stderr, "usage: recorder <command> ...\n");
         return 64;
@@ -559,5 +653,6 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "json")) return json(argv[2]);
     if (!strcmp(argv[1], "floats")) return floats();
     if (!strcmp(argv[1], "wiremap")) return wiremap();
+    if (!strcmp(argv[1], "ws")) return ws();
     return command(argv[1], argc - 2, argv + 2);
 }

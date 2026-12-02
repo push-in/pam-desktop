@@ -17,7 +17,9 @@ import shutil
 import struct
 import subprocess
 import sys
+import socket
 import tarfile
+import threading
 
 RUST, C, WORK = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3])
 ONLY = set(sys.argv[4:])
@@ -774,6 +776,145 @@ def identity_cases(directory):
     return lines
 
 
+class LoopbackServer:
+    """A thread answering every connection on 127.0.0.1 with `behaviour`."""
+
+    def __init__(self, behaviour):
+        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(8)
+        self.port = self.listener.getsockname()[1]
+        self.behaviour = behaviour
+        self.running = True
+        self.thread = threading.Thread(target=self.loop, daemon=True)
+        self.thread.start()
+
+    def loop(self):
+        self.listener.settimeout(0.2)
+        while self.running:
+            try:
+                client, _ = self.listener.accept()
+            except OSError:
+                continue
+            threading.Thread(target=self.serve, args=(client,), daemon=True).start()
+
+    def serve(self, client):
+        try:
+            client.settimeout(5)
+            self.behaviour(client)
+        except OSError:
+            pass
+        finally:
+            client.close()
+
+    def stop(self):
+        self.running = False
+        self.thread.join()
+        self.listener.close()
+
+
+def read_head(client):
+    data = b""
+    while b"\r\n\r\n" not in data:
+        chunk = client.recv(4096)
+        if not chunk:
+            break
+        data += chunk
+    return data
+
+
+def ws_frame(opcode, payload):
+    head = bytes([0x80 | opcode])
+    if len(payload) < 126:
+        head += bytes([len(payload)])
+    else:
+        head += bytes([126]) + struct.pack(">H", len(payload))
+    return head + payload
+
+
+def ws_read(client):
+    head = client.recv(2)
+    if len(head) < 2:
+        return None, b""
+    length = head[1] & 0x7F
+    if length == 126:
+        length = struct.unpack(">H", client.recv(2))[0]
+    mask = client.recv(4) if head[1] & 0x80 else b"\0\0\0\0"
+    data = b""
+    while len(data) < length:
+        data += client.recv(length - len(data))
+    return head[0] & 0x0F, bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+
+
+def ws_accept(client, extra=b""):
+    head = read_head(client).decode("latin-1")
+    key = [line.split(":", 1)[1].strip() for line in head.split("\r\n") if line.lower().startswith("sec-websocket-key:")][0]
+    digest = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest())
+    client.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                   b"Sec-WebSocket-Accept: " + digest + b"\r\n\r\n" + extra)
+
+
+def ws_echo(client):
+    ws_accept(client, ws_frame(1, b"hello"))
+    while True:
+        opcode, data = ws_read(client)
+        if opcode is None or opcode == 8:
+            return
+        if opcode == 1:
+            client.sendall(ws_frame(1, b"echo:" + data))
+
+
+def ws_close_at_once(client):
+    ws_accept(client, ws_frame(8, struct.pack(">H", 1000) + b"bye"))
+    ws_read(client)
+
+
+def ws_binary(client):
+    ws_accept(client, ws_frame(2, b"\x00\x01"))
+    ws_read(client)
+
+
+def ws_bad_accept(client):
+    read_head(client)
+    client.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                   b"Sec-WebSocket-Accept: AAAAAAAAAAAAAAAAAAAAAAAAAAA=\r\n\r\n")
+
+
+def http_ok(client):
+    read_head(client)
+    client.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+
+
+def hang_up(client):
+    client.recv(1)
+
+
+def websocket_section():
+    if ONLY and "ws" not in ONLY:
+        return
+    servers = {name: LoopbackServer(behaviour) for name, behaviour in
+               [("echo", ws_echo), ("close", ws_close_at_once), ("binary", ws_binary), ("accept", ws_bad_accept),
+                ("http", http_ok), ("hangup", hang_up)]}
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    closed = probe.getsockname()[1]
+    probe.close()
+    port = lambda name: servers[name].port
+    lines = [f"ws://127.0.0.1:{port('echo')}/socket {'hi ☃'.encode().hex()}", f"ws://127.0.0.1:{port('echo')}/",
+             f"ws://localhost:{port('echo')}/two-addresses {b'x'.hex()}",
+             f"ws://127.0.0.1:{closed}/", f"ws://localhost:{closed}/", f"wss://127.0.0.1:{closed}/",
+             f"wss://127.0.0.1:{port('hangup')}/", f"wss://localhost:{port('http')}/",
+             f"ws://127.0.0.1:{port('http')}/", f"ws://127.0.0.1:{port('hangup')}/",
+             f"ws://127.0.0.1:{port('accept')}/", f"ws://127.0.0.1:{port('close')}/",
+             f"ws://127.0.0.1:{port('binary')}/", f"ws://[::1]:{closed}/", "ws://127.0.0.1:0/",
+             "wss://user:pw@127.0.0.1/", "http://127.0.0.1/", "ws://bad\thost/", "ws://b_d.invalid..x:99999/"]
+    try:
+        compare("ws", ["ws"], lines)
+    finally:
+        for server in servers.values():
+            server.stop()
+
+
 def secure_interop():
     """Secrets written by one side and read by the other (file store)."""
     if ONLY and "secure-interop" not in ONLY:
@@ -990,6 +1131,7 @@ def main():
     compare("paths", ["paths"], [f"{i} {p}" for i in ["dev.pam.app", "bad", "a.b", "x" * 300 + ".y", "é.x"]
                                  for p in ["/tmp/project", "relative/dir"]])
     compare("affirmative", ["affirmative"], affirmative_cases())
+    websocket_section()
     if not ONLY or "identity" in ONLY:
         compare("identity", ["identity"], identity_cases(f"{WORK}/identity"))
     compare("release-tag", ["release-tag"], ["v1.2.3", "1.2.3", "v1.2", "v01.2.3", "v1.2.3-rc.1", "v1.2.3-rc.01",

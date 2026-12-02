@@ -50,6 +50,11 @@ bool pam_ends_with(const char *text, const char *suffix);
 bool pam_utf8_valid(const uint8_t *text, size_t length);
 /* Number of Unicode scalar values of valid UTF-8. */
 size_t pam_utf8_count(const char *text, size_t length);
+/* std::process::Command's child setup: SIGPIPE back to its default (the
+ * host ignores it, as every Rust program does). For posix_spawn. */
+#include <spawn.h>
+const posix_spawnattr_t *pam_spawn_attributes(void);
+
 /* char::is_whitespace (the Unicode White_Space property). */
 bool pam_unicode_whitespace(uint32_t c);
 /* str::trim on valid UTF-8: the range [*start, *end) of text[0, length). */

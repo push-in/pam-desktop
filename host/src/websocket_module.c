@@ -2,9 +2,12 @@
 #include "websocket_module.h"
 
 #include <errno.h>
+#include <netdb.h>
+#include <unistd.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -450,21 +453,88 @@ static int read_frame(session *s, message *m, const char **failure) {
     }
 }
 
+/* TcpStream::connect_timeout: a non-blocking connect awaited for at most
+ * `timeout_ms`; the socket stays non-blocking. */
+static int connect_within(const struct addrinfo *address, uint64_t timeout_ms) {
+    int fd = socket(address->ai_family, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (fd < 0) return -1;
+    if (connect(fd, address->ai_addr, address->ai_addrlen) == 0) return fd;
+    if (errno != EINPROGRESS) {
+        close(fd);
+        return -1;
+    }
+    uint64_t deadline = pam_monotonic_ms() + timeout_ms;
+    for (;;) {
+        uint64_t now = pam_monotonic_ms();
+        if (now >= deadline) break;
+        struct pollfd entry = {.fd = fd, .events = POLLOUT};
+        int ready = poll(&entry, 1, (int)(deadline - now));
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready <= 0) break;
+        int error = 0;
+        socklen_t size = sizeof error;
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0 && error == 0) return fd;
+        break;
+    }
+    close(fd);
+    return -1;
+}
+
+/* run() of websocket.rs: resolve, then up to 8 addresses in order, 3 s each
+ * and 10 s in all. -1 with *failure set, -2 when stopped meanwhile. */
+static int connect_peer(connection *c, const char **failure) {
+    char port[8];
+    snprintf(port, sizeof port, "%u", (unsigned)c->port);
+    struct addrinfo hints = {.ai_socktype = SOCK_STREAM}, *addresses = NULL;
+    if (getaddrinfo(c->host, port, &hints, &addresses) != 0) {
+        *failure = "WebSocket DNS lookup failed";
+        return -1;
+    }
+    uint64_t deadline = pam_monotonic_ms() + 10000;
+    int fd = -1, tried = 0;
+    for (const struct addrinfo *address = addresses; address && tried < 8; address = address->ai_next, tried++) {
+        if (atomic_load(&c->stopped)) {
+            freeaddrinfo(addresses);
+            return -2;
+        }
+        uint64_t now = pam_monotonic_ms();
+        if (now >= deadline) break;
+        uint64_t remaining = deadline - now;
+        fd = connect_within(address, remaining < 3000 ? remaining : 3000);
+        if (fd >= 0) break;
+    }
+    freeaddrinfo(addresses);
+    if (fd < 0) *failure = "WebSocket connection failed";
+    return fd;
+}
+
 static const char *run(session *s) {
     connection *c = s->c;
-    char *transport = pam_format("%s%s", c->secure ? "https" : "http", strstr(c->url, "://"));
-    pam_stream *stream = NULL;
-    int fd = -1;
-    pam_stream_failure failure = pam_stream_connect(transport, 10000, &stream, &fd);
-    free(transport);
-    if (failure == PAM_STREAM_DNS) return "WebSocket DNS lookup failed";
-    if (failure == PAM_STREAM_CONNECT || failure == PAM_STREAM_UNAVAILABLE) return "WebSocket connection failed";
-    if (failure == PAM_STREAM_TLS) return "WebSocket TLS or handshake failed";
-    s->stream = stream;
-    s->fd = fd;
+    const char *failure = NULL;
+    int fd = connect_peer(c, &failure);
+    if (fd == -2) return NULL;
+    if (fd < 0) return failure;
+    /* Published before TLS so that stopping interrupts the handshake. */
     pthread_mutex_lock(&c->lock);
     c->socket = fd;
     pthread_mutex_unlock(&c->lock);
+    if (atomic_load(&c->stopped)) {
+        pthread_mutex_lock(&c->lock);
+        c->socket = -1;
+        pthread_mutex_unlock(&c->lock);
+        close(fd);
+        return NULL;
+    }
+    pam_stream *stream = c->secure ? pam_stream_tls(fd, c->host, c->port, 10000) : pam_stream_plain(fd);
+    if (!stream) {
+        pthread_mutex_lock(&c->lock);
+        c->socket = -1;
+        close(fd);
+        pthread_mutex_unlock(&c->lock);
+        return "WebSocket TLS or handshake failed";
+    }
+    s->stream = stream;
+    s->fd = fd;
     if (atomic_load(&c->stopped)) return NULL;
     pam_url parsed;
     pam_parse_url(c->url, &parsed);

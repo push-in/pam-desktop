@@ -7,7 +7,10 @@
 #define _GNU_SOURCE
 #include "pam_http.h"
 
+#include <arpa/inet.h>
 #include <dlfcn.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -43,6 +46,11 @@ typedef struct {
 enum {
     OPT_WRITEDATA = 10001,
     OPT_URL = 10002,
+    OPT_SOCKOPTFUNCTION = 20148,
+    OPT_OPENSOCKETFUNCTION = 20163,
+    OPT_OPENSOCKETDATA = 10164,
+    OPT_RESOLVE = 10203,
+    OPT_CLOSESOCKETFUNCTION = 20208,
     OPT_READDATA = 10009,
     OPT_USERAGENT = 10018,
     OPT_HTTPHEADER = 10023,
@@ -633,35 +641,88 @@ pam_http_client *pam_http_client_new(void) {
 /* ---- raw streams (WebSocket) ------------------------------------------------------------------ */
 
 struct pam_stream {
-    CURL *easy;
+    CURL *easy; /* NULL: plain */
+    struct curl_slist *resolve;
+    int fd;
 };
 
-pam_stream_failure pam_stream_connect(const char *url, uint64_t connect_timeout_ms, pam_stream **stream, int *socket) {
+static int stream_open_socket(void *data, int purpose, void *address) {
+    (void)purpose, (void)address;
+    return *(int *)data;
+}
+
+/* The socket stays the caller's: pam_stream_close closes it. */
+static int stream_keep_socket(void *data, int socket) {
+    (void)data, (void)socket;
+    return 0;
+}
+
+static int stream_socket_options(void *data, int socket, int purpose) {
+    (void)data, (void)socket, (void)purpose;
+    return 2; /* CURL_SOCKOPT_ALREADY_CONNECTED */
+}
+
+pam_stream *pam_stream_plain(int socket) {
+    pam_stream *stream = pam_xcalloc(1, sizeof *stream);
+    stream->fd = socket;
+    return stream;
+}
+
+pam_stream *pam_stream_tls(int socket, const char *host, unsigned port, uint64_t timeout_ms) {
     pthread_once(&api_once, load_api);
-    if (!api_ready) return PAM_STREAM_UNAVAILABLE;
-    CURL *easy = api.easy_init();
-    if (!easy) return PAM_STREAM_UNAVAILABLE;
+    CURL *easy = api_ready ? api.easy_init() : NULL;
+    if (!easy) return NULL;
+    bool ipv6 = strchr(host, ':') != NULL;
+    char *url = pam_format("https://%s%s%s:%u/", ipv6 ? "[" : "", host, ipv6 ? "]" : "", port);
+    /* The name was resolved and connected by the caller: pin it to the
+     * peer's address so curl does not resolve it again (the socket
+     * callbacks then hand curl the connected socket). An IP host is not
+     * resolved anyway. */
+    struct curl_slist *resolve = NULL;
+    struct sockaddr_storage peer;
+    socklen_t peer_size = sizeof peer;
+    char address[INET6_ADDRSTRLEN] = {0};
+    if (!ipv6 && getpeername(socket, (struct sockaddr *)&peer, &peer_size) == 0) {
+        const void *raw = peer.ss_family == AF_INET6 ? (const void *)&((struct sockaddr_in6 *)&peer)->sin6_addr
+                                                     : (const void *)&((struct sockaddr_in *)&peer)->sin_addr;
+        if (inet_ntop(peer.ss_family, raw, address, sizeof address)) {
+            char *entry = peer.ss_family == AF_INET6 ? pam_format("%s:%u:[%s]", host, port, address)
+                                                     : pam_format("%s:%u:%s", host, port, address);
+            resolve = api.slist_append(NULL, entry);
+            free(entry);
+        }
+    }
+    int handed = socket;
     api.easy_setopt(easy, OPT_URL, url);
     api.easy_setopt(easy, OPT_NOSIGNAL, 1L);
     api.easy_setopt(easy, OPT_PROTOCOLS, PROTO_HTTP_HTTPS);
     api.easy_setopt(easy, OPT_CONNECT_ONLY, 1L);
-    api.easy_setopt(easy, OPT_CONNECTTIMEOUT_MS, (long)connect_timeout_ms);
+    api.easy_setopt(easy, OPT_CONNECTTIMEOUT_MS, (long)timeout_ms);
+    if (resolve) api.easy_setopt(easy, OPT_RESOLVE, resolve);
+    api.easy_setopt(easy, OPT_OPENSOCKETFUNCTION, stream_open_socket);
+    api.easy_setopt(easy, OPT_OPENSOCKETDATA, &handed);
+    api.easy_setopt(easy, OPT_SOCKOPTFUNCTION, stream_socket_options);
+    api.easy_setopt(easy, OPT_CLOSESOCKETFUNCTION, stream_keep_socket);
     CURLcode code = api.easy_perform(easy);
+    free(url);
     if (code != E_OK) {
         api.easy_cleanup(easy);
-        if (code == E_COULDNT_RESOLVE_HOST || code == E_COULDNT_RESOLVE_PROXY) return PAM_STREAM_DNS;
-        if (code == E_COULDNT_CONNECT || code == E_OPERATION_TIMEDOUT) return PAM_STREAM_CONNECT;
-        return PAM_STREAM_TLS;
+        if (resolve) api.slist_free_all(resolve);
+        return NULL;
     }
-    long fd = -1;
-    api.easy_getinfo(easy, INFO_ACTIVESOCKET, &fd);
-    *socket = (int)fd;
-    *stream = pam_xcalloc(1, sizeof **stream);
-    (*stream)->easy = easy;
-    return PAM_STREAM_OK;
+    pam_stream *stream = pam_xcalloc(1, sizeof *stream);
+    stream->easy = easy;
+    stream->resolve = resolve;
+    stream->fd = socket;
+    return stream;
 }
 
 long pam_stream_send(pam_stream *stream, const void *bytes, size_t length) {
+    if (!stream->easy) {
+        ssize_t count = send(stream->fd, bytes, length, MSG_NOSIGNAL);
+        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return PAM_STREAM_AGAIN;
+        return count < 0 ? -1 : (long)count;
+    }
     size_t sent = 0;
     CURLcode code = api.easy_send(stream->easy, bytes, length, &sent);
     if (code == E_AGAIN) return PAM_STREAM_AGAIN;
@@ -669,6 +730,11 @@ long pam_stream_send(pam_stream *stream, const void *bytes, size_t length) {
 }
 
 long pam_stream_recv(pam_stream *stream, void *buffer, size_t capacity) {
+    if (!stream->easy) {
+        ssize_t count = recv(stream->fd, buffer, capacity, 0);
+        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return PAM_STREAM_AGAIN;
+        return count < 0 ? -1 : (long)count;
+    }
     size_t received = 0;
     CURLcode code = api.easy_recv(stream->easy, buffer, capacity, &received);
     if (code == E_AGAIN) return PAM_STREAM_AGAIN;
@@ -677,6 +743,10 @@ long pam_stream_recv(pam_stream *stream, void *buffer, size_t capacity) {
 
 void pam_stream_close(pam_stream *stream) {
     if (!stream) return;
-    api.easy_cleanup(stream->easy);
+    if (stream->easy) {
+        api.easy_cleanup(stream->easy);
+        if (stream->resolve) api.slist_free_all(stream->resolve);
+    }
+    close(stream->fd);
     free(stream);
 }

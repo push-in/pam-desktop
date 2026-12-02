@@ -1,4 +1,6 @@
 #define _GNU_SOURCE
+#include <pthread.h>
+#include <signal.h>
 #include "util.h"
 
 #include <errno.h>
@@ -853,4 +855,21 @@ void pam_trim(const char *text, size_t length, size_t *start, size_t *end) {
     }
     *start = from;
     *end = to;
+}
+
+static posix_spawnattr_t spawn_attributes;
+static pthread_once_t spawn_once = PTHREAD_ONCE_INIT;
+
+static void init_spawn_attributes(void) {
+    posix_spawnattr_init(&spawn_attributes);
+    sigset_t defaults;
+    sigemptyset(&defaults);
+    sigaddset(&defaults, SIGPIPE);
+    posix_spawnattr_setsigdefault(&spawn_attributes, &defaults);
+    posix_spawnattr_setflags(&spawn_attributes, POSIX_SPAWN_SETSIGDEF);
+}
+
+const posix_spawnattr_t *pam_spawn_attributes(void) {
+    pthread_once(&spawn_once, init_spawn_attributes);
+    return &spawn_attributes;
 }

@@ -139,6 +139,62 @@ fn wiremap() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// `ws`: each line `<url> [<hex text>]`: opens it (development mode), sends
+/// the text once open, and reports the answers and events until it fails,
+/// closes or three events were seen.
+fn ws() -> ExitCode {
+    let mut out = std::io::stdout().lock();
+    for line in lines() {
+        let (url, text) = line.split_once(' ').map_or((line.as_str(), None), |(u, t)| (u, Some(t)));
+        let mut module = crate::modules::websocket::WebSockets::new(true);
+        let call = |module: &mut crate::modules::websocket::WebSockets, method: &str, map: WireMap| {
+            let (reply, answer) = Reply::channel();
+            module.call(method, &map.encode(), reply);
+            answer.recv_timeout(Duration::from_secs(20)).ok()
+        };
+        let mut row = Vec::new();
+        let Some((status, payload)) = call(&mut module, "open", WireMap::new().with("url", url)) else {
+            writeln!(out, "none").unwrap();
+            continue;
+        };
+        if status != 1 {
+            writeln!(out, "open {status} {}", String::from_utf8_lossy(&payload)).unwrap();
+            continue;
+        }
+        let id = WireMap::decode(&payload).unwrap().text("id").unwrap().to_owned();
+        for _ in 0..3 {
+            match call(&mut module, "next", WireMap::new().with("id", id.as_str())) {
+                Some((1, payload)) => {
+                    let event = WireMap::decode(&payload).unwrap();
+                    let kind = event.integer("kind").unwrap_or(0);
+                    row.push(format!("{kind}:{}", event.text("text").unwrap_or("")));
+                    if kind == 1 {
+                        if let Some(text) = text {
+                            let text = String::from_utf8(unhex(text)).unwrap();
+                            let sent = call(&mut module, "send", WireMap::new().with("id", id.as_str()).with("text", text));
+                            row.push(format!("send:{}", sent.map_or(0, |(status, _)| status)));
+                        }
+                    }
+                    if kind >= 3 {
+                        break;
+                    }
+                }
+                Some((status, payload)) => {
+                    row.push(format!("next {status} {}", String::from_utf8_lossy(&payload)));
+                    break;
+                }
+                None => {
+                    row.push(String::from("timeout"));
+                    break;
+                }
+            }
+        }
+        let _ = call(&mut module, "close", WireMap::new().with("id", id.as_str()));
+        writeln!(out, "ok {}", row.join(" | ")).unwrap();
+    }
+    ExitCode::SUCCESS
+}
+
 pub fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.first().map(String::as_str) {
@@ -146,6 +202,7 @@ pub fn main() -> ExitCode {
         Some("json") => json(&arguments[1]),
         Some("floats") => floats(),
         Some("wiremap") => wiremap(),
+        Some("ws") => ws(),
         Some(other) => crate::updater::recorder_hooks::command(other, &arguments[1..]),
         None => {
             eprintln!("usage: pam-host-recorder <command> ...");

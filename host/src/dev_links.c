@@ -208,7 +208,7 @@ static char *safe_id(const char *value) {
 static void refresh_mime_database(const char *applications) {
     char *argv[] = {"update-desktop-database", (char *)applications, NULL};
     pid_t child;
-    if (posix_spawnp(&child, argv[0], NULL, NULL, argv, environ) == 0) {
+    if (posix_spawnp(&child, argv[0], NULL, pam_spawn_attributes(), argv, environ) == 0) {
         int status;
         while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
         }

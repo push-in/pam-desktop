@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "bundle.h"
 
+#include <signal.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -566,6 +567,7 @@ int pam_launch_run(pam_launch *launch) {
         return 1;
     }
     if (child == 0) {
+        signal(SIGPIPE, SIG_DFL); /* Command's child setup */
         for (char **pair = launch->environment; *pair; pair++) putenv(*pair);
         if (chdir(launch->directory) != 0) _exit(127);
         char *argv[4] = {launch->program, launch->arguments[0], launch->arguments[1], NULL};

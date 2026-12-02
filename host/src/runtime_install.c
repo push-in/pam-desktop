@@ -533,7 +533,7 @@ char *pam_check_identity(const char *directory, const char *release) {
     posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
     char *argv[] = {program, "--version", NULL};
     pid_t child;
-    int code = posix_spawn(&child, program, &actions, NULL, argv, environ);
+    int code = posix_spawn(&child, program, &actions, pam_spawn_attributes(), argv, environ);
     posix_spawn_file_actions_destroy(&actions);
     close(pipes[1]);
     free(program);
