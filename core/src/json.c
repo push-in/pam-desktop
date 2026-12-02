@@ -432,6 +432,7 @@ static bool parse_array(parser *p, pd_json *out) {
         first = false;
         pd_json element;
         if (!parse_value(p, &element)) {
+            pd_json_free(&element); /* a partial container */
             return false;
         }
         PD_VEC_PUSH(out->u.array.items, out->u.array.len, cap, element);
@@ -481,6 +482,7 @@ static bool parse_object(parser *p, pd_json *out) {
         p->pos++;
         pd_json value;
         if (!parse_value(p, &value)) {
+            pd_json_free(&value); /* a partial container */
             pd_string_free(&key);
             return false;
         }
