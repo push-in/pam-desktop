@@ -188,7 +188,23 @@ Every directory under [`examples/`](examples) is a runnable application that exe
 - [Migrating from 1.x](docs/migrating-from-1.x.md)
 - [Examples](docs/examples.md)
 - [Repository layout](docs/repository-layout.md)
+- [Terminal in the C core](docs/terminal.md)
 - [Changelog](CHANGELOG.md)
+
+<a id="evaluated-packages"></a>
+## Evaluated packages
+
+Third-party C code the Rust-less core vendors or considered. Downloads are
+n/a for C libraries shipped as tarballs (no package registry counts them).
+
+| package | license | latest version | downloads | decision |
+| --- | --- | --- | --- | --- |
+| [libvterm](https://www.leonerd.org.uk/code/libvterm/) | MIT | 0.3.3 (2023-01-15) | n/a | **Used** in `core/vendor/libvterm` for the terminal (stage 5g): small, plain C99, no dependencies, packaged by every distribution. Only its parser is used, with an opt-in vte-compatible mode and two overflow fixes ([PATCHES.md](core/vendor/libvterm/PATCHES.md)); the grid, scrollback, reflow and selection are a port of alacritty_terminal so the terminal behaves as the Rust version did ([docs/terminal.md](docs/terminal.md)). |
+| libvterm as vendored by Neovim | Apache-2.0 (Neovim) and MIT | in-tree, no release | n/a | Not used: a fork inside Neovim's tree, not released on its own. |
+| [libtsm](https://github.com/Aetf/libtsm) | MIT, with LGPL-2.1+ parts | 4.x | n/a | Not used: state model further from alacritty's (no reflow), and the LGPL parts complicate static linking. |
+| [VTE](https://gitlab.gnome.org/GNOME/vte) | LGPL-3.0+ | GNOME release train | n/a | Not used: a GTK widget, C++ internals, LGPL. |
+| [libghostty-vt](https://github.com/ghostty-org/ghostty) | MIT | no stable C API yet | n/a | Not used: Zig toolchain and an API not yet declared stable. |
+| [st](https://st.suckless.org/) | MIT | 0.9.x | n/a | Not used: the emulator is part of an X11 program, not a library, and has no scrollback. |
 
 <a id="pam-ecosystem"></a>
 ## <picture><img src=".github/assets/icons/plug.svg" width="22" height="22" alt=""></picture> Part of the PAM ecosystem
