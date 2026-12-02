@@ -1,0 +1,24 @@
+# UTF-8 errors (Rust from_utf8 rules), split characters, C1, DEL, REP.
+term 16 4 0
+feed a\xffb\xc3c\xe2\x82d\xf0\x9f\x98e\x80f\xc0\xafg
+snap
+feed \r\n\xed\xa0\x80h\xf4\x90\x80\x80i\xe0\x80j\xc2\x85k\x7fl\xc2\x9bm
+snap
+feed \r\nsplit\xe4
+feed \xb8
+feed \xadok\xe2\x82
+feed \xac\xf0
+feed \x9f\x98\x80
+snap
+feed \r\nx\xe2\x82
+feed \e[31mred\e[0m\xc3
+feed A\xc3
+feed \xa9BC\xe2
+feed \x82\xacQ\xff
+snap
+feed \e[2J\e[Hq\e[3by\e[b\x7f\e[2b\xc2
+feed \x85\e[2b|\e[b
+snap
+feed \xc3\x7f
+feed \xc3\x1b[32mz\xe2\x82\x0a
+snap
