@@ -86,12 +86,14 @@ char *pgtk_prof_report(void)
         totals[j] = item;
     }
     GString *out = g_string_new(NULL);
-    g_string_append_printf(out, "%.1f ms: ", (double)total / 1000.0);
+    char number[G_ASCII_DTOSTR_BUF_SIZE];
+    g_string_append_printf(out, "%s ms: ", g_ascii_formatd(number, sizeof number, "%.1f", (double)total / 1000.0));
     for (size_t i = 0; i < len && i < 8; i++) {
         if (i)
             g_string_append(out, ", ");
-        g_string_append_printf(out, "%s %.1f\xC3\x97%u", totals[i].name,
-                               (double)totals[i].spent_us / 1000.0, totals[i].calls);
+        g_string_append_printf(out, "%s %s\xC3\x97%u", totals[i].name,
+                               g_ascii_formatd(number, sizeof number, "%.1f", (double)totals[i].spent_us / 1000.0),
+                               totals[i].calls);
     }
     g_free(totals);
     return g_string_free(out, FALSE);

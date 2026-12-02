@@ -80,7 +80,10 @@ static void host_closure_unref(gpointer data, GClosure *closure) { host_unref(da
 
 static char *css_color(pam_desktop_color color)
 {
-    return g_strdup_printf("rgba(%u,%u,%u,%.3f)", color.r, color.g, color.b, (double)((float)color.a / 255.0f));
+    /* Rust's `{:.3}` ignores the locale. */
+    char alpha[G_ASCII_DTOSTR_BUF_SIZE];
+    g_ascii_formatd(alpha, sizeof alpha, "%.3f", (double)((float)color.a / 255.0f));
+    return g_strdup_printf("rgba(%u,%u,%u,%s)", color.r, color.g, color.b, alpha);
 }
 
 /* Reports an input event once GTK finished the signal emission it came from. */
