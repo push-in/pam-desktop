@@ -6,10 +6,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <unistd.h>
 
 #include "pd_context.h"
 #include "pd_driver.h"
+#include "pd_platform.h"
 #include "pd_runtime.h"
 #include "pd_shell.h"
 #include "pd_trace.h"
@@ -38,6 +38,34 @@ static int checks = 0;
             fprintf(stderr, "%s:%d: got\n  %s\nexpected\n  %s\n", __FILE__, __LINE__, (actual), (expected));     \
         }                                                                                                        \
     } while (0)
+
+
+/* ---- files ------------------------------------------------------------------------------- */
+
+static char *temporary_path(const char *name) {
+    char *directory = pd_temporary_directory();
+    size_t len = strlen(directory) + strlen(name) + 32;
+    char *path = malloc(len);
+    snprintf(path, len, "%s/%s-%ld", directory, name, pd_process_id());
+    free(directory);
+    return path;
+}
+
+static char *read_whole(const char *path, size_t *len) {
+    FILE *file = fopen(path, "rb");
+    pd_string text = {0};
+    if (file) {
+        char buffer[4096];
+        size_t n;
+        while ((n = fread(buffer, 1, sizeof buffer, file)) > 0) {
+            pd_string_push(&text, buffer, n);
+        }
+        fclose(file);
+    }
+    pd_string_push(&text, "", 0);
+    *len = text.len;
+    return text.ptr ? text.ptr : calloc(1, 1);
+}
 
 /* ---- codec -------------------------------------------------------------------------- */
 
@@ -177,9 +205,8 @@ static void test_driving_consumes_inputs_after_their_outputs(void) {
     CHECK(header.platform.len == 5 && memcmp(header.platform.ptr, "macos", 5) == 0);
     pd_trace_script *script = pd_trace_script_parse(trace, strlen(trace), error, sizeof error);
     CHECK(script != NULL);
-    char *buffer = NULL;
-    size_t size = 0;
-    FILE *out = open_memstream(&buffer, &size);
+    char *trace_path = temporary_path("pd-trace-test");
+    FILE *out = fopen(trace_path, "wb");
     pd_trace_start_driving(out, true, &header, script);
     pd_trace_input_kind kind;
     uint64_t time;
@@ -212,6 +239,10 @@ static void test_driving_consumes_inputs_after_their_outputs(void) {
     CHECK(!pd_trace_next_input(&kind, &time, &events_only));
     pd_trace_finish();
     pd_trace_header_free(&header);
+    size_t size = 0;
+    char *buffer = read_whole(trace_path, &size);
+    remove(trace_path);
+    free(trace_path);
     CHECK(strstr(buffer, "PDT1\n@window ") == buffer);
     CHECK(strstr(buffer, "> window_metrics 1\n< event window-focus-changed 1 1\n> request_frame\n< inbox\n< worker 1 "
                          "ready\n") != NULL);
@@ -307,24 +338,53 @@ static void sink(void *context, pd_worker_message *message) {
     pthread_mutex_unlock(&r->lock);
 }
 
+/* The child reads the first host frame into $PD_TEST_OUT, answers a ready
+ * and a call frame and exits: /bin/sh on POSIX, or PHP when $PD_TEST_PHP
+ * names a php executable (the only choice on Windows). */
+#ifndef _WIN32
+static const char FRAMES_SH[] = "printf '\\001\\000\\000\\000\\005';"
+                                " printf '\\027\\000\\000\\000\\002\\007\\000\\000\\000\\000\\000\\000\\000\\004\\000\\004\\000"
+                                "textmeas\\001\\002'";
+#endif
+static const char FRAMES_PHP[] =
+    "<?php\n"
+    "$in = '';\n"
+    "while (strlen($in) < 5 && !feof(STDIN)) { $in .= fread(STDIN, 5 - strlen($in)); }\n"
+    "file_put_contents(getenv('PD_TEST_OUT'), $in);\n"
+    "fwrite(STDOUT, \"\\x01\\x00\\x00\\x00\\x05\");\n"
+    "fwrite(STDOUT, \"\\x17\\x00\\x00\\x00\\x02\\x07\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x04\\x00\\x04\\x00textmeas\\x01\\x02\");\n"
+    "exit(basename($argv[0]) === basename(getenv('PD_TEST_ENTRY')) ? 0 : 3);\n";
+
 static void test_worker_frames_with_a_child(void) {
-    char path[] = "/tmp/pd-worker-test-XXXXXX";
-    int fd = mkstemp(path);
-    CHECK(fd >= 0);
-    close(fd);
-    char script[512];
-    /* Reads the first host frame, answers ready and a call, then exits. */
-    snprintf(script, sizeof script,
-             "head -c 5 > '%s'; printf '\\001\\000\\000\\000\\005';"
-             " printf '\\027\\000\\000\\000\\002\\007\\000\\000\\000\\000\\000\\000\\000\\004\\000\\004\\000textmeas\\001\\002';"
-             " test \"$1\" = entry.php",
-             path);
+    char *out_path = temporary_path("pd-worker-test");
+    char *script_path = NULL;
+    const char *php = getenv("PD_TEST_PHP");
     pd_worker_command command;
-    pd_worker_command_init(&command, "/bin/sh", "entry.php");
-    pd_worker_command_add_argument(&command, "-c");
-    pd_worker_command_add_argument(&command, script);
-    pd_worker_command_add_argument(&command, "worker");
-    pd_worker_command_set_env(&command, "PAM_TEST", "1");
+    if (php && *php) {
+        script_path = temporary_path("pd-worker-test-php");
+        FILE *script = fopen(script_path, "wb");
+        CHECK(script != NULL);
+        if (script) {
+            fputs(FRAMES_PHP, script);
+            fclose(script);
+        }
+        pd_worker_command_init(&command, php, script_path);
+        pd_worker_command_set_env(&command, "PD_TEST_ENTRY", script_path);
+    } else {
+#ifdef _WIN32
+        fprintf(stderr, "worker test skipped: set PD_TEST_PHP to a php.exe\n");
+        free(out_path);
+        return;
+#else
+        char script[512];
+        snprintf(script, sizeof script, "head -c 5 > \"$PD_TEST_OUT\"; %s; test \"$1\" = entry.php", FRAMES_SH);
+        pd_worker_command_init(&command, "/bin/sh", "entry.php");
+        pd_worker_command_add_argument(&command, "-c");
+        pd_worker_command_add_argument(&command, script);
+        pd_worker_command_add_argument(&command, "worker");
+#endif
+    }
+    pd_worker_command_set_env(&command, "PD_TEST_OUT", out_path);
     received r;
     memset(&r, 0, sizeof r);
     pthread_mutex_init(&r.lock, NULL);
@@ -336,7 +396,7 @@ static void test_worker_frames_with_a_child(void) {
         pd_worker_resynchronize(worker);
         struct timespec deadline;
         clock_gettime(CLOCK_REALTIME, &deadline);
-        deadline.tv_sec += 10;
+        deadline.tv_sec += 20;
         pthread_mutex_lock(&r.lock);
         while (!r.exited) {
             if (pthread_cond_timedwait(&r.changed, &r.lock, &deadline) != 0) {
@@ -351,14 +411,16 @@ static void test_worker_frames_with_a_child(void) {
     } else {
         fprintf(stderr, "spawn: %s\n", error);
     }
-    FILE *file = fopen(path, "rb");
-    unsigned char bytes[8] = {0};
-    size_t n = file ? fread(bytes, 1, sizeof bytes, file) : 0;
-    if (file) {
-        fclose(file);
-    }
+    size_t n = 0;
+    char *bytes = read_whole(out_path, &n);
     CHECK(n == 5 && bytes[0] == 1 && bytes[1] == 0 && bytes[4] == PD_HOST_RESYNC);
-    unlink(path);
+    free(bytes);
+    remove(out_path);
+    free(out_path);
+    if (script_path) {
+        remove(script_path);
+        free(script_path);
+    }
     pd_worker_command_free(&command);
     pthread_cond_destroy(&r.changed);
     pthread_mutex_destroy(&r.lock);
@@ -477,13 +539,13 @@ static void test_menus_decode_like_rust(void) {
     pd_menu_free(&menu);
     CHECK(!pd_menu_parse(pd_str_c("[{\"label\":\"Broken\"}]"), &menu));
     CHECK(!pd_menu_parse(pd_str_c("{}"), &menu));
-    char deep[1024] = "{\"id\":\"leaf\",\"label\":\"Leaf\"}";
+    char deep[2048] = "{\"id\":\"leaf\",\"label\":\"Leaf\"}";
     for (int i = 0; i < 8; i++) {
-        char next[1024];
+        char next[2048];
         snprintf(next, sizeof next, "{\"label\":\"Level\",\"children\":[%s]}", deep);
         strcpy(deep, next);
     }
-    char wrapped[1100];
+    char wrapped[2100];
     snprintf(wrapped, sizeof wrapped, "[%s]", deep);
     CHECK(!pd_menu_parse(pd_str_c(wrapped), &menu));
 

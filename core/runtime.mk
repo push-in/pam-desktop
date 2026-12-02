@@ -6,6 +6,10 @@
 #   make -f runtime.mk test             unit tests
 #   make -f runtime.mk asan             unit tests and trace_driver under ASan + UBSan + LSan
 #
+# Windows (mingw-w64, run under Wine):
+#   make -f runtime.mk CC=x86_64-w64-mingw32-gcc AR=x86_64-w64-mingw32-ar \
+#        EXE=.exe LDFLAGS=-static RUN=wine all test
+#
 # Separate from core/Makefile (stage 5a) until the two stages merge; at that
 # point the sources move under one Makefile.
 
@@ -23,6 +27,9 @@ CFLAGS_BASE = -std=c11 -Wall -Wextra -Wshadow -Wno-unused-parameter \
 CFLAGS ?= -O2 -g
 SAN = -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
 LIBS = -lm -lpthread
+LDFLAGS ?=
+EXE ?=
+RUN ?=
 
 SOURCES = $(wildcard src/*.c)
 S5A_SOURCES = $(wildcard $(S5A_CORE)/src/*.c)
@@ -36,7 +43,7 @@ ENGINE_LIB = $(ENGINE_BUILD)/libpam_desktop_engine.a
 ENGINE_SAN_LIB = $(ENGINE_SAN_BUILD)/libpam_desktop_engine.a
 TEST_SOURCES = $(wildcard tests/unit/*.c)
 
-all: $(BUILD)/libpam_desktop_runtime.a $(BUILD)/trace_driver
+all: $(BUILD)/libpam_desktop_runtime.a $(BUILD)/trace_driver$(EXE)
 
 $(BUILD)/obj/%.o: src/%.c $(HEADERS)
 	@mkdir -p $(dir $@)
@@ -64,20 +71,21 @@ $(ENGINE_SAN_LIB):
 $(BUILD)/libpam_desktop_runtime.a: $(OBJECTS)
 	$(AR) rcs $@ $^
 
-$(BUILD)/trace_driver: tools/trace_driver.c $(BUILD)/libpam_desktop_runtime.a $(ENGINE_LIB)
-	$(CC) $(CFLAGS_BASE) $(CFLAGS) -o $@ $< $(BUILD)/libpam_desktop_runtime.a $(ENGINE_LIB) $(LIBS)
+$(BUILD)/trace_driver$(EXE): tools/trace_driver.c $(BUILD)/libpam_desktop_runtime.a $(ENGINE_LIB)
+	$(CC) $(CFLAGS_BASE) $(CFLAGS) -o $@ $< $(BUILD)/libpam_desktop_runtime.a $(ENGINE_LIB) $(LDFLAGS) $(LIBS)
 
 $(BUILD)/trace_driver_san: tools/trace_driver.c $(SAN_OBJECTS) $(ENGINE_SAN_LIB)
 	$(CC) $(CFLAGS_BASE) -O1 -g $(SAN) -o $@ $< $(SAN_OBJECTS) $(ENGINE_SAN_LIB) $(LIBS)
 
-$(BUILD)/runtime_tests: $(TEST_SOURCES) $(BUILD)/libpam_desktop_runtime.a $(ENGINE_LIB)
-	$(CC) $(CFLAGS_BASE) $(CFLAGS) -Itests -o $@ $(TEST_SOURCES) $(BUILD)/libpam_desktop_runtime.a $(ENGINE_LIB) $(LIBS)
+$(BUILD)/runtime_tests$(EXE): $(TEST_SOURCES) $(BUILD)/libpam_desktop_runtime.a $(ENGINE_LIB)
+	$(CC) $(CFLAGS_BASE) $(CFLAGS) -Itests -o $@ $(TEST_SOURCES) $(BUILD)/libpam_desktop_runtime.a $(ENGINE_LIB) \
+		$(LDFLAGS) $(LIBS)
 
 $(BUILD)/runtime_tests_san: $(TEST_SOURCES) $(SAN_OBJECTS) $(ENGINE_SAN_LIB)
 	$(CC) $(CFLAGS_BASE) -O1 -g $(SAN) -Itests -o $@ $(TEST_SOURCES) $(SAN_OBJECTS) $(ENGINE_SAN_LIB) $(LIBS)
 
-test: $(BUILD)/runtime_tests
-	$(BUILD)/runtime_tests
+test: $(BUILD)/runtime_tests$(EXE)
+	$(RUN) $(BUILD)/runtime_tests$(EXE)
 
 asan: $(BUILD)/runtime_tests_san $(BUILD)/trace_driver_san
 	ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1 $(BUILD)/runtime_tests_san

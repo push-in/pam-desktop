@@ -9,48 +9,19 @@
  * driver. Exit codes: 0, 1 (unconsumed inputs or an error), 64 usage,
  * 66 unreadable input, 73 output not created. */
 #include <errno.h>
-#include <ftw.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
+#include "pd_platform.h"
 #include "pd_runtime.h"
 #include "pd_trace.h"
 
-static int remove_entry(const char *path, const struct stat *status, int flag, struct FTW *walk) {
-    (void)status;
-    (void)flag;
-    (void)walk;
-    remove(path);
-    return 0;
-}
-
-static void remove_tree(const char *path) { nftw(path, remove_entry, 16, FTW_DEPTH | FTW_PHYS); }
-
 static char *join(const char *a, const char *b) {
     size_t n = strlen(a) + strlen(b) + 2;
-    char *path = malloc(n);
+    char *path = pd_xmalloc(n);
     snprintf(path, n, "%s/%s", a, b);
     return path;
-}
-
-static bool make_dirs(const char *path) {
-    char *copy = strdup(path);
-    for (char *p = copy + 1; *p; p++) {
-        if (*p == '/') {
-            *p = 0;
-            if (mkdir(copy, 0777) != 0 && errno != EEXIST) {
-                free(copy);
-                return false;
-            }
-            *p = '/';
-        }
-    }
-    bool ok = mkdir(copy, 0777) == 0 || errno == EEXIST;
-    free(copy);
-    return ok;
 }
 
 static void noop_waker(void *context) { (void)context; }
@@ -75,21 +46,19 @@ static bool drive(const char *script, size_t len, FILE *out, summary *result, ch
         fclose(out);
         return false;
     }
-    const char *temporary = getenv("TMPDIR");
-    if (!temporary || !*temporary) {
-        temporary = "/tmp";
-    }
+    char *temporary = pd_temporary_directory();
     char name[64];
-    snprintf(name, sizeof name, "pam-trace-driver-%ld", (long)getpid());
+    snprintf(name, sizeof name, "pam-trace-driver-%ld", pd_process_id());
     char *scratch = join(temporary, name);
+    free(temporary);
     pam_desktop_runtime_config *config = pd_runtime_config_new();
     config->directories.data = join(scratch, "data");
     config->directories.cache = join(scratch, "cache");
     config->directories.state = join(scratch, "state");
-    config->directories.assets = strndup(header.assets.ptr ? header.assets.ptr : "", header.assets.len);
+    config->directories.assets = pd_xstrndup(header.assets.ptr ? header.assets.ptr : "", header.assets.len);
     const char *created[] = {config->directories.data, config->directories.cache, config->directories.state};
     for (size_t i = 0; i < 3; i++) {
-        if (!make_dirs(created[i])) {
+        if (!pd_make_dirs(created[i])) {
             snprintf(error, capacity, "%s", strerror(errno));
             pd_runtime_config_free(config);
             pd_trace_script_free(parsed);
@@ -116,7 +85,7 @@ static bool drive(const char *script, size_t len, FILE *out, summary *result, ch
     pd_set_string(&config->app_version, header.app_version.ptr ? header.app_version.ptr : "");
     pd_set_string(&config->build_number, header.build_number.ptr ? header.build_number.ptr : "");
     if (header.has_launch_url) {
-        config->launch_url = strndup(header.launch_url.ptr ? header.launch_url.ptr : "", header.launch_url.len);
+        config->launch_url = pd_xstrndup(header.launch_url.ptr ? header.launch_url.ptr : "", header.launch_url.len);
     }
     pd_trace_header_free(&header);
 
@@ -132,7 +101,7 @@ static bool drive(const char *script, size_t len, FILE *out, summary *result, ch
     if (!runtime) {
         pd_trace_finish();
         pam_desktop_event_queue_free(events);
-        remove_tree(scratch);
+        pd_remove_tree(scratch);
         free(scratch);
         return false;
     }
@@ -166,7 +135,7 @@ static bool drive(const char *script, size_t len, FILE *out, summary *result, ch
     pd_runtime_drop(runtime);
     pd_trace_finish();
     pam_desktop_event_queue_free(events);
-    remove_tree(scratch);
+    pd_remove_tree(scratch);
     free(scratch);
     return true;
 }
@@ -206,7 +175,7 @@ int main(int argc, char **argv) {
         }
         setvbuf(out, NULL, _IOFBF, 1 << 20);
     } else {
-        out = fdopen(dup(STDOUT_FILENO), "wb");
+        out = pd_stdout_stream();
     }
     summary result;
     char error[512] = "";
