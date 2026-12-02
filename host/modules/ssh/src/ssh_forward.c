@@ -3,20 +3,14 @@
  * server. */
 #include "ssh_conn.h"
 
-#include <arpa/inet.h>
 #include <errno.h>
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
-#ifndef MSG_NOSIGNAL
-#define MSG_NOSIGNAL 0
+#ifdef _WIN32
+#define SHUT_WR SD_SEND
 #endif
 
 int ssh_bind_address(const char *host, size_t length, uint16_t port, bool allow_non_loopback,
@@ -174,7 +168,7 @@ void ssh_forward_stop_call(ssh_shared *shared, const pam_wiremap *data, pam_repl
 
 typedef struct carried {
     struct carried *next;
-    int sock;
+    ssh_socket sock;
     ssh_open *open;
     LIBSSH2_CHANNEL *channel;
     uint8_t up[BUFFER], down[BUFFER];   /* local->remote, remote->local */
@@ -188,7 +182,7 @@ typedef struct forward_task {
     atomic_size_t *permit;
     char id[SSH_ID_SIZE];
     ssh_flag *stop;
-    int listener;
+    ssh_socket listener;
     char *remote_host;
     uint16_t remote_port;
     carried *connections;
@@ -213,16 +207,15 @@ static void drop_connection(ssh_conn *conn, carried *c)
         ssh_open_finish(conn, c->open);
     if (c->channel)
         ssh_conn_free_channel(conn, c->channel);
-    if (c->sock >= 0)
-        close(c->sock);
+    ssh_socket_close(c->sock);
     free(c);
 }
 
 static void finish(ssh_conn *conn, forward_task *t)
 {
-    if (t->listener >= 0) {
-        close(t->listener);
-        t->listener = -1;
+    if (t->listener != SSH_NO_SOCKET) {
+        ssh_socket_close(t->listener);
+        t->listener = SSH_NO_SOCKET;
     }
     while (t->connections) {
         carried *c = t->connections;
@@ -253,7 +246,7 @@ static bool carry(ssh_conn *conn, carried *c, bool *ended)
         bool moved = false;
         /* local -> remote */
         if (c->up_at == c->up_length && !c->local_eof) {
-            ssize_t n = recv(c->sock, c->up, BUFFER, 0);
+            ptrdiff_t n = ssh_socket_recv(c->sock, c->up, BUFFER);
             if (n > 0) {
                 c->up_length = (size_t)n;
                 c->up_at = 0;
@@ -261,7 +254,7 @@ static bool carry(ssh_conn *conn, carried *c, bool *ended)
             } else if (n == 0) {
                 c->local_eof = true;
                 moved = true;
-            } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+            } else if (!ssh_net_would_block(ssh_net_error())) {
                 *ended = true; /* errors after the tunnel opened are the peers closing */
                 return true;
             }
@@ -309,10 +302,10 @@ static bool carry(ssh_conn *conn, carried *c, bool *ended)
             }
         }
         while (c->down_at < c->down_length) {
-            ssize_t n = send(c->sock, c->down + c->down_at, c->down_length - c->down_at,
-                             MSG_NOSIGNAL);
+            ptrdiff_t n =
+                ssh_socket_send(c->sock, c->down + c->down_at, c->down_length - c->down_at);
             if (n < 0) {
-                if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+                if (ssh_net_would_block(ssh_net_error()))
                     break;
                 *ended = true;
                 return true;
@@ -342,9 +335,9 @@ static bool accept_all(ssh_conn *conn, forward_task *t)
     for (;;) {
         struct sockaddr_storage peer;
         socklen_t size = sizeof(peer);
-        int sock = accept(t->listener, (struct sockaddr *)&peer, &size);
-        if (sock < 0) {
-            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+        ssh_socket sock = ssh_socket_accept(t->listener, (struct sockaddr *)&peer, &size);
+        if (sock == SSH_NO_SOCKET) {
+            if (ssh_net_would_block(ssh_net_error()))
                 return progressed;
             ssh_events_offer(conn->events,
                              ssh_event_message(SSH_FORWARD_FAILED, t->id, "forward: listener failed"));
@@ -352,20 +345,14 @@ static bool accept_all(ssh_conn *conn, forward_task *t)
             return true;
         }
         progressed = true;
-        fcntl(sock, F_SETFD, FD_CLOEXEC);
         if (t->active >= SSH_MAX_CONNECTIONS) {
-            close(sock);
+            ssh_socket_close(sock);
             t->failures++;
             report(conn, t);
             continue;
         }
-        int flags = fcntl(sock, F_GETFL, 0);
-        fcntl(sock, F_SETFL, flags | O_NONBLOCK);
         int one = 1;
-        setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-#ifdef SO_NOSIGPIPE
-        setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
-#endif
+        setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, (const void *)&one, sizeof(one));
         char ip[INET6_ADDRSTRLEN] = "";
         int port = 0;
         if (peer.ss_family == AF_INET) {
@@ -383,7 +370,7 @@ static bool accept_all(ssh_conn *conn, forward_task *t)
                                        ip, port);
         if (!c || !c->open) {
             free(c);
-            close(sock);
+            ssh_socket_close(sock);
             t->failures++;
             report(conn, t);
             continue;
@@ -444,7 +431,8 @@ static bool step(ssh_conn *conn, ssh_task *task, int64_t now)
     return progressed;
 }
 
-static void add_fd(struct pollfd **fds, size_t *count, size_t *capacity, int fd, short events)
+static void add_fd(struct pollfd **fds, size_t *count, size_t *capacity, ssh_socket fd,
+                   short events)
 {
     if (*count == *capacity) {
         size_t grown_capacity = *capacity ? *capacity * 2 : 16;
@@ -462,7 +450,7 @@ static void poll_fds(ssh_conn *conn, ssh_task *task, struct pollfd **fds, size_t
 {
     (void)conn;
     forward_task *t = (forward_task *)task;
-    if (t->listener >= 0)
+    if (t->listener != SSH_NO_SOCKET)
         add_fd(fds, count, capacity, t->listener, POLLIN);
     for (carried *c = t->connections; c; c = c->next) {
         if (!c->channel)
@@ -498,25 +486,21 @@ static const ssh_task_ops forward_ops = {step, end, poll_fds, destroy};
 void ssh_forward_start(ssh_conn *conn, ssh_cmd *cmd)
 {
     forward_request *request = cmd->request;
-    int sock = socket(request->address.ss_family, SOCK_STREAM, 0);
-    if (sock < 0) {
+    ssh_socket sock = ssh_socket_open(request->address.ss_family, SOCK_STREAM, 0);
+    if (sock == SSH_NO_SOCKET) {
         ssh_cmd_refuse(cmd, "forward: cannot listen");
         return;
     }
-    fcntl(sock, F_SETFD, FD_CLOEXEC);
-    int one = 1;
-    setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-    if (bind(sock, (struct sockaddr *)&request->address, request->address_length) < 0 ||
-        listen(sock, 1024) < 0) {
-        int error = errno;
-        close(sock);
+    ssh_socket_listener_options(sock);
+    if (bind(sock, (struct sockaddr *)&request->address, (socklen_t)request->address_length) != 0 ||
+        listen(sock, 1024) != 0) {
+        int error = ssh_net_error();
+        ssh_socket_close(sock);
         ssh_cmd_refuse(cmd, error == EADDRINUSE                    ? "forward: address in use"
                             : (error == EACCES || error == EPERM) ? "forward: permission denied"
                                                                    : "forward: cannot listen");
         return;
     }
-    int flags = fcntl(sock, F_GETFL, 0);
-    fcntl(sock, F_SETFL, flags | O_NONBLOCK);
     struct sockaddr_storage bound;
     socklen_t size = sizeof(bound);
     int port = 0;
@@ -528,7 +512,7 @@ void ssh_forward_start(ssh_conn *conn, ssh_cmd *cmd)
     if (!t || !stop) {
         free(t);
         ssh_flag_release(stop);
-        close(sock);
+        ssh_socket_close(sock);
         ssh_cmd_refuse(cmd, "ssh: out of memory");
         return;
     }

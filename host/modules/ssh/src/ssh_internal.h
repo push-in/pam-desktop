@@ -196,6 +196,7 @@ struct ssh_shared {
     ssh_children shells, transfers, forwards;
     atomic_size_t active;  /* sessions connecting or open */
     atomic_size_t threads; /* session threads alive (the Rust runtime) */
+    bool net_started;      /* this instance's WSAStartup (Windows) */
 };
 
 void ssh_shared_retain(ssh_shared *shared);

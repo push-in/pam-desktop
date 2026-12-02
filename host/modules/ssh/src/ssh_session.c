@@ -4,16 +4,10 @@
 #include "ssh_keys.h"
 
 #include <errno.h>
-#include <fcntl.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <unistd.h>
+#include <time.h>
 
 #include <mbedtls/base64.h>
 #include <mbedtls/sha256.h>
@@ -201,10 +195,7 @@ void ssh_conn_release(ssh_conn *conn)
         ssh_cmd_refuse(cmd, "ssh: session closed");
         cmd = next;
     }
-    if (conn->wake_read >= 0)
-        close(conn->wake_read);
-    if (conn->wake_write >= 0)
-        close(conn->wake_write);
+    ssh_wake_close(conn->wake);
     pthread_mutex_destroy(&conn->lock);
     ssh_options_clear(&conn->options);
     if (conn->connect_reply)
@@ -217,9 +208,7 @@ void ssh_conn_release(ssh_conn *conn)
 
 void ssh_conn_wake(ssh_conn *conn)
 {
-    char byte = 1;
-    ssize_t written = write(conn->wake_write, &byte, 1);
-    (void)written; /* a full pipe already wakes the thread */
+    ssh_wake_signal(conn->wake[1]);
 }
 
 static void wake_from_events(void *context) { ssh_conn_wake(context); }
@@ -457,11 +446,12 @@ static bool step_opens(ssh_conn *conn)
 static ssize_t receive(libssh2_socket_t sock, void *buffer, size_t length, int flags,
                        void **abstract)
 {
+    (void)flags;
     ssh_conn *conn = *abstract;
-    ssize_t rc = recv(sock, buffer, length, flags);
+    ptrdiff_t rc = ssh_socket_recv(sock, buffer, length);
     if (rc < 0) {
-        int error = errno;
-        if (error == EINTR || error == ENOENT || error == EWOULDBLOCK || error == EAGAIN)
+        int error = ssh_net_error();
+        if (ssh_net_would_block(error) || error == ENOENT)
             return -EAGAIN;
         return -error;
     }
@@ -484,13 +474,6 @@ static void disconnected(LIBSSH2_SESSION *session, int reason, const char *messa
     conn->received_disconnect = true;
 }
 
-static void set_nonblocking(int fd)
-{
-    int flags = fcntl(fd, F_GETFL, 0);
-    if (flags >= 0)
-        fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-}
-
 static int remaining(int64_t deadline)
 {
     int64_t left = deadline - ssh_now_ms();
@@ -499,20 +482,129 @@ static int remaining(int64_t deadline)
     return left > 1000000 ? 1000000 : (int)left;
 }
 
-/* tokio's TcpStream::connect: every resolved address in turn; the last error
- * decides the message. */
-static int tcp_connect(ssh_conn *conn, int64_t deadline, ssh_err *err)
-{
+/* Name resolution on a helper thread, so that it counts against timeoutMs
+ * like tokio's lookup inside the Rust connect timeout. On timeout the caller
+ * leaves; the helper finishes getaddrinfo alone and the last of the two frees
+ * the job (as tokio's blocking thread outlives the timed-out future). */
+typedef struct resolve_job {
+    pthread_mutex_t lock;
+    pthread_cond_t done_cond;
+    int refs;
+    bool done;
+    int rc;
+    struct addrinfo *list;
+    char *host;
     char port[8];
-    snprintf(port, sizeof(port), "%u", (unsigned)conn->options.port);
+} resolve_job;
+
+static void resolve_release(resolve_job *job)
+{
+    pthread_mutex_lock(&job->lock);
+    bool last = --job->refs == 0;
+    pthread_mutex_unlock(&job->lock);
+    if (!last)
+        return;
+    if (job->list)
+        freeaddrinfo(job->list);
+    free(job->host);
+    pthread_cond_destroy(&job->done_cond);
+    pthread_mutex_destroy(&job->lock);
+    free(job);
+}
+
+static void resolve_run(resolve_job *job)
+{
     struct addrinfo hints = {0}, *list = NULL;
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_protocol = IPPROTO_TCP;
-    if (getaddrinfo(conn->options.host, port, &hints, &list) != 0 || !list) {
-        if (list)
-            freeaddrinfo(list);
-        if (ssh_now_ms() >= deadline)
+    int rc = getaddrinfo(job->host, job->port, &hints, &list);
+    pthread_mutex_lock(&job->lock);
+    job->rc = rc;
+    job->list = rc == 0 ? list : NULL;
+    job->done = true;
+    pthread_cond_broadcast(&job->done_cond);
+    pthread_mutex_unlock(&job->lock);
+    if (rc != 0 && list)
+        freeaddrinfo(list);
+}
+
+static void *resolve_thread(void *argument)
+{
+    resolve_job *job = argument;
+    /* its own Winsock reference: it may outlive the module */
+    bool net = ssh_net_start();
+    resolve_run(job);
+    if (net)
+        ssh_net_stop();
+    resolve_release(job);
+    return NULL;
+}
+
+/* 0 with *out set, -1 not found, -2 the deadline passed. */
+static int resolve(const char *host, unsigned port, int64_t deadline, struct addrinfo **out)
+{
+    resolve_job *job = calloc(1, sizeof(*job));
+    if (!job)
+        return -1;
+    job->host = strdup(host);
+    if (!job->host) {
+        free(job);
+        return -1;
+    }
+    snprintf(job->port, sizeof(job->port), "%u", port);
+    pthread_mutex_init(&job->lock, NULL);
+    pthread_cond_init(&job->done_cond, NULL);
+    job->refs = 2;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, 256 * 1024);
+    pthread_t thread;
+    if (pthread_create(&thread, &attr, resolve_thread, job) != 0) {
+        job->refs = 1;
+        resolve_run(job);
+    }
+    pthread_attr_destroy(&attr);
+    pthread_mutex_lock(&job->lock);
+    while (!job->done) {
+        int left = remaining(deadline);
+        if (left == 0)
+            break;
+        /* relative waits against the monotonic deadline: portable to the
+         * platforms without pthread_condattr_setclock */
+        struct timespec until;
+        clock_gettime(CLOCK_REALTIME, &until);
+        int64_t step = left > 100 ? 100 : left;
+        until.tv_nsec += (long)(step % 1000) * 1000000L;
+        until.tv_sec += (time_t)(step / 1000) + until.tv_nsec / 1000000000L;
+        until.tv_nsec %= 1000000000L;
+        pthread_cond_timedwait(&job->done_cond, &job->lock, &until);
+    }
+    int result;
+    if (!job->done) {
+        result = -2;
+    } else if (job->rc != 0 || !job->list) {
+        result = -1;
+    } else {
+        *out = job->list;
+        job->list = NULL;
+        result = 0;
+    }
+    pthread_mutex_unlock(&job->lock);
+    resolve_release(job);
+    return result;
+}
+
+/* tokio's TcpStream::connect: every resolved address in turn; the last error
+ * decides the message. */
+/* 0 with conn->sock set, or -1 with err set. */
+static int tcp_connect(ssh_conn *conn, int64_t deadline, ssh_err *err)
+{
+    struct addrinfo *list = NULL;
+    int resolved = resolve(conn->options.host, (unsigned)conn->options.port, deadline, &list);
+    if (resolved < 0) {
+        if (resolved == -2 || ssh_now_ms() >= deadline)
             snprintf(err->text, sizeof(err->text), "timeout");
         else
             snprintf(err->text, sizeof(err->text), "connect-failed: host not found");
@@ -520,47 +612,34 @@ static int tcp_connect(ssh_conn *conn, int64_t deadline, ssh_err *err)
     }
     int last = 0;
     for (struct addrinfo *a = list; a; a = a->ai_next) {
-        int fd = socket(a->ai_family, a->ai_socktype | SOCK_CLOEXEC, a->ai_protocol);
-        if (fd < 0) {
-            last = errno;
+        ssh_socket sock = ssh_socket_open(a->ai_family, a->ai_socktype, a->ai_protocol);
+        if (sock == SSH_NO_SOCKET) {
+            last = ssh_net_error();
             continue;
         }
-#ifdef SO_NOSIGPIPE
-        int one = 1;
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
-#endif
-        set_nonblocking(fd);
-        int rc = connect(fd, a->ai_addr, a->ai_addrlen);
-        if (rc < 0 && errno == EINPROGRESS) {
-            struct pollfd p = {fd, POLLOUT, 0};
-            for (;;) {
+        int error = 0;
+        if (connect(sock, a->ai_addr, (socklen_t)a->ai_addrlen) != 0) {
+            error = ssh_net_error();
+            /* EAGAIN: Winsock's WSAEWOULDBLOCK for a connect under way */
+            while (error == EINPROGRESS || error == EAGAIN || error == EINTR) {
                 int left = remaining(deadline);
-                if (left == 0) {
-                    close(fd);
+                if (left == 0 || ssh_connect_wait(sock, left, &error) < 0) {
+                    ssh_socket_close(sock);
                     freeaddrinfo(list);
                     snprintf(err->text, sizeof(err->text), "timeout");
                     return -1;
                 }
-                int ready = poll(&p, 1, left);
-                if (ready < 0 && errno == EINTR)
-                    continue;
-                break;
             }
-            int error = 0;
-            socklen_t size = sizeof(error);
-            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) < 0)
-                error = errno;
-            rc = error ? -1 : 0;
-            errno = error;
         }
-        if (rc == 0) {
+        if (error == 0) {
             freeaddrinfo(list);
             int one = 1;
-            setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-            return fd;
+            setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, (const void *)&one, sizeof(one));
+            conn->sock = sock;
+            return 0;
         }
-        last = errno;
-        close(fd);
+        last = error;
+        ssh_socket_close(sock);
     }
     freeaddrinfo(list);
     if (last == ECONNREFUSED)
@@ -588,8 +667,8 @@ static bool wait_socket(ssh_conn *conn, int64_t deadline)
         int left = remaining(deadline);
         if (left == 0)
             return false;
-        int ready = poll(&p, 1, left);
-        if (ready < 0 && errno == EINTR)
+        int ready = ssh_poll(&p, 1, left);
+        if (ready < 0 && ssh_net_error() == EINTR)
             continue;
         return true;
     }
@@ -782,8 +861,7 @@ static int establish(ssh_conn *conn, host_key *seen, ssh_err *err)
         snprintf(err->text, sizeof(err->text), "handshake-failed");
         return -1;
     }
-    conn->sock = tcp_connect(conn, deadline, err);
-    if (conn->sock < 0)
+    if (tcp_connect(conn, deadline, err) < 0)
         return -1;
     conn->session = libssh2_session_init_ex(NULL, NULL, NULL, conn);
     if (!conn->session) {
@@ -896,9 +974,7 @@ static bool pump_transport(ssh_conn *conn)
 
 static void drain_wake(ssh_conn *conn)
 {
-    char buffer[64];
-    while (read(conn->wake_read, buffer, sizeof(buffer)) > 0) {
-    }
+    ssh_wake_drain(conn->wake[0]);
 }
 
 typedef struct poll_set {
@@ -1013,7 +1089,7 @@ static ssh_outcome supervise(ssh_conn *conn, const char **message)
         if (conn->block_directions & LIBSSH2_SESSION_BLOCK_OUTBOUND)
             events |= POLLOUT;
         set.fds[set.count++] = (struct pollfd){conn->sock, events, 0};
-        set.fds[set.count++] = (struct pollfd){conn->wake_read, POLLIN, 0};
+        set.fds[set.count++] = (struct pollfd){conn->wake[0], POLLIN, 0};
         int64_t wake_at = conn->options.keepalive_s > 0 ? conn->keepalive_at : 0;
         for (ssh_task *task = conn->tasks; task; task = task->next) {
             if (task->ops->poll)
@@ -1029,7 +1105,7 @@ static ssh_outcome supervise(ssh_conn *conn, const char **message)
             int64_t left = wake_at - ssh_now_ms();
             timeout = left <= 0 ? 0 : (left > 3600000 ? 3600000 : (int)left);
         }
-        int ready = poll(set.fds, (nfds_t)set.count, timeout);
+        int ready = ssh_poll(set.fds, set.count, timeout);
         if (ready > 0 && (set.fds[1].revents & POLLIN))
             drain_wake(conn);
     }
@@ -1085,7 +1161,7 @@ static void close_queue(ssh_conn *conn)
 static void free_session(ssh_conn *conn)
 {
     if (conn->session) {
-        if (conn->sock >= 0)
+        if (conn->sock != SSH_NO_SOCKET)
             shutdown(conn->sock, SHUT_RDWR);
         ssh_sftp_teardown(conn);
         for (int i = 0; i < 1000; i++)
@@ -1093,9 +1169,9 @@ static void free_session(ssh_conn *conn)
                 break;
         conn->session = NULL;
     }
-    if (conn->sock >= 0) {
-        close(conn->sock);
-        conn->sock = -1;
+    if (conn->sock != SSH_NO_SOCKET) {
+        ssh_socket_close(conn->sock);
+        conn->sock = SSH_NO_SOCKET;
     }
     conn->zombie_count = 0;
 }
@@ -1211,9 +1287,8 @@ void ssh_session_connect(ssh_shared *shared, const pam_wiremap *data, pam_reply 
         return;
     }
     ssh_conn *conn = calloc(1, sizeof(*conn));
-    int pipes[2] = {-1, -1};
     ssh_events *events = ssh_events_new();
-    if (!conn || !events || pipe(pipes) < 0) {
+    if (!conn || !events || !ssh_wake_open(conn->wake)) {
         free(conn);
         ssh_events_release(events);
         ssh_options_clear(&options);
@@ -1221,15 +1296,9 @@ void ssh_session_connect(ssh_shared *shared, const pam_wiremap *data, pam_reply 
         pam_reply_failure(reply, "ssh: runtime unavailable");
         return;
     }
-    for (int i = 0; i < 2; i++) {
-        set_nonblocking(pipes[i]);
-        fcntl(pipes[i], F_SETFD, FD_CLOEXEC);
-    }
     atomic_init(&conn->references, 1);
     pthread_mutex_init(&conn->lock, NULL);
-    conn->wake_read = pipes[0];
-    conn->wake_write = pipes[1];
-    conn->sock = -1;
+    conn->sock = SSH_NO_SOCKET;
     conn->options = options;
     conn->events = events;
     conn->connect_reply = reply;

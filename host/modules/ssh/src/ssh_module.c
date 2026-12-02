@@ -1,6 +1,7 @@
 /* mod.rs: the module, its shared state and the dispatch of methods. */
 #include "pam_ssh.h"
 #include "ssh_internal.h"
+#include "ssh_platform.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -75,6 +76,8 @@ void ssh_shared_release(ssh_shared *shared)
     children_clear(&shared->transfers);
     children_clear(&shared->forwards);
     pthread_mutex_destroy(&shared->lock);
+    if (shared->net_started)
+        ssh_net_stop(); /* after the last session thread let go of it */
     free(shared);
 }
 
@@ -342,6 +345,7 @@ pam_module pam_ssh_module_new(pam_terminal_hub *hub)
     pthread_mutex_init(&shared->lock, NULL);
     atomic_init(&shared->active, 0);
     atomic_init(&shared->threads, 0);
+    shared->net_started = ssh_net_start(); /* WSAStartup on Windows */
     module->shared = shared;
     out.self = module;
     out.call = module_call;

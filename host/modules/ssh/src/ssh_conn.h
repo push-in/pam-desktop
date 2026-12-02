@@ -7,7 +7,7 @@
 #ifndef PAM_SSH_CONN_H
 #define PAM_SSH_CONN_H
 
-#include <poll.h>
+#include "ssh_platform.h"
 
 #include <libssh2.h>
 #include <libssh2_sftp.h>
@@ -90,14 +90,14 @@ struct ssh_conn {
     pthread_mutex_t lock; /* the command queue */
     ssh_cmd *head, *tail;
     bool queue_closed;
-    int wake_read, wake_write;
+    ssh_socket wake[2]; /* [0] read end, [1] write end */
     atomic_bool stop;
     atomic_size_t counters[4];
 
     /* ---- owned by the session thread ---- */
     ssh_options options;
     pam_reply *connect_reply;
-    int sock;
+    ssh_socket sock;
     LIBSSH2_SESSION *session;
     ssh_task *tasks;
     bool received_disconnect;

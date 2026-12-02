@@ -3,15 +3,11 @@
 #include "ssh_conn.h"
 
 #include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #define CALL_TIMEOUT_MS 30000     /* russh-sftp request_timeout_secs */
-#define SUBSYSTEM_TIMEOUT_MS 15000
 #define TRANSFER_BUFFER (512 * 1024)
 
 /* ---- helpers (sftp.rs) ------------------------------------------------------ */
@@ -1393,7 +1389,7 @@ static void transfer_call(ssh_shared *shared, ssh_conn *conn, bool upload, const
     size_t length;
     if (ssh_input_path(data, "localPath", &local, &length, &err) < 0)
         goto fail;
-    if (local[0] != '/') {
+    if (!ssh_path_absolute(local)) {
         snprintf(err.text, sizeof(err.text), "ssh: localPath must be absolute");
         goto fail;
     }
@@ -1469,7 +1465,7 @@ typedef struct transfer_task {
     int phase;
     LIBSSH2_SFTP_HANDLE *handle;
     LIBSSH2_SFTP_ATTRIBUTES attributes;
-    int fd;
+    ssh_file fd;
     char *partial;
     bool partial_created;
     uint64_t total, moved;
@@ -1510,12 +1506,13 @@ static void progress(ssh_conn *conn, transfer_task *t, uint64_t bytes, uint64_t 
 /* The local side ends: the file closed, a partial download removed. */
 static void local_cleanup(transfer_task *t)
 {
-    if (t->fd >= 0) {
-        close(t->fd);
-        t->fd = -1;
+    if (t->fd != SSH_NO_FILE) {
+        int ignored;
+        ssh_file_close(t->fd, &ignored);
+        t->fd = SSH_NO_FILE;
     }
     if (t->partial_created) {
-        unlink(t->partial);
+        ssh_file_remove(t->partial);
         t->partial_created = false;
     }
 }
@@ -1587,7 +1584,7 @@ static bool local_failure(ssh_conn *conn, transfer_task *t, int error)
 static char *partial_path(const char *local)
 {
     size_t end = strlen(local);
-    while (end > 1 && local[end - 1] == '/')
+    while (end > 1 && ssh_path_separator(local[end - 1]))
         end--;
     char *out = malloc(end + 6);
     if (!out)
@@ -1602,13 +1599,9 @@ static bool fill(transfer_task *t, int *error)
 {
     t->length = t->at = 0;
     while (t->length < TRANSFER_BUFFER) {
-        ssize_t n = read(t->fd, t->buffer + t->length, TRANSFER_BUFFER - t->length);
-        if (n < 0) {
-            if (errno == EINTR)
-                continue;
-            *error = errno;
+        ptrdiff_t n = ssh_file_read(t->fd, t->buffer + t->length, TRANSFER_BUFFER - t->length, error);
+        if (n < 0)
             return false;
-        }
         if (n == 0) {
             t->local_eof = true;
             break;
@@ -1624,13 +1617,10 @@ static bool transfer_once(ssh_conn *conn, transfer_task *t)
     int rc;
     switch (t->phase) {
     case T_LOCAL: {
-        t->fd = open(r->local, O_RDONLY | O_CLOEXEC);
-        if (t->fd < 0)
-            return local_failure(conn, t, errno);
-        struct stat info;
-        if (fstat(t->fd, &info) < 0)
-            return local_failure(conn, t, errno);
-        t->total = (uint64_t)info.st_size;
+        int error = 0;
+        t->fd = ssh_file_open_read(r->local, &t->total, &error);
+        if (t->fd == SSH_NO_FILE)
+            return local_failure(conn, t, error);
         t->phase = T_OPEN;
         return true;
     }
@@ -1672,9 +1662,10 @@ static bool transfer_once(ssh_conn *conn, transfer_task *t)
             snprintf(t->err.text, sizeof(t->err.text), "ssh: out of memory");
             return transfer_abort(conn, t);
         }
-        t->fd = open(t->partial, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
-        if (t->fd < 0)
-            return local_failure(conn, t, errno);
+        int create_error = 0;
+        t->fd = ssh_file_create(t->partial, &create_error);
+        if (t->fd == SSH_NO_FILE)
+            return local_failure(conn, t, create_error);
         t->partial_created = true;
         progress(conn, t, 0, t->total, true);
         t->phase = T_MOVE;
@@ -1719,12 +1710,10 @@ static bool transfer_once(ssh_conn *conn, transfer_task *t)
             if (n == 0)
                 break;
             for (size_t done = 0; done < (size_t)n;) {
-                ssize_t w = write(t->fd, t->buffer + done, (size_t)n - done);
-                if (w < 0) {
-                    if (errno == EINTR)
-                        continue;
-                    return local_failure(conn, t, errno);
-                }
+                int error = 0;
+                ptrdiff_t w = ssh_file_write(t->fd, t->buffer + done, (size_t)n - done, &error);
+                if (w < 0)
+                    return local_failure(conn, t, error);
                 done += (size_t)w;
             }
             t->moved += (uint64_t)n;
@@ -1732,19 +1721,20 @@ static bool transfer_once(ssh_conn *conn, transfer_task *t)
         }
         t->phase = T_FINISH;
         return true;
-    case T_FINISH:
-        if (fsync(t->fd) < 0)
-            return local_failure(conn, t, errno);
-        if (close(t->fd) < 0) {
-            t->fd = -1;
-            return local_failure(conn, t, errno);
-        }
-        t->fd = -1;
-        if (rename(t->partial, r->local) < 0)
-            return local_failure(conn, t, errno);
+    case T_FINISH: {
+        int error = 0;
+        if (ssh_file_sync(t->fd, &error) < 0)
+            return local_failure(conn, t, error);
+        ssh_file fd = t->fd;
+        t->fd = SSH_NO_FILE;
+        if (ssh_file_close(fd, &error) < 0)
+            return local_failure(conn, t, error);
+        if (ssh_file_replace(t->partial, r->local, &error) < 0)
+            return local_failure(conn, t, error);
         t->partial_created = false;
         t->phase = T_CLOSE;
         return true;
+    }
     case T_CLOSE:
     case T_CLOSE_FAIL:
         rc = transfer_settle(conn, t, libssh2_sftp_close_handle(t->handle));
@@ -1839,7 +1829,7 @@ void ssh_transfer_start(ssh_conn *conn, ssh_cmd *cmd)
         return;
     }
     t->task.ops = &transfer_ops;
-    t->fd = -1;
+    t->fd = SSH_NO_FILE;
     t->buffer = buffer;
     t->r = cmd->request;
     t->permit = cmd->permit;
