@@ -57,6 +57,63 @@ void pam_desktop_font_families(const char *list,
                                             const char *name, size_t len),
                                void *data);
 
+/* ---- color.rs, style.rs (stage 5a) ---------------------------------------- */
+
+/* `Color::lerp` (premultiplied) and `Color::with_alpha`. */
+pam_desktop_color pam_desktop_color_lerp(pam_desktop_color from, pam_desktop_color to, float t);
+pam_desktop_color pam_desktop_color_with_alpha(pam_desktop_color color, float alpha);
+/* `Radii::clamped(size)` and `Radii::outset(amount)`. */
+pam_desktop_radii pam_desktop_radii_clamped(pam_desktop_radii radii, pam_desktop_size size);
+pam_desktop_radii pam_desktop_radii_outset(pam_desktop_radii radii, float amount);
+/* `Gradient::line(size)`: false for radial and conic gradients. */
+bool pam_desktop_gradient_line(const pam_desktop_gradient *gradient, pam_desktop_size size,
+                               pam_desktop_point *start, pam_desktop_point *end);
+/* `Gradient::radii(size)`: false unless radial. */
+bool pam_desktop_gradient_radii(const pam_desktop_gradient *gradient, pam_desktop_size size,
+                                float *horizontal, float *vertical);
+/* `Gradient::color_at(offset)`. */
+pam_desktop_color pam_desktop_gradient_color_at(const pam_desktop_gradient *gradient, float offset);
+/* `Shadow::bounds(rect)`. */
+pam_desktop_rect pam_desktop_shadow_bounds(const pam_desktop_shadow *shadow, pam_desktop_rect rect);
+
+/* ---- text.rs (stage 5a): inline boxes ------------------------------------ */
+
+/* `SPACER_OPEN` '(' and `SPACER_CLOSE` U+2060 (WORD JOINER). */
+#define PAM_DESKTOP_SPACER_OPEN 0x28u
+#define PAM_DESKTOP_SPACER_CLOSE 0x2060u
+
+/* `InlineBox::{edge_above, edge_below, line_box_height, leading, trailing}`. */
+float pam_desktop_inline_box_edge_above(const pam_desktop_inline_box *inline_box);
+float pam_desktop_inline_box_edge_below(const pam_desktop_inline_box *inline_box);
+float pam_desktop_inline_box_line_box_height(const pam_desktop_inline_box *inline_box);
+float pam_desktop_inline_box_leading(const pam_desktop_inline_box *inline_box);
+float pam_desktop_inline_box_trailing(const pam_desktop_inline_box *inline_box);
+
+/* `text::Spacer`. */
+typedef struct pam_desktop_spacer {
+    size_t run;         /* inserted before this run (run_count: the end) */
+    uint32_t character; /* PAM_DESKTOP_SPACER_OPEN or _CLOSE */
+    float width;
+    size_t box_index;
+} pam_desktop_spacer;
+
+/* `TextBlock::spacers()`: writes at most `2 * box_count` spacers to `out`,
+ * returns how many. */
+size_t pam_desktop_text_block_spacers(const pam_desktop_text_block *block, pam_desktop_spacer *out);
+
+/* `text::SpacerMap`. */
+typedef struct pam_desktop_spacer_map {
+    uint32_t *offsets;
+    size_t count;
+} pam_desktop_spacer_map;
+
+/* `TextBlock::spacer_map()`; free with pam_desktop_spacer_map_free. */
+pam_desktop_spacer_map pam_desktop_text_block_spacer_map(const pam_desktop_text_block *block);
+void pam_desktop_spacer_map_free(pam_desktop_spacer_map *map);
+uint32_t pam_desktop_spacer_map_layout_index(const pam_desktop_spacer_map *map, uint32_t offset,
+                                             bool after);
+uint32_t pam_desktop_spacer_map_paragraph_index(const pam_desktop_spacer_map *map, uint32_t layout);
+
 #ifdef __cplusplus
 }
 #endif

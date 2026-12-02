@@ -24,6 +24,8 @@ int pgtk_test_failures;
     X(glyphs_pages_pack_glyphs_as_views)                           \
     X(glyphs_least_recently_drawn_pages_go_over_the_budget)        \
     X(glyphs_release_drops_every_page)                             \
+    X(text_line_heights_are_blink_layout_units)                    \
+    X(text_faces_are_sized_in_freetype_26_6)                       \
     PGTK_MORE_TESTS(X)
 
 #define GTK_TESTS(X) PGTK_MORE_GTK_TESTS(X)

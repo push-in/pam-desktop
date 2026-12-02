@@ -8,6 +8,8 @@
 #include "../include/backend_assumed.h"
 
 #include <ctype.h>
+#include <float.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -96,4 +98,281 @@ char *pam_desktop_i18n_menu_label(const char *label, int8_t role_or_unset, const
         return out;
     }
     return strdup(pam_desktop_i18n_text(PLAIN[role]));
+}
+
+/* text.rs InlineBox, spacers, SpacerMap. */
+float pam_desktop_inline_box_edge_above(const pam_desktop_inline_box *b)
+{
+    return b->inline_block ? b->padding[0] + b->border[0] : 0.0f;
+}
+
+float pam_desktop_inline_box_edge_below(const pam_desktop_inline_box *b)
+{
+    return b->inline_block ? b->padding[2] + b->border[2] : 0.0f;
+}
+
+float pam_desktop_inline_box_line_box_height(const pam_desktop_inline_box *b)
+{
+    return b->line_height > 0.0f
+               ? b->line_height + pam_desktop_inline_box_edge_above(b) + pam_desktop_inline_box_edge_below(b)
+               : 0.0f;
+}
+
+float pam_desktop_inline_box_leading(const pam_desktop_inline_box *b) { return b->padding[3] + b->border[3]; }
+float pam_desktop_inline_box_trailing(const pam_desktop_inline_box *b) { return b->padding[1] + b->border[1]; }
+
+/* The sort key (run, opens, nesting) of TextBlock::spacers. */
+static int spacer_order(const pam_desktop_spacer *a, const pam_desktop_spacer *b)
+{
+    if (a->run != b->run)
+        return a->run < b->run ? -1 : 1;
+    bool a_opens = a->character == PAM_DESKTOP_SPACER_OPEN, b_opens = b->character == PAM_DESKTOP_SPACER_OPEN;
+    if (a_opens != b_opens)
+        return a_opens ? 1 : -1;
+    long a_nesting = a_opens ? (long)a->box_index : -(long)a->box_index;
+    long b_nesting = b_opens ? (long)b->box_index : -(long)b->box_index;
+    return (a_nesting > b_nesting) - (a_nesting < b_nesting);
+}
+
+size_t pam_desktop_text_block_spacers(const pam_desktop_text_block *block, pam_desktop_spacer *out)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < block->box_count; i++) {
+        const pam_desktop_inline_box *b = &block->boxes[i];
+        if (b->run_start >= b->run_end || b->run_end > block->run_count)
+            continue;
+        out[n++] = (pam_desktop_spacer){b->run_start, PAM_DESKTOP_SPACER_OPEN, pam_desktop_inline_box_leading(b), i};
+        out[n++] = (pam_desktop_spacer){b->run_end, PAM_DESKTOP_SPACER_CLOSE, pam_desktop_inline_box_trailing(b), i};
+    }
+    /* Stable, like Rust's sort_by_key. */
+    for (size_t i = 1; i < n; i++) {
+        pam_desktop_spacer item = out[i];
+        size_t j = i;
+        while (j > 0 && spacer_order(&out[j - 1], &item) > 0) {
+            out[j] = out[j - 1];
+            j--;
+        }
+        out[j] = item;
+    }
+    return n;
+}
+
+static uint32_t utf16_len(pam_desktop_str text)
+{
+    uint32_t units = 0;
+    for (size_t i = 0; i < text.len;) {
+        unsigned char c = (unsigned char)text.ptr[i];
+        size_t width = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        units += width == 4 ? 2 : 1;
+        i += width;
+    }
+    return units;
+}
+
+pam_desktop_spacer_map pam_desktop_text_block_spacer_map(const pam_desktop_text_block *block)
+{
+    pam_desktop_spacer_map map = {NULL, 0};
+    if (block->box_count == 0)
+        return map;
+    uint32_t *starts = malloc((block->run_count + 1) * sizeof *starts);
+    uint32_t offset = 0;
+    for (size_t i = 0; i < block->run_count; i++) {
+        starts[i] = offset;
+        offset += utf16_len(block->runs[i].text);
+    }
+    starts[block->run_count] = offset;
+    pam_desktop_spacer *spacers = malloc((block->box_count * 2 + 1) * sizeof *spacers);
+    size_t n = pam_desktop_text_block_spacers(block, spacers);
+    map.offsets = malloc((n + 1) * sizeof *map.offsets);
+    for (size_t i = 0; i < n; i++)
+        map.offsets[i] = starts[spacers[i].run];
+    map.count = n;
+    free(spacers);
+    free(starts);
+    return map;
+}
+
+void pam_desktop_spacer_map_free(pam_desktop_spacer_map *map)
+{
+    free(map->offsets);
+    map->offsets = NULL;
+    map->count = 0;
+}
+
+uint32_t pam_desktop_spacer_map_layout_index(const pam_desktop_spacer_map *map, uint32_t offset, bool after)
+{
+    size_t before = 0;
+    while (before < map->count &&
+           (map->offsets[before] < offset || (after && map->offsets[before] == offset)))
+        before++;
+    return offset + (uint32_t)before;
+}
+
+uint32_t pam_desktop_spacer_map_paragraph_index(const pam_desktop_spacer_map *map, uint32_t layout)
+{
+    size_t before = 0;
+    while (before < map->count && map->offsets[before] + (uint32_t)before < layout)
+        before++;
+    return layout - (uint32_t)before;
+}
+
+/* color.rs */
+static float unit(uint8_t channel) { return (float)channel / 255.0f; }
+
+static uint8_t to_u8(float v)
+{
+    if (v != v || v <= 0.0f)
+        return 0;
+    return v >= 255.0f ? 255 : (uint8_t)v;
+}
+
+static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+pam_desktop_color pam_desktop_color_lerp(pam_desktop_color from, pam_desktop_color to, float t)
+{
+    t = clampf(t, 0.0f, 1.0f);
+    float a0 = unit(from.a), a1 = unit(to.a);
+    float alpha = a0 + (a1 - a0) * t;
+    if (alpha <= FLT_EPSILON)
+        return (pam_desktop_color){0, 0, 0, 0};
+#define CHANNEL(c0, c1) to_u8(roundf(clampf((unit(c0) * a0 + (unit(c1) * a1 - unit(c0) * a0) * t) / alpha, 0.0f, 1.0f) * 255.0f))
+    pam_desktop_color out = {CHANNEL(from.r, to.r), CHANNEL(from.g, to.g), CHANNEL(from.b, to.b),
+                             to_u8(roundf(alpha * 255.0f))};
+#undef CHANNEL
+    return out;
+}
+
+pam_desktop_color pam_desktop_color_with_alpha(pam_desktop_color color, float alpha)
+{
+    color.a = to_u8(roundf((float)color.a * clampf(alpha, 0.0f, 1.0f)));
+    return color;
+}
+
+/* style.rs */
+pam_desktop_radii pam_desktop_radii_clamped(pam_desktop_radii radii, pam_desktop_size size)
+{
+    float factor = 1.0f;
+#define LIMIT(extent, sum)                                                                   \
+    do {                                                                                     \
+        float e_ = (extent), s_ = (sum);                                                     \
+        if (s_ > e_ && s_ > 0.0f)                                                            \
+            factor = fminf(factor, e_ / s_);                                                 \
+    } while (0)
+    LIMIT(size.width, radii.top_left + radii.top_right);
+    LIMIT(size.width, radii.bottom_left + radii.bottom_right);
+    LIMIT(size.height, radii.top_left + radii.bottom_left);
+    LIMIT(size.height, radii.top_right + radii.bottom_right);
+#undef LIMIT
+    factor = fmaxf(factor, 0.0f);
+    return (pam_desktop_radii){radii.top_left * factor, radii.top_right * factor, radii.bottom_right * factor,
+                               radii.bottom_left * factor};
+}
+
+static float grow(float radius, float amount)
+{
+    return radius <= 0.0f && amount > 0.0f ? 0.0f : fmaxf(radius + amount, 0.0f);
+}
+
+pam_desktop_radii pam_desktop_radii_outset(pam_desktop_radii radii, float amount)
+{
+    return (pam_desktop_radii){grow(radii.top_left, amount), grow(radii.top_right, amount),
+                               grow(radii.bottom_right, amount), grow(radii.bottom_left, amount)};
+}
+
+bool pam_desktop_gradient_line(const pam_desktop_gradient *gradient, pam_desktop_size size,
+                               pam_desktop_point *start, pam_desktop_point *end)
+{
+    switch (gradient->shape) {
+    case PAM_DESKTOP_GRADIENT_LINEAR: {
+        float radians = gradient->angle * ((float)M_PI / 180.0f);
+        float sine = sinf(radians), cosine = cosf(radians);
+        float half = fabsf(size.width * sine) / 2.0f + fabsf(size.height * cosine) / 2.0f;
+        float cx = size.width / 2.0f, cy = size.height / 2.0f;
+        *start = (pam_desktop_point){cx - sine * half, cy + cosine * half};
+        *end = (pam_desktop_point){cx + sine * half, cy - cosine * half};
+        return true;
+    }
+    case PAM_DESKTOP_GRADIENT_LINEAR_POINTS:
+        *start = (pam_desktop_point){gradient->start.x * size.width, gradient->start.y * size.height};
+        *end = (pam_desktop_point){gradient->end.x * size.width, gradient->end.y * size.height};
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool pam_desktop_gradient_radii(const pam_desktop_gradient *gradient, pam_desktop_size size,
+                                float *horizontal_out, float *vertical_out)
+{
+    if (gradient->shape != PAM_DESKTOP_GRADIENT_RADIAL)
+        return false;
+    float cx = gradient->center.x * size.width, cy = gradient->center.y * size.height;
+    float left = fabsf(cx), right = fabsf(size.width - cx);
+    float top = fabsf(cy), bottom = fabsf(size.height - cy);
+    float near_x = fminf(left, right), far_x = fmaxf(left, right);
+    float near_y = fminf(top, bottom), far_y = fmaxf(top, bottom);
+    float horizontal, vertical;
+    bool circle = gradient->circle;
+    switch (gradient->extent) {
+    case PAM_DESKTOP_RADIAL_EXPLICIT: {
+        float x = gradient->explicit_horizontal_fraction ? gradient->explicit_horizontal * size.width
+                                                         : gradient->explicit_horizontal;
+        horizontal = x;
+        vertical = circle ? x
+                          : (gradient->explicit_vertical_fraction ? gradient->explicit_vertical * size.height
+                                                                  : gradient->explicit_vertical);
+        break;
+    }
+    case PAM_DESKTOP_RADIAL_CLOSEST_SIDE:
+        if (circle)
+            horizontal = vertical = fminf(near_x, near_y);
+        else
+            horizontal = near_x, vertical = near_y;
+        break;
+    case PAM_DESKTOP_RADIAL_FARTHEST_SIDE:
+        if (circle)
+            horizontal = vertical = fmaxf(far_x, far_y);
+        else
+            horizontal = far_x, vertical = far_y;
+        break;
+    case PAM_DESKTOP_RADIAL_CLOSEST_CORNER:
+        if (circle)
+            horizontal = vertical = hypotf(near_x, near_y);
+        else
+            horizontal = near_x * (float)M_SQRT2, vertical = near_y * (float)M_SQRT2;
+        break;
+    default: /* FARTHEST_CORNER */
+        if (circle)
+            horizontal = vertical = hypotf(far_x, far_y);
+        else
+            horizontal = far_x * (float)M_SQRT2, vertical = far_y * (float)M_SQRT2;
+        break;
+    }
+    *horizontal_out = fmaxf(horizontal, 1.0f);
+    *vertical_out = fmaxf(vertical, 1.0f);
+    return true;
+}
+
+pam_desktop_color pam_desktop_gradient_color_at(const pam_desktop_gradient *gradient, float offset)
+{
+    if (gradient->stop_count == 0)
+        return (pam_desktop_color){0, 0, 0, 0};
+    const pam_desktop_gradient_stop *stops = gradient->stops;
+    if (offset <= stops[0].offset)
+        return stops[0].color;
+    for (size_t i = 0; i + 1 < gradient->stop_count; i++) {
+        if (offset <= stops[i + 1].offset) {
+            float span = stops[i + 1].offset - stops[i].offset;
+            float t = span > 0.0f ? (offset - stops[i].offset) / span : 1.0f;
+            return pam_desktop_color_lerp(stops[i].color, stops[i + 1].color, t);
+        }
+    }
+    return stops[gradient->stop_count - 1].color;
+}
+
+pam_desktop_rect pam_desktop_shadow_bounds(const pam_desktop_shadow *shadow, pam_desktop_rect rect)
+{
+    float amount = fmaxf(shadow->spread, 0.0f) + shadow->blur * 2.0f;
+    return (pam_desktop_rect){rect.x + shadow->offset.x - amount, rect.y + shadow->offset.y - amount,
+                              fmaxf(rect.width + amount * 2.0f, 0.0f), fmaxf(rect.height + amount * 2.0f, 0.0f)};
 }

@@ -86,6 +86,68 @@ char *pgtk_font_stack(const char *list, bool *changed);
 /* A resolved Pango family list as a GTK CSS font-family list. */
 char *pgtk_css_list(const char *pango);
 
+/* ---- core value predicates (style.rs, color.rs) ------------------------- */
+
+static inline bool pgtk_radii_is_zero(pam_desktop_radii radii)
+{
+    return radii.top_left == 0.0f && radii.top_right == 0.0f && radii.bottom_right == 0.0f &&
+           radii.bottom_left == 0.0f;
+}
+static inline bool pgtk_border_has_width(const pam_desktop_border *border)
+{
+    return border->widths[0] > 0.0f || border->widths[1] > 0.0f || border->widths[2] > 0.0f ||
+           border->widths[3] > 0.0f;
+}
+static inline bool pgtk_border_is_visible(const pam_desktop_border *border)
+{
+    for (int i = 0; i < 4; i++)
+        if (border->widths[i] > 0.0f && border->colors[i].a != 0)
+            return true;
+    return false;
+}
+
+/* ---- paint.rs ------------------------------------------------------------ */
+
+GdkRGBA pgtk_rgba(pam_desktop_color color);
+graphene_rect_t pgtk_bounds(pam_desktop_size size);
+GskRoundedRect pgtk_rounded(pam_desktop_size size, pam_desktop_radii radii, pam_desktop_insets insets);
+void pgtk_note_renderer(GtkWidget *widget);
+void pgtk_paint_background(GtkSnapshot *snapshot, pam_desktop_size size,
+                           const pam_desktop_decoration *decoration);
+void pgtk_paint_border(GtkSnapshot *snapshot, pam_desktop_size size,
+                       const pam_desktop_decoration *decoration);
+void pgtk_paint_drawing(cairo_t *context, const pam_desktop_draw_command *commands, size_t count,
+                        double hairline);
+
+/* ---- text.rs ------------------------------------------------------------- */
+
+/* An inline box fragment of a laid out paragraph (text::box_fragments). */
+typedef struct {
+    pam_desktop_rect rect;
+    pam_desktop_decoration decoration; /* no gradients, shadows or boxes */
+} PgtkFragment;
+
+float pgtk_text_line_height(float value);
+PangoWeight pgtk_text_weight(uint16_t weight);
+double pgtk_text_face_size(float size);
+float pgtk_text_baseline_shift(PangoLayout *layout, const pam_desktop_text_block *block);
+void pgtk_text_configure(PangoLayout *layout, const pam_desktop_text_block *block);
+void pgtk_text_use_subpixel_positions(PangoLayout *layout);
+bool pgtk_text_nowrap(const pam_desktop_text_block *block);
+float pgtk_text_alignment_shift(const pam_desktop_text_block *block);
+void pgtk_text_set_width(PangoLayout *layout, float width);
+pam_desktop_text_metrics pgtk_text_measure(PangoLayout *layout, const pam_desktop_text_block *block,
+                                           float max_width);
+bool pgtk_text_control_metrics(PangoLayout *layout, const pam_desktop_text_block *block,
+                               pam_desktop_char_metrics *out);
+float pgtk_text_height(PangoLayout *layout);
+size_t pgtk_text_byte_offset(const char *text, size_t len, uint32_t utf16);
+void pgtk_text_set_selection(PangoLayout *layout, const pam_desktop_text_block *block, bool has_range,
+                             uint32_t start, uint32_t end);
+uint32_t pgtk_text_index_at(PangoLayout *layout, const pam_desktop_spacer_map *map, float x, float y);
+/* GArray of PgtkFragment (g_array_unref). */
+GArray *pgtk_text_box_fragments(PangoLayout *layout, const pam_desktop_text_block *block);
+
 /* ---- prof.rs ------------------------------------------------------------- */
 
 typedef struct {
