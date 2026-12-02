@@ -7,6 +7,7 @@ the same generated cases and compares their answers line by line.
 
 Prints one line per command: passed/total and the first divergence."""
 import base64
+import re
 import gzip
 import hashlib
 import io
@@ -51,8 +52,13 @@ def compare(name, arguments, lines, rust_arguments=None, c_arguments=None, post=
         k = c[index] if index < len(c) else "<missing>"
         if r != k:
             case = lines[index] if index < len(lines) else ""
-            first = f"case {index}: {case[:160]}\n    rust: {r[:300]}\n    c:    {k[:300]}"
-            break
+            shown = f"case {index}: {case[:160]}\n    rust: {r[:300]}\n    c:    {k[:300]}"
+            if os.environ.get("COMPARE_ALL"):
+                print("  divergence " + shown, flush=True)
+            if first is None:
+                first = shown
+            if not os.environ.get("COMPARE_ALL"):
+                break
     results.append((name, passed, total, first))
     print(f"{name}: {passed}/{total}" + (f"\n  first divergence {first}" if first else ""), flush=True)
 
@@ -915,6 +921,201 @@ def websocket_section():
             server.stop()
 
 
+def http_scenario(client):
+    """One raw HTTP exchange chosen by the request path (keep-alive off)."""
+    import time
+    head = read_head(client)
+    if b"\r\n\r\n" not in head:
+        return
+    request_line = head.split(b"\r\n", 1)[0].decode("latin-1")
+    path = request_line.split(" ")[1] if " " in request_line else "/"
+    length = 0
+    for line in head.split(b"\r\n"):
+        if line.lower().startswith(b"content-length:"):
+            length = int(line.split(b":", 1)[1])
+    body = head.split(b"\r\n\r\n", 1)[1]
+    while len(body) < length:
+        chunk = client.recv(65536)
+        if not chunk:
+            break
+        body += chunk
+
+    def answer(status, headers=b"", payload=b"", declared=None):
+        declared = len(payload) if declared is None else declared
+        client.sendall(f"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {declared}\r\n".encode()
+                       + headers + b"\r\n" + payload)
+
+    parts = path.strip("/").split("/")
+    if parts[0] == "code" and (len(parts) != 3 or re.fullmatch(r"\d{3}", parts[1]) is None
+                               or re.fullmatch(r"([0-9a-f]{2})*", parts[2]) is None):
+        parts = ["missing"]
+    if parts[0] == "status":
+        code = int(parts[1])
+        answer(f"{code} X", payload=b"" if code in (204, 304) else b"ok")
+    elif parts[0] == "redirect":
+        left = int(parts[1])
+        if left == 0:
+            answer("200 OK", payload=b"arrived")
+        else:
+            target = f"/redirect/{left - 1}/{parts[2]}"
+            if parts[2] == "abs":
+                target = f"http://127.0.0.1:{client.getsockname()[1]}{target}"
+            elif parts[2] == "rel":
+                target = f"../{left - 1}/rel"
+            answer("302 Found", f"Location: {target}\r\n".encode(), b"moved")
+    elif path == "/nolocation":
+        answer("302 Found", payload=b"x")
+    elif path == "/ftp":
+        answer("302 Found", b"Location: ftp://127.0.0.1/x\r\n", b"x")
+    elif path == "/https":
+        answer("301 Moved", f"Location: https://127.0.0.1:{client.getsockname()[1]}/status/200\r\n".encode())
+    elif path == "/truncated":
+        answer("200 OK", payload=b"12345", declared=10)
+    elif path == "/chunked":
+        client.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n"
+                       b"5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n")
+    elif path == "/badchunk":
+        client.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nhello\r\n")
+    elif path == "/hang":
+        time.sleep(2)
+    elif path == "/hangbody":
+        answer("200 OK", payload=b"ab", declared=10)
+        time.sleep(2)
+    elif path == "/close":
+        return
+    elif path == "/garbage":
+        client.sendall(b"HELLO WORLD\r\n\r\n")
+    elif path == "/big":
+        answer("200 OK", payload=b"z" * 1000)
+    elif path == "/eof":
+        client.sendall(b"HTTP/1.0 200 OK\r\n\r\nuntil close")
+    elif path == "/noreason":
+        client.sendall(b"HTTP/1.1 200\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+    elif path == "/weird":
+        client.sendall(b"HTTP/1.1 999 Odd\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+    elif path == "/headers":
+        answer("200 OK", b"Set-Cookie: a=1\r\nSet-Cookie: b=2\r\nX-Empty:\r\nX-Spaced:   v  \r\nX-Utf8: \xc3\xa9\r\n", b"h")
+    elif path == "/huge":
+        answer("200 OK", b"X-Huge: " + b"h" * 200000 + b"\r\n", b"h")
+    elif path == "/echo":
+        answer("200 OK", payload=request_line.encode() + b"|" + body)
+    elif path == "/headers-echo":
+        # Each line without trailing blanks: an empty value is sent "name: " by
+        # ureq and "name:" by libcurl, the same header (RFC 9110 5.5, OWS).
+        lines = sorted(line.decode("latin-1").lower().rstrip() for line in head.split(b"\r\n\r\n")[0].split(b"\r\n")[1:]
+                       if not line.lower().startswith(b"user-agent:"))
+        answer("200 OK", payload="|".join(lines).encode())
+    elif parts[0] == "code":
+        # /code/<status>/<hex location>
+        answer(f"{parts[1]} Moved", b"Location: " + bytes.fromhex(parts[2]) + b"\r\n", b"moved")
+    else:
+        answer("404 Not Found", payload=b"missing")
+
+
+def network_section():
+    if ONLY and "http" not in ONLY and "download" not in ONLY:
+        return
+    server = LoopbackServer(http_scenario)
+    base = f"http://127.0.0.1:{server.port}"
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    closed = probe.getsockname()[1]
+    probe.close()
+    paths = ["/status/200", "/status/204", "/status/304", "/status/404", "/status/500", "/status/101",
+             "/redirect/1/abs", "/redirect/3/abs", "/redirect/4/abs", "/redirect/2/rel", "/redirect/3/root",
+             "/redirect/11/root", "/nolocation", "/ftp", "/https", "/truncated", "/chunked", "/badchunk", "/hang",
+             "/hangbody", "/close", "/garbage", "/big", "/eof", "/noreason", "/weird", "/headers", "/huge"]
+    downloads = [f"0 2000 500 100 {hexs(base + path)}" for path in paths]
+    downloads += [f"1 2000 500 100 {hexs(base + '/status/200')}", f"0 2000 500 100 {hexs(f'http://127.0.0.1:{closed}/')}",
+                  f"1 2000 500 100 {hexs(f'https://127.0.0.1:{closed}/')}", f"0 2000 500 100 {hexs('not a url')}",
+                  f"0 2000 500 100 {hexs('http://exa mple.com/')}", f"0 2000 500 2 {hexs(base + '/chunked')}",
+                  f"0 2000 500 11 {hexs(base + '/chunked')}", f"1 2000 500 100 {hexs('ftp://127.0.0.1/x')}",
+                  f"0 2000 500 100 {hexs('http://[::1]:' + str(closed) + '/')}",
+                  f"0 2000 500 100 {hexs(base + '/status/200#fragment')}", f"1 2000 500 100 {hexs('HTTP://127.0.0.1/')}"]
+    tls_server = None
+    certificate = os.path.join(WORK, "tls-cert.pem")
+    key = os.path.join(WORK, "tls-key.pem")
+    # A self-signed leaf (not a CA): no root vouches for it.
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", certificate,
+                    "-days", "2", "-subj", "/CN=localhost", "-addext", "basicConstraints=critical,CA:FALSE",
+                    "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"], check=True, capture_output=True)
+    import ssl
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificate, key)
+
+    def tls_scenario(client):
+        try:
+            wrapped = context.wrap_socket(client, server_side=True)
+        except (ssl.SSLError, OSError):
+            return
+        http_scenario(wrapped)
+
+    tls_server = LoopbackServer(tls_scenario)
+    hang = LoopbackServer(hang_up)
+    tls = f"127.0.0.1:{tls_server.port}"
+    local = f"http://localhost:{server.port}"
+    code = lambda status, location: f"{base}/code/{status}/{location.encode('latin-1').hex()}"
+    redirects = [code(307, "/echo"), code(308, "/echo"), code(303, "/echo"), code(301, "/echo"), code(302, "../../x"),
+                 code(302, "http://exa mple/"), code(302, "/caf\u00e9"), code(302, "//127.0.0.1:" + str(server.port) + "/echo"),
+                 code(302, "?q=1"), code(302, "./echo"), code(302, "headers-echo"), code(300, "/echo"),
+                 code(399, "/echo"), code(305, "/echo"), code(302, ""), code(302, "/echo#frag"),
+                 code(302, local + "/headers-echo"), code(302, f"https://{tls}/status/200")]
+    exchanges = []
+    for target in redirects:
+        for method, body in [("GET", "-"), ("POST", hexs("payload")), ("DELETE", "-"), ("HEAD", "-")]:
+            exchanges.append(f"{method} {hexs(target)} 2000 500 - 1 {hexs('Authorization:secret' + chr(10) + 'Cookie:c=1')} {body}")
+    exchanges += [f"GET {hexs(base + '/headers-echo')} 2000 500 - 0 {hexs('X-One:1' + chr(10) + 'Accept:text/x' + chr(10) + 'Expect:')} -",
+                  f"POST {hexs(base + '/headers-echo')} 2000 500 - 0 - {hexs('abc')}",
+                  f"GET {hexs(f'https://{tls}/status/200')} 2000 500 - 0 - -",
+                  f"GET {hexs(f'https://localhost:{tls_server.port}/status/200')} 2000 500 - 0 - -",
+                  f"GET {hexs(f'https://127.0.0.1:{hang.port}/')} 2000 500 - 0 - -",
+                  f"GET {hexs(f'https://127.0.0.1:{server.port}/status/200')} 2000 500 - 0 - -",
+                  f"GET {hexs('http://nothing.invalid/')} 2000 500 - 0 - -",
+                  f"GET {hexs('http://127.0.0.1:99999/')} 2000 500 - 0 - -",
+                  f"GET {hexs('/relative')} 2000 500 - 0 - -", f"GET {hexs('127.0.0.1:80')} 2000 500 - 0 - -",
+                  f"GET {hexs('HTTP://127.0.0.1:' + str(closed) + '/')} 2000 500 - 0 - -",
+                  f"GET {hexs(base + '/hang')} 2000 5000 300 0 - -"]
+    downloads += [f"1 2000 500 100 {hexs(f'https://{tls}/status/200')}",
+                  f"1 2000 500 100 {hexs(f'https://localhost:{tls_server.port}/status/200')}",
+                  f"1 2000 500 100 {hexs(f'https://127.0.0.1:{hang.port}/')}",
+                  f"1 2000 500 100 {hexs(f'https://127.0.0.1:{server.port}/status/200')}",
+                  f"0 2000 500 100 {hexs('http://nothing.invalid/')}", f"0 2000 500 100 {hexs('/relative')}",
+                  f"0 2000 500 100 {hexs('http://[::1')}", f"0 2000 500 100 {hexs('http://h@/')}",
+                  f"0 2000 500 100 {hexs('')}", f"0 2000 500 100 {hexs('http:///x')}",
+                  f"0 2000 500 100 {hexs('a' * 70 + '://x/')}"]
+    downloads += [f"0 2000 500 100 {hexs(target)}" for target in redirects]
+    for path in paths:
+        for follow in ["0", "1"]:
+            exchanges.append(f"GET {hexs(base + path)} 2000 500 - {follow} - -")
+    exchanges += [f"POST {hexs(base + '/echo')} 2000 500 - 0 {hexs('Content-Type:text/plain')} {hexs('body')}",
+                  f"PUT {hexs(base + '/echo')} 2000 500 - 0 - {hexs('')}", f"DELETE {hexs(base + '/echo')} 2000 500 - 0 - {hexs('x')}",
+                  f"GET {hexs(base + '/echo')} 2000 500 - 0 {hexs('Content-Length:5')} -",
+                  f"GET {hexs(base + '/echo')} 2000 500 - 0 {hexs('X-Bad:a' + chr(13) + chr(10) + 'Injected: 1')} -",
+                  f"GET {hexs(base + '/echo')} 2000 500 - 0 {hexs('Bad Name:v')} -",
+                  f"GET {hexs(base + '/echo')} 2000 500 - 0 {hexs('X-Empty:')} -",
+                  f"B@D {hexs(base + '/echo')} 2000 500 - 0 - -", f"get {hexs(base + '/echo')} 2000 500 - 0 - -",
+                  f"PATCH {hexs(base + '/echo')} 2000 500 - 0 - {hexs('p')}",
+                  f"GET {hexs(f'http://127.0.0.1:{closed}/')} 2000 500 - 0 - -",
+                  f"GET {hexs('not a url')} 2000 500 - 0 - -", f"GET {hexs('http://exa mple.com/')} 2000 500 - 0 - -",
+                  f"GET {hexs('ftp://127.0.0.1/x')} 2000 500 - 0 - -", f"GET {hexs('http://[::1]:' + str(closed) + '/')} 2000 500 - 0 - -",
+                  f"GET {hexs(base + '/hang')} 2000 5000 300 0 - -", f"GET {hexs(base + '/hangbody')} 2000 5000 300 0 - -",
+                  f"GET {hexs(base + '/status/200#frag')} 2000 500 - 0 - -", f"GET {hexs(base)} 2000 500 - 0 - -"]
+    def steady(rust, c):
+        # How much of an oversized head ureq had read when it gave up
+        # depends on how the reads fell: only the limit is compared.
+        pattern = re.compile(r"response header is too big: \d+ > ")
+        return ([pattern.sub("response header is too big: N > ", line) for line in rust],
+                [pattern.sub("response header is too big: N > ", line) for line in c])
+
+    try:
+        compare("download", ["download"], downloads, post=steady)
+        compare("http", ["http"], exchanges, post=steady)
+    finally:
+        server.stop()
+        tls_server.stop()
+        hang.stop()
+
+
 def secure_interop():
     """Secrets written by one side and read by the other (file store)."""
     if ONLY and "secure-interop" not in ONLY:
@@ -1132,6 +1333,7 @@ def main():
                                  for p in ["/tmp/project", "relative/dir"]])
     compare("affirmative", ["affirmative"], affirmative_cases())
     websocket_section()
+    network_section()
     if not ONLY or "identity" in ONLY:
         compare("identity", ["identity"], identity_cases(f"{WORK}/identity"))
     compare("release-tag", ["release-tag"], ["v1.2.3", "1.2.3", "v1.2", "v01.2.3", "v1.2.3-rc.1", "v1.2.3-rc.01",

@@ -209,6 +209,8 @@ pub fn command(name: &str, arguments: &[String]) -> ExitCode {
                 let handler = (handler != "-").then(|| String::from_utf8(unhex(handler)).unwrap());
                 hex(crate::dev_links::recorder_hooks::set_default(&contents, mime, handler.as_deref()).as_bytes())
             }
+            "http" => crate::http_client::recorder_hooks::exchange(&line),
+            "download" => crate::windows_php::recorder_hooks::download(&line),
             // "<hex answer>"
             "affirmative" => format!(
                 "{}",

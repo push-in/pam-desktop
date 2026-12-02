@@ -16,6 +16,7 @@
 #include "json.h"
 #include "manifest.h"
 #include "module_assumed.h"
+#include "pam_http.h"
 #include "paths.h"
 #include "runtime_install.h"
 #include "secure_storage.h"
@@ -378,6 +379,7 @@ static char **hex_arguments(const char *line, size_t *count) {
 
 static int command(const char *name, int argc, char **argv) {
     pam_buf bytes = {0};
+    pam_http_client *http_client = strcmp(name, "http") && strcmp(name, "download") ? NULL : pam_http_client_new();
     for (char *line; (line = read_line()); free(line), fflush(stdout)) {
         if (!strcmp(name, "versions")) {
             char *space = strchr(line, ' ');
@@ -615,6 +617,102 @@ static int command(const char *name, int argc, char **argv) {
             free(result);
             free(value);
             free(contents);
+        } else if (!strcmp(name, "http")) {
+            /* see rust-recorder/hooks/http_client.rs */
+            char *parts[8];
+            char *at = line;
+            for (int index = 0; index < 8; index++) {
+                parts[index] = at;
+                at = strchr(at, ' ');
+                if (at) *at++ = 0;
+            }
+            pam_buf url = {0}, headers_text = {0}, body = {0};
+            unhex(parts[1], &url);
+            pam_buf_push(&url, 0);
+            pam_http_request request = pam_http_get((const char *)url.data);
+            request.method = parts[0];
+            request.connect_timeout_ms = strtoull(parts[2], NULL, 10);
+            request.read_timeout_ms = strtoull(parts[3], NULL, 10);
+            request.total_timeout_ms = strcmp(parts[4], "-") ? strtoull(parts[4], NULL, 10) : 0;
+            request.follow_redirects = !strcmp(parts[5], "1");
+            pam_http_header headers[32];
+            size_t header_count = 0;
+            if (strcmp(parts[6], "-")) {
+                unhex(parts[6], &headers_text);
+                pam_buf_push(&headers_text, 0);
+                for (char *row = (char *)headers_text.data; row && *row && header_count < 32;) {
+                    char *end = strchr(row, '\n');
+                    if (end) {
+                        *end = 0;
+                        if (end > row && end[-1] == '\r') end[-1] = 0; /* str::lines */
+                    }
+                    char *colon = strchr(row, ':');
+                    *colon = 0;
+                    headers[header_count++] = (pam_http_header){row, colon + 1};
+                    row = end ? end + 1 : NULL;
+                }
+            }
+            request.headers = headers;
+            request.header_count = header_count;
+            if (strcmp(parts[7], "-")) {
+                unhex(parts[7], &body);
+                request.body_kind = PAM_HTTP_BODY_BYTES;
+                request.bytes = body.data;
+                request.length = body.length;
+            }
+            pam_http_response response;
+            char *error = NULL;
+            if (http_client->send(http_client, &request, NULL, NULL, NULL, &response, &error)) {
+                printf("err %s\n", error);
+                free(error);
+            } else {
+                pam_buf received = {0};
+                uint8_t buffer[16384];
+                long count;
+                char *reason = NULL;
+                while ((count = pam_http_body_read(response.body, buffer, sizeof buffer, &reason)) > 0)
+                    pam_buf_append(&received, buffer, (size_t)count);
+                printf("ok %u ", response.status);
+                if (response.has_content_length) printf("Some(%llu) [", (unsigned long long)response.content_length);
+                else printf("None [");
+                for (size_t index = 0; index < response.header_count; index++)
+                    printf("%s%s=%s", index ? "," : "", response.headers[index].name, response.headers[index].value);
+                printf("] ");
+                print_hex(received.data, received.length);
+                if (count < 0) printf(" read-error %s\n", reason);
+                else printf(" end\n");
+                free(reason);
+                pam_buf_free(&received);
+                pam_http_response_free(&response);
+            }
+            pam_buf_free(&url);
+            pam_buf_free(&headers_text);
+            pam_buf_free(&body);
+        } else if (!strcmp(name, "download")) {
+            char *parts[5];
+            char *at = line;
+            for (int index = 0; index < 5; index++) {
+                parts[index] = at;
+                at = strchr(at, ' ');
+                if (at) *at++ = 0;
+            }
+            pam_buf url = {0}, memory = {0};
+            unhex(parts[4], &url);
+            pam_buf_push(&url, 0);
+            pam_download_options options = {!strcmp(parts[0], "1"), strtoull(parts[1], NULL, 10),
+                                             strtoull(parts[2], NULL, 10)};
+            char *error = pam_download_with(http_client, (const char *)url.data, strtoull(parts[3], NULL, 10), NULL,
+                                            &memory, &options);
+            if (error) {
+                printf("err %s\n", error);
+                free(error);
+            } else {
+                char *digest = pam_sha256_hex(memory.data, memory.length);
+                printf("ok %zu %s\n", memory.length, digest);
+                free(digest);
+            }
+            pam_buf_free(&url);
+            pam_buf_free(&memory);
         } else if (!strcmp(name, "affirmative")) {
             unhex(line, &bytes);
             printf("%s\n", pam_affirmative((const char *)bytes.data, bytes.length) ? "true" : "false");
@@ -640,6 +738,7 @@ static int command(const char *name, int argc, char **argv) {
     }
     (void)argc;
     pam_buf_free(&bytes);
+    if (http_client) http_client->destroy(http_client);
     return 0;
 }
 
