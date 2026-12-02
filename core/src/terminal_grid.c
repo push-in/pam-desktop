@@ -852,7 +852,11 @@ static void shrink_columns(pd_vt_grid *grid, bool reflow, size_t columns) {
                 }
             }
 
-            if (row.len >= columns && (row.inner[columns - 1].flags & PD_VT_WIDE_CHAR)) {
+            /* Deviation: on a one-column grid alacritty moves the wide
+             * character to the next row forever (grid/resize.rs:290, an
+             * endless loop that allocates rows until memory runs out). Here
+             * it stays in the single column. */
+            if (columns > 1 && row.len >= columns && (row.inner[columns - 1].flags & PD_VT_WIDE_CHAR)) {
                 pd_vt_cell spacer = pd_vt_cell_default();
                 spacer.flags |= PD_VT_LEADING_WIDE_CHAR_SPACER;
                 pd_vt_cell *slot = pd_vt_row_mut(&row, columns - 1);

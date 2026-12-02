@@ -347,6 +347,12 @@ static bool selection_to_range(const pd_vt *term, const pd_vt_selection *selecti
             end.point.column -= 1;
         if (start.side == PD_VT_RIGHT && pd_vt_point_cmp(start.point, end.point) != 0)
             start.point.column += 1;
+        /* Deviation: a block starting on the right half of the last column
+         * starts past the grid and alacritty's selection_to_string panics
+         * (term/mod.rs:584). The Rust element never makes block selections;
+         * here it selects nothing. */
+        if (start.point.column >= columns)
+            return false;
         *out = (pd_vt_range){start.point, end.point, true};
         return true;
     case PD_VT_SELECTION_SEMANTIC: {
@@ -379,10 +385,25 @@ const pd_vt_selection *pd_vt_get_selection(const pd_vt *term) {
     return term->has_selection ? &term->selection : NULL;
 }
 
+static void clamp_anchor(const pd_vt_grid *grid, pd_vt_anchor *anchor) {
+    /* Lines above the history are fine: to_range clamps them later. */
+    int32_t bottom = pd_vt_grid_bottommost_line(grid);
+    if (anchor->point.line > bottom)
+        anchor->point.line = bottom;
+    if (anchor->point.column >= grid->columns)
+        anchor->point.column = grid->columns ? grid->columns - 1 : 0;
+}
+
 void pd_vt_set_selection(pd_vt *term, const pd_vt_selection *selection) {
     term->has_selection = selection != NULL;
-    if (selection)
+    if (selection) {
+        /* Deviation: alacritty panics (index out of bounds) on points outside
+         * the grid; the Rust element never makes them (grid_point clamps).
+         * Here they are clamped. */
         term->selection = *selection;
+        clamp_anchor(&term->grid, &term->selection.start);
+        clamp_anchor(&term->grid, &term->selection.end);
+    }
 }
 
 bool pd_vt_selection_range(const pd_vt *term, pd_vt_range *out) {
@@ -821,6 +842,13 @@ void pd_vt_input(pd_vt *term, uint32_t c) {
                 write_at_cursor(term, ' ');
                 grid->cursor.template_cell.flags &= (uint16_t)~PD_VT_LEADING_WIDE_CHAR_SPACER;
                 wrapline(term);
+                /* Deviation: on a one-column grid alacritty writes the
+                 * spacer past the row and panics (term/mod.rs:1129 through
+                 * grid/mod.rs:439). The character is dropped instead. */
+                if (grid->cursor.point.column + 1 >= columns) {
+                    grid->cursor.input_needs_wrap = true;
+                    return;
+                }
             } else {
                 grid->cursor.input_needs_wrap = true;
                 return;
