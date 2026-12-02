@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes the seeded parity cases that the C driver and the Rust recorder
-both replay (see README in this directory for the format).
+both replay (run.sh drives the comparison).
 
 Usage: python3 gen_cases.py <pd_keys.h> <seed> <count> > cases.txt
 """

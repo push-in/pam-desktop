@@ -56,7 +56,10 @@ test: $(BUILD)/unit_tests
 	$(BUILD)/unit_tests
 
 asan: $(BUILD)/unit_tests_san $(BUILD)/parity_driver_san
-	ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1 $(BUILD)/unit_tests_san
+	ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 $(BUILD)/unit_tests_san
+	python3 tests/parity/gen_cases.py include/pd_keys.h 7 3000 > $(BUILD)/asan_cases.txt
+	ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 $(BUILD)/parity_driver_san < $(BUILD)/asan_cases.txt > $(BUILD)/asan_out.txt
+	@echo "parity driver under ASan/UBSan: clean"
 
 parity: $(BUILD)/parity_driver $(BUILD)/parity_driver_san
 
