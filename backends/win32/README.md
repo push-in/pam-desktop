@@ -123,14 +123,23 @@ python3 tools/compare_events.py c.events rust.events    # time_ms masked
    `w32_tests.exe` and the replays on Windows. The ASan runtime for mingw
    is clang only; it is not in the Wine image.
 
-## What Wine does not support (measured in this image, wine-10.7 / alpine 3.22)
+## What Wine does not support (measured in this image: wine-10.7, alpine 3.22)
 
-See the stage 9 report. In short:
+We collected these with `WINEDEBUG=fixme+all,err+all` while running the
+unit tests and both replays, plus the `test_effects_draw` and
+`test_draws_svg_upright` probes.
 
-- SVG documents (`ID2D1DeviceContext5::CreateSvgDocument`) fail.
-- DirectWrite hit testing is partial.
-- The Direct2D effects are stubbed: shadow, Gaussian blur, color matrix
-  and composite.
-- There is no DirectComposition.
+| Call | What Wine does | What the backend loses under Wine |
+|---|---|---|
+| `ID2D1DeviceContext5::CreateSvgDocument` | stub, `E_NOTIMPL` | SVG images (`svg_rasterize`) fail with `image-failed` |
+| `IDWriteTextLayout::HitTestPoint` / `HitTestTextPosition` | stubs, return zeros | caret and selection geometry, `text_index_at` / `text_caret_rect` (always index 0) |
+| `CreateEffect(CLSID_D2D1GaussianBlur)` | `D2DERR_EFFECT_IS_NOT_REGISTERED` | blur filters and backdrop blur are skipped |
+| `CreateEffect(Shadow / ColorMatrix / Composite)` + `DrawImage(effect output)` | created, draw nothing | box shadows, text shadows and color filters are not painted |
+| `IDXGISwapChain1::Present1` dirty rects | ignored, full present | none visible: the partial present path is not exercised |
+| `DwmSetWindowAttribute` (dark title bar, corners, backdrop) | stub | title bar theming |
+| `SetCurrentProcessExplicitAppUserModelID` / `Get…` | stubs | taskbar identity |
+| `ID3D10Multithread::SetMultithreadProtected` | stub | nothing seen |
+| UI Automation (`UiaReturnRawElementProvider`, `UiaRaise…`; Rust only, the C port stubs accessibility) | stubs | screen readers |
 
-Features that rely on these are compared only on Windows.
+Pixels involving these calls, and SVG or shadow traces, are compared only
+on Windows. The counter trace uses none of them, so it compares fully.

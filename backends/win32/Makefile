@@ -18,7 +18,7 @@ WINE ?= wine
 OUT ?= build
 
 CFLAGS ?= -O2 -g
-CFLAGS += -std=c11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
+override CFLAGS += -std=c11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
 	-ffp-contract=off -fno-fast-math -D_USE_MATH_DEFINES -I../../include -Iinclude
 LIBS = -ld2d1 -ldwrite -ld3d11 -ldxgi -lwindowscodecs -lole32 -loleaut32 -luuid -ldwmapi \
 	-lgdi32 -luser32 -lshell32 -lshlwapi -lcomctl32 -luxtheme -lcomdlg32 -limm32

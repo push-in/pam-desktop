@@ -290,6 +290,80 @@ static void test_draws_svg_upright(void)
     RELEASE(wic);
 }
 
+
+/* The Direct2D effects the backend uses (shadows, blur, filters, backdrop):
+ * each one draws a 16x16 opaque red bitmap into a 32x32 target. On Windows
+ * the center must come out non-transparent; Wine's are reported only. */
+static void test_effects_draw(void)
+{
+    w32_graphics g;
+    if (FAILED(graphics_new(&g)) || !g.device) {
+        CHECK(running_on_wine());
+        return;
+    }
+    ID2D1DeviceContext *context = g.device->context;
+    uint32_t red[16 * 16];
+    for (size_t i = 0; i < 16 * 16; i++)
+        red[i] = 0xffff0000u;
+    ID2D1Bitmap1 *source = NULL, *target = NULL;
+    CHECK(SUCCEEDED(device_create_pixel_bitmap(g.device, 16, 16, 64, (const uint8_t *)red, sizeof red, &source)));
+    CHECK(SUCCEEDED(device_create_target_bitmap(g.device, 32, 32, 96.0f, &target)));
+    const struct {
+        const char *name;
+        const GUID *clsid;
+    } effects[] = {{"Shadow", &PD_CLSID_D2D1Shadow},
+                   {"GaussianBlur", &PD_CLSID_D2D1GaussianBlur},
+                   {"ColorMatrix", &PD_CLSID_D2D1ColorMatrix},
+                   {"Composite", &PD_CLSID_D2D1Composite}};
+    for (size_t i = 0; source && target && i < sizeof effects / sizeof *effects; i++) {
+        void *effect = NULL;
+        HRESULT created = D2(ID2D1DeviceContext, context, CreateEffect, effects[i].clsid, (void **)&effect);
+        HRESULT drawn = E_FAIL;
+        uint8_t alpha = 0;
+        if (SUCCEEDED(created)) {
+            D2(ID2D1Effect, effect, SetInput, 0, source, TRUE);
+            void *output = NULL;
+            D2(ID2D1Effect, effect, GetOutput, &output);
+            D2(ID2D1DeviceContext, context, SetTarget, target);
+            D2(ID2D1DeviceContext, context, BeginDraw);
+            D2D1_COLOR_F clear = {0, 0, 0, 0};
+            D2(ID2D1DeviceContext, context, Clear, &clear);
+            D2D1_POINT_2F at = {8, 8};
+            if (output)
+                D2(ID2D1DeviceContext, context, DrawImage, output, &at, NULL, D2D1_INTERPOLATION_MODE_LINEAR,
+                   D2D1_COMPOSITE_MODE_SOURCE_OVER);
+            drawn = D2(ID2D1DeviceContext, context, EndDraw, NULL, NULL);
+            D2(ID2D1DeviceContext, context, SetTarget, NULL);
+            if (output)
+                IUnknown_Release((IUnknown *)output);
+            IUnknown_Release((IUnknown *)effect);
+            if (SUCCEEDED(drawn)) {
+                ID2D1Bitmap1 *readable = NULL;
+                D2D1_BITMAP_PROPERTIES1 properties = {{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED},
+                                                      96.0f, 96.0f,
+                                                      D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                                                      NULL};
+                D2D1_SIZE_U size = {32, 32};
+                D2D1_MAPPED_RECT mapped;
+                if (SUCCEEDED(D2(ID2D1DeviceContext, context, CreateBitmap, size, NULL, 0, &properties,
+                                 (void **)&readable)) &&
+                    SUCCEEDED(D2(ID2D1Bitmap1, readable, CopyFromBitmap, NULL, target, NULL)) &&
+                    SUCCEEDED(D2(ID2D1Bitmap1, readable, Map, D2D1_MAP_OPTIONS_READ, &mapped))) {
+                    alpha = mapped.bits[16 * mapped.pitch + 16 * 4 + 3];
+                    D2(ID2D1Bitmap1, readable, Unmap);
+                }
+                RELEASE(readable);
+            }
+        }
+        fprintf(stderr, "  effect %s: create 0x%08lx, draw 0x%08lx, center alpha %u\n", effects[i].name,
+                (unsigned long)created, (unsigned long)drawn, alpha);
+        CHECK(running_on_wine() || (SUCCEEDED(drawn) && alpha > 0));
+    }
+    RELEASE(source);
+    RELEASE(target);
+    graphics_free(&g);
+}
+
 /* ---- C port checks ---- */
 static void test_rust_casts(void)
 {
@@ -438,6 +512,7 @@ int main(void)
     test_natural_size();
     test_raster_side();
     test_draws_svg_upright();
+    test_effects_draw();
     test_rust_casts();
     test_geometry();
     test_parse_features();
