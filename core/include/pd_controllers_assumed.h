@@ -6,7 +6,7 @@
  * modals, coverage, shared elements; 5d interaction, gestures, scrolling,
  * motion, animator, controls, drag and drop; 5e inputs, selection, text
  * layouts; 5f images, media, web views, drawings, windows; 5g terminals;
- * 5h error overlay, inspector, toasts, observers, marquees, shell and the
+ * 5h error overlay, inspector, toasts, observers, marquees and the
  * core modules). Until then src/controllers_stub.c implements every
  * function here as a controller that never reacts (no state, no output).
  *
@@ -22,6 +22,7 @@
 
 #include "pd_context.h"
 #include "pd_runtime.h"
+#include "pd_shell.h"
 #include "pd_scene.h"
 #include "pd_text.h"
 
@@ -388,24 +389,7 @@ bool pd_shared_elements_start(pd_controller *self, pd_ctx *ctx, const pd_flight_
 const uint64_t *pd_shared_elements_roots(const pd_controller *self, size_t *count);
 bool pd_shared_elements_on_sample(pd_controller *self, pd_ctx *ctx, float value, bool finished);
 
-/* ---- shell (runtime_shell.rs `Shell`, the `desktop` module, shell.rs; 5h) ---------- */
-
-PD_CONTROLLER(shell);
-void pd_shell_emit(pd_controller *self, const char *kind, pd_str id, pd_str data);
-void pd_shell_reset(pd_controller *self);
-bool pd_shell_intercepts_close(const pd_controller *self);
-/* malloc'd id, NULL when no shortcut matches. */
-char *pd_shell_shortcut_for(const pd_controller *self, pam_desktop_str key, pam_desktop_modifiers modifiers);
-/* `Runtime::desktop_module` (runtime_shell.rs): menus, tray, shortcuts,
- * dialogs, notifications and window control. */
-void pd_shell_desktop_module(pd_runtime *runtime, pd_controller *self, pd_str method, const uint8_t *payload,
-                             size_t len, pd_reply reply);
-/* `Accelerator::parse` (shell.rs): false when `combo` is not one; `key` malloc'd. */
-bool pd_accelerator_parse(pd_str combo, char **key, pam_desktop_modifiers *modifiers);
-/* `context_menu` (runtime_shell.rs): the `ContextMenuItems` JSON as a menu
- * (released by pd_menu_free); false when it is not one or is empty. */
-bool pd_context_menu_parse(const uint8_t *bytes, size_t len, pam_desktop_menu *out);
-void pd_menu_free(pam_desktop_menu *menu);
+/* ---- shell: ported by stage 5b, see pd_shell.h ---------------------------------------- */
 
 /* ---- modules (modules/, printing.rs, i18n.rs; stage 5h) ------------------------------- */
 

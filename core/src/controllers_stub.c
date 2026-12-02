@@ -807,42 +807,15 @@ bool pd_shared_elements_on_sample(pd_controller *self, pd_ctx *ctx, float value,
     return false;
 }
 
-pd_controller *pd_shell_new(const pd_controller_env *env) {
-    return pd_xcalloc(1, 1);
-}
 
-void pd_shell_free(pd_controller *self) {
-    free(self);
-}
 
-void pd_shell_emit(pd_controller *self, const char *kind, pd_str id, pd_str data) {
-}
 
-void pd_shell_reset(pd_controller *self) {
-}
 
-bool pd_shell_intercepts_close(const pd_controller *self) {
-    return false;
-}
 
-char *pd_shell_shortcut_for(const pd_controller *self, pam_desktop_str key, pam_desktop_modifiers modifiers) {
-    return NULL;
-}
 
-void pd_shell_desktop_module(pd_runtime *runtime, pd_controller *self, pd_str method, const uint8_t *payload, size_t len, pd_reply reply) {
-    pd_reply_failuref(reply, "Unknown desktop method %.*s", (int)method.len, method.ptr);
-}
 
-bool pd_accelerator_parse(pd_str combo, char **key, pam_desktop_modifiers *modifiers) {
-    return false;
-}
 
-bool pd_context_menu_parse(const uint8_t *bytes, size_t len, pam_desktop_menu *out) {
-    return false;
-}
 
-void pd_menu_free(pam_desktop_menu *menu) {
-}
 
 void pd_core_modules_register(pd_runtime *runtime, const pam_desktop_runtime_config *config) {
 }

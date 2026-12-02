@@ -1,12 +1,12 @@
 /* The runtime's side of the desktop shell (runtime_shell.rs): closing the
  * main window, window state, dropped files and context menus. The `desktop`
- * module itself and the shell's event channel are assumed
- * (pd_controllers_assumed.h). */
+ * module and the shell's event channel are in shell.c. */
 #include <stdio.h>
 #include <stdlib.h>
 
 #include "pd_frame_dump.h"
 #include "pd_keys.h"
+#include "pd_shell.h"
 #include "runtime_internal.h"
 
 /* The user asked to close the main window. */
@@ -22,25 +22,11 @@ void pd_runtime_close_requested(pd_runtime *runtime) {
     runtime->finished = true;
 }
 
-static void push_bool(pd_string *out, const char *key, bool value) {
-    pd_string_push(out, key, strlen(key));
-    pd_string_push(out, value ? "true" : "false", value ? 4 : 5);
-}
-
 void pd_runtime_window_state_changed(pd_runtime *runtime, pam_desktop_window_state state) {
-    /* serde_json::json! sorts the keys. */
-    pd_string json = {0};
-    push_bool(&json, "{\"focused\":", state.focused);
-    push_bool(&json, ",\"fullScreen\":", state.full_screen);
-    pd_string_push(&json, ",\"height\":", 10);
-    pd_json_write_f32(&json, runtime->metrics.size.height);
-    push_bool(&json, ",\"maximized\":", state.maximized);
-    push_bool(&json, ",\"minimized\":", state.minimized);
-    pd_string_push(&json, ",\"width\":", 9);
-    pd_json_write_f32(&json, runtime->metrics.size.width);
-    pd_string_push(&json, "}", 1);
-    pd_shell_emit(runtime->shell, "window", pd_str_c("state"), pd_str_make(json.ptr, json.len));
-    pd_string_free(&json);
+    size_t len = 0;
+    char *json = pd_shell_state_json(state, runtime->metrics.size, &len);
+    pd_shell_emit(runtime->shell, "window", pd_str_c("state"), pd_str_make(json, len));
+    free(json);
 }
 
 static void push_paths(pd_string *out, pam_desktop_str_list paths) {
