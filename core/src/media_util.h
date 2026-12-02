@@ -147,8 +147,13 @@ static inline char *pd_mu_join_c(const char *base, const char *name) {
     return pd_mu_path_join(base ? base : "", base ? strlen(base) : 0, name, strlen(name));
 }
 
-/* `io::Error` Display for an errno: "<text> (os error <n>)", appended. */
-void pd_mu_os_error(int code, pd_string *out);
+/* `io::Error` Display for an errno: "<text> (os error <n>)", appended
+ * (the C locale's text, as a Rust program that never calls setlocale). */
+static inline void pd_mu_os_error(int code, pd_string *out) {
+    char buffer[256];
+    int n = snprintf(buffer, sizeof buffer, "%s (os error %d)", strerror(code), code);
+    pd_string_push(out, buffer, n < 0 ? 0 : (size_t)n < sizeof buffer ? (size_t)n : sizeof buffer - 1);
+}
 
 /* ---- `Arc<[u8]>` as a pam_desktop_bytes owner ---------------------------- */
 
