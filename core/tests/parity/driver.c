@@ -1569,6 +1569,8 @@ static void scene_script(char **lines, size_t count) {
     pd_trace_free(&trace);
 }
 
+#include "driver_media.c"
+
 int main(void) {
     pd_string input = {NULL, 0, 0};
     char chunk[65536];
@@ -1591,7 +1593,16 @@ int main(void) {
     for (size_t i = 0; i < line_count;) {
         char *line = lines[i++];
         OUT.len = 0;
-        if (strcmp(line, "scene") == 0) {
+        if (strcmp(line, "media") == 0) {
+            size_t start = i;
+            while (strcmp(lines[i], "endmedia") != 0) {
+                i++;
+            }
+            w_raw("media\n");
+            media_script(&lines[start], i - start);
+            w_raw("endmedia\n");
+            i++;
+        } else if (strcmp(line, "scene") == 0) {
             size_t start = i;
             while (strcmp(lines[i], "endscene") != 0) {
                 i++;
@@ -1604,7 +1615,9 @@ int main(void) {
             tok t = {line};
             char *op = t_tok(&t);
             w_raw(op);
-            function_case(op, &t);
+            if (!media_function_case(op, &t)) {
+                function_case(op, &t);
+            }
             w_end();
         }
         fwrite(OUT.ptr, 1, OUT.len, stdout);

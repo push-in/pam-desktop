@@ -59,10 +59,10 @@ $(BUILD)/unit_tests: $(TEST_SOURCES) $(OBJECTS) tests/parity/trace.c
 $(BUILD)/unit_tests_san: $(TEST_SOURCES) $(SAN_OBJECTS) tests/parity/trace.c
 	$(CC) $(CFLAGS_BASE) -O1 -g $(SAN) $(TEST_INCLUDES) -o $@ $(TEST_SOURCES) tests/parity/trace.c $(SAN_OBJECTS) -lm -lpthread
 
-$(BUILD)/parity_driver: $(PARITY_SOURCES) $(OBJECTS)
+$(BUILD)/parity_driver: $(PARITY_SOURCES) tests/parity/driver_media.c $(OBJECTS)
 	$(CC) $(CFLAGS_BASE) $(CFLAGS) $(TEST_INCLUDES) -o $@ $(PARITY_SOURCES) $(OBJECTS) -lm -lpthread
 
-$(BUILD)/parity_driver_san: $(PARITY_SOURCES) $(SAN_OBJECTS)
+$(BUILD)/parity_driver_san: $(PARITY_SOURCES) tests/parity/driver_media.c $(SAN_OBJECTS)
 	$(CC) $(CFLAGS_BASE) -O1 -g $(SAN) $(TEST_INCLUDES) -o $@ $(PARITY_SOURCES) $(SAN_OBJECTS) -lm -lpthread
 
 test: $(BUILD)/unit_tests
@@ -72,6 +72,10 @@ asan: $(BUILD)/unit_tests_san $(BUILD)/parity_driver_san
 	ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 $(BUILD)/unit_tests_san
 	python3 tests/parity/gen_cases.py include/pd_keys.h 7 3000 > $(BUILD)/asan_cases.txt
 	ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 $(BUILD)/parity_driver_san < $(BUILD)/asan_cases.txt > $(BUILD)/asan_out.txt
+	python3 tests/parity/gen_media_cases.py include/pd_keys.h 7 1500 > $(BUILD)/asan_media_cases.txt
+	rm -rf $(BUILD)/asan_sandbox && mkdir -p $(BUILD)/asan_sandbox/data/pam-files/dir $(BUILD)/asan_sandbox/assets
+	printf PNG > $(BUILD)/asan_sandbox/data/pam-files/a.png && printf MP4 > $(BUILD)/asan_sandbox/data/pam-files/clip.mp4
+	PD_MEDIA_SANDBOX=$(abspath $(BUILD))/asan_sandbox ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 $(BUILD)/parity_driver_san < $(BUILD)/asan_media_cases.txt > $(BUILD)/asan_media_out.txt
 	@echo "parity driver under ASan/UBSan: clean"
 
 parity: $(BUILD)/parity_driver $(BUILD)/parity_driver_san
