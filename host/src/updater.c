@@ -130,8 +130,7 @@ static void extract_release(const pj_value *object, pam_release *release) {
 
 char *pam_release_parse(const uint8_t *bytes, size_t length, pam_release *release) {
     pj_document document;
-    pj_parse(bytes, length, &document);
-    char *error = pjs_check(&document, &pam_release_shape);
+    char *error = pjs_parse(bytes, length, &pam_release_shape, &document);
     if (!error) extract_release(document.root, release);
     pj_document_free(&document);
     return error;
@@ -139,8 +138,7 @@ char *pam_release_parse(const uint8_t *bytes, size_t length, pam_release *releas
 
 char *pam_signed_release_parse(const uint8_t *bytes, size_t length, pam_signed_release *feed) {
     pj_document document;
-    pj_parse(bytes, length, &document);
-    char *error = pjs_check(&document, &pam_signed_release_shape);
+    char *error = pjs_parse(bytes, length, &pam_signed_release_shape, &document);
     if (!error) {
         extract_release(member(document.root, &pam_signed_release_shape, "release"), &feed->release);
         feed->signature = string_of(member(document.root, &pam_signed_release_shape, "signature"));
@@ -1477,8 +1475,7 @@ static char *read_update_transaction(const char *path, const char *expected, boo
         return io_error("cannot read the update transaction", code);
     }
     pj_document document;
-    pj_parse(bytes.data, bytes.length, &document);
-    char *reason = pjs_check(&document, &pam_transaction_shape);
+    char *reason = pjs_parse(bytes.data, bytes.length, &pam_transaction_shape, &document);
     char *error = NULL;
     if (reason) {
         error = pam_format("cannot decode the update transaction: %s", reason);

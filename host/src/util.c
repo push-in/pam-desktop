@@ -819,3 +819,38 @@ void pam_buf_utf8_lossy(pam_buf *buffer, const uint8_t *text, size_t length) {
     }
     pam_buf_append(buffer, text + start, length - start);
 }
+
+bool pam_unicode_whitespace(uint32_t c) {
+    return (c >= 0x09 && c <= 0x0d) || c == 0x20 || c == 0x85 || c == 0xa0 || c == 0x1680 ||
+           (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000;
+}
+
+/* The scalar of the UTF-8 sequence at text[at, at + size). */
+static uint32_t scalar_at(const uint8_t *text, size_t size) {
+    if (size == 1) return text[0];
+    uint32_t c = text[0] & (0x7f >> size);
+    for (size_t index = 1; index < size; index++) c = (c << 6) | (text[index] & 0x3f);
+    return c;
+}
+
+static size_t sequence_size(uint8_t lead) {
+    return lead < 0x80 ? 1 : lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+}
+
+void pam_trim(const char *text, size_t length, size_t *start, size_t *end) {
+    const uint8_t *bytes = (const uint8_t *)text;
+    size_t from = 0, to = length;
+    while (from < to) {
+        size_t size = sequence_size(bytes[from]);
+        if (size > to - from || !pam_unicode_whitespace(scalar_at(bytes + from, size))) break;
+        from += size;
+    }
+    while (to > from) {
+        size_t lead = to - 1;
+        while (lead > from && (bytes[lead] & 0xc0) == 0x80) lead--;
+        if (!pam_unicode_whitespace(scalar_at(bytes + lead, to - lead))) break;
+        to = lead;
+    }
+    *start = from;
+    *end = to;
+}

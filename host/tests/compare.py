@@ -6,7 +6,9 @@ the same generated cases and compares their answers line by line.
     python3 tests/compare.py RUST_RECORDER C_RECORDER WORK_DIR [only...]
 
 Prints one line per command: passed/total and the first divergence."""
+import base64
 import gzip
+import hashlib
 import io
 import json
 import os
@@ -155,6 +157,10 @@ def release_cases():
         '{"schemaVersion":1,"applicationId":"a","channel":"c","version":"1","publishedAt":"p","artifacts":[]} x',
         '{"schemaVersion":1,"applicationId":"a" , "channel":"c","version":"1","publishedAt":"p","artifacts":[ ] }',
         '{"schemaVersion":256}', '{"schemaVersion":65536}', '{"schemaVersion":1e2}', '{"notesUrl":5}',
+        '{"schemaVersion":' + "[" * 300 + "]" * 300 + '}', '{"schemaVersion":[1,]}', '{"version":{"a":1,}}',
+        '{"version":["\\ud800",1e400]}', '{"schemaVersion":' + "[" * 400 + '}', '{"artifacts":[{"url":[[[1 2]]]}]}',
+        '{"schemaVersion":1,"artifacts":[[1,"x",1,"u",2,"h"],' + "[" * 300 + ']}', '{"notesUrl":"\\ud800"}',
+        '{"applicationId":' + '{"a":' * 200 + '1' + '}' * 200 + '}',
     ]
     cases = [hexs(t) for t in texts]
     for text in texts[:10]:
@@ -327,7 +333,10 @@ def secure_trace():
              c("set", key="k" * 300, value="v"), c("get", key="k" * 300), c("set", key="v1024", value="y" * 1024),
              c("get", key="v1024"), c("set", key="v1025", value="y" * 1025), c("get", key="v1025"),
              c("set", key="big", value="z" * 70000), "get 0000", "get ff", c("set", key="long", value="short"),
-             c("get", key="long")]
+             c("get", key="long"), c("set", key="nul\x00key", value="a\x00b"), c("get", key="nul\x00key"),
+             c("get", key="nul"), c("set", key="\x00", value="\x00" * 1500), c("get", key="\x00"),
+             c("delete", key="nul\x00key"), c("get", key="nul\x00key"), c("set", key="z", value="\x00" * 1024),
+             c("get", key="z"), c("delete", key="\x00"), c("get", key="\x00")]
     for index in range(40):
         key = f"key-{rng.randint(0, 9)}"
         method = rng.choice(["get", "set", "delete"])
@@ -613,6 +622,25 @@ def bundle_cases(directory):
         with open(os.path.join(path, "manifest.json"), "w") as handle:
             handle.write(text)
         roots.append(path)
+    # Values serde skips (unknown fields, the inside of a value of the wrong
+    # type) are read with ignore_value: any depth, no UTF-8/number checks.
+    template = write_bundle(os.path.join(directory, "template"), BUNDLE_FILES)
+    with open(os.path.join(template, "manifest.json"), "rb") as handle:
+        base = json.dumps(json.load(handle), separators=(",", ":")).encode()
+    raws = [b"[" * 300 + b"]" * 300, b'{"a":' * 200 + b"1" + b"}" * 200, b'"\xff\xfe"', b'"\\ud800"', b"1e400",
+            b"-1e-400", b"[1,]", b'{"a":1,}', b"[1 2]", b'{"a" 1}', b"{1:2}", b"-", b"01", b"1.", b"1e", b"1e+",
+            b'"\\x"', b'"\\u12"', b"[" * 300, b'["\x01"]', b"tru", b"[,1]", b'{"a":}', b"[]", b"{}", b"nul",
+            b'[{"k":[1,{"x":"\xc3"}]}]', b"18446744073709551616", b"[" * 5000 + b"]" * 5000]
+    for index, raw in enumerate(raws):
+        for where, text in [("top", base[:-1] + b',"zz":' + raw + b"}"),
+                            ("typed", base.replace(b'"schemaVersion":2', b'"schemaVersion":' + raw, 1)),
+                            ("nested", base.replace(b'"application":{', b'"application":{"zz":' + raw + b",", 1))]:
+            path = os.path.join(directory, f"raw{index}-{where}")
+            shutil.rmtree(path, ignore_errors=True)
+            shutil.copytree(template, path, symlinks=True)
+            with open(os.path.join(path, "manifest.json"), "wb") as handle:
+                handle.write(text)
+            roots.append(path)
     roots.append(os.path.join(directory, "does-not-exist"))
     return roots
 
@@ -658,6 +686,30 @@ def authorize_cases():
         lines.append(f"- v2.2.9 - {json.dumps(dict(document, **{key: value})).encode().hex()}")
     for mutated in mutate(genuine, 80):
         lines.append(f"- v2.2.9 - {mutated.hex()}")
+    # Manifests signed here (pinned by identity) whose strings hold NUL.
+    seed = "07" * 32
+    public_hex, _ = sign(seed, b"")
+    public = bytes.fromhex(public_hex)
+    identity = hashlib.sha256(public).hexdigest()
+
+    def signed(changes, artifact_changes=None, signature_suffix=""):
+        body = dict(document)
+        body.pop("manifestSignature")
+        body["signingPublicKey"] = base64.b64encode(public).decode()
+        body["signingIdentitySha256"] = identity
+        body.update(changes)
+        if artifact_changes:
+            body["artifact"] = dict(body["artifact"], **artifact_changes)
+        canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+        _, signature = sign(seed, canonical)
+        body["manifestSignature"] = base64.b64encode(bytes.fromhex(signature)).decode() + signature_suffix
+        return f"{identity} v2.2.9 - {json.dumps(body, ensure_ascii=False).encode().hex()}"
+
+    lines += [signed({}), signed({"releaseVersion": "v2.2.9\x00"}), signed({"releaseVersion": "v2.2\x00.9"}),
+              signed({}, {"path": "files/candidate.tar.gz\x00x"}), signed({}, {"sha256": "0" * 63 + "\x00"}),
+              signed({"signingIdentitySha256": identity + "\x00"}),
+              signed({"signingPublicKey": base64.b64encode(public).decode() + "\x00"}),
+              signed({}, signature_suffix="\x00"), signed({"note": "a\x00b"})]
     return lines
 
 
@@ -682,12 +734,43 @@ def dev_link_cases():
     texts = ["", "[Default Applications]\nx-scheme-handler/demo=pam.desktop;\n",
              "[Added Associations]\ntext/plain=editor.desktop;\n\n[Default Applications]\nx-scheme-handler/demo=browser.desktop;other.desktop;\n",
              "[Default Applications]\r\n x-scheme-handler/demo = a.desktop \r\n[Other]\nx=y", "no sections\n",
-             "[Default Applications]\nx-scheme-handler/demo=a\n[Default Applications]\nx-scheme-handler/demo=b\n"]
+             "[Default Applications]\nx-scheme-handler/demo=a\n[Default Applications]\nx-scheme-handler/demo=b\n",
+             "\u3000[Default Applications]\u00a0\nx-scheme-handler/demo\u2003=\u2028a.desktop;\u0085\n",
+             "[Default Applications]\n\u200bx-scheme-handler/demo=a\n\u1680x-scheme-handler/demo\u205f= b \u202f\n"]
     lines = []
     for text in texts:
-        for handler in [None, "pam.desktop", "a;b;", " spaced ", ""]:
+        for handler in [None, "pam.desktop", "a;b;", " spaced ", "", "\u3000wide\u00a0", "\u200bzw\u200b"]:
             for mime in ["x-scheme-handler/demo", "x-scheme-handler/other"]:
                 lines.append(f"{hexs(text)} {mime} {hexs(handler) if handler is not None else '-'}")
+    return lines
+
+
+def affirmative_cases():
+    words = ["y", "Y", "yes", "YES", "s", "sim", "Sim", "no", "", "y\n", " yes \r\n", "\u3000y\u00a0", "\u2028sim\u0085",
+             "\u200by", "y\x00", "\x00y", "yé", "ÿ", "yes\u205f\n", "\tS\x0b", "si m", "yess"]
+    return [w.encode().hex() for w in words]
+
+
+def identity_cases(directory):
+    outputs = [(b"pam 2.2.9\n", 0), (b"pam 2.2.9", 0), (b"  pam 2.2.9 \r\n", 0), (b"\xe3\x80\x80pam 2.2.9\xc2\xa0\n", 0),
+               (b"pam 2.2.9\r", 0), (b"pam 2.2.9\x00\n", 0), (b"pam 2.2.9\n", 3), (b"", 0), (b"\n", 0),
+               (b"pam 2.2.9\xff\n", 0), (b"pam 2.2.8\nmore", 0), (b"pam\t2.2.9", 0), (b"x" * 5000 + b"\n", 0),
+               (b"\x85pam 2.2.9", 0), (b"pam 2.2.9\u2028".decode("unicode_escape").encode(), 0)]
+    lines = []
+    for index, (output, code) in enumerate(outputs):
+        root = os.path.join(directory, f"r{index}")
+        os.makedirs(os.path.join(root, "bin"), exist_ok=True)
+        with open(os.path.join(root, "bin", "out"), "wb") as handle:
+            handle.write(output)
+        script = os.path.join(root, "bin", "pam-run")
+        with open(script, "w") as handle:
+            handle.write(f"#!/bin/sh\ncat '{root}/bin/out'\nexit {code}\n")
+        os.chmod(script, 0o755)
+        for release in ["v2.2.9", "2.2.9", "vv2.2.9"]:
+            lines.append(f"{root} {release}")
+    missing = os.path.join(directory, "missing")
+    os.makedirs(missing, exist_ok=True)
+    lines.append(f"{missing} v2.2.9")
     return lines
 
 
@@ -700,7 +783,7 @@ def secure_interop():
         return call(method, sorted([(k, 1, v) for k, v in fields.items()], key=lambda e: e[0]))
 
     values = {"short": "abc", "empty": "", "inline-max": "i" * 1024, "file": "f" * 1025, "big": "é" * 20000,
-              "unicode ☃": "valor ☃"}
+              "unicode ☃": "valor ☃", "nul\x00key": "a\x00b", "nul-file": "\x00" * 2000}
     writes = [c("set", key=k, value=v) for k, v in values.items()] + [c("delete", key="short")]
     reads = [c("get", key=k) for k in values] + [c("get", key="missing")]
     total, passed, first = 0, 0, None
@@ -906,6 +989,9 @@ def main():
         compare("manifest", ["manifest"], manifest_cases(f"{WORK}/manifests"))
     compare("paths", ["paths"], [f"{i} {p}" for i in ["dev.pam.app", "bad", "a.b", "x" * 300 + ".y", "é.x"]
                                  for p in ["/tmp/project", "relative/dir"]])
+    compare("affirmative", ["affirmative"], affirmative_cases())
+    if not ONLY or "identity" in ONLY:
+        compare("identity", ["identity"], identity_cases(f"{WORK}/identity"))
     compare("release-tag", ["release-tag"], ["v1.2.3", "1.2.3", "v1.2", "v01.2.3", "v1.2.3-rc.1", "v1.2.3-rc.01",
                                              "v1.2.3+b", "v1.2.3-", "v1.2.3-a..b", "v0.0.0", "v" + "1" * 70,
                                              "v1.2.3-x-y", "v1.2.3-é"])

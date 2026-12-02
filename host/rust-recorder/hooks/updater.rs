@@ -209,6 +209,19 @@ pub fn command(name: &str, arguments: &[String]) -> ExitCode {
                 let handler = (handler != "-").then(|| String::from_utf8(unhex(handler)).unwrap());
                 hex(crate::dev_links::recorder_hooks::set_default(&contents, mime, handler.as_deref()).as_bytes())
             }
+            // "<hex answer>"
+            "affirmative" => format!(
+                "{}",
+                crate::runtime_install::recorder_hooks::affirmative(&String::from_utf8(unhex(&line)).unwrap())
+            ),
+            // "<release directory> <release>": bin/pam-run is prepared by the driver
+            "identity" => {
+                let (directory, release) = line.split_once(' ').unwrap();
+                match crate::runtime_install::recorder_hooks::check_identity(Path::new(directory), release) {
+                    Ok(()) => String::from("ok"),
+                    Err(error) => format!("err {error}"),
+                }
+            }
             "exec-arg" => hex(
                 crate::dev_links::recorder_hooks::exec_arg(&String::from_utf8(unhex(&line)).unwrap())
                     .as_bytes(),

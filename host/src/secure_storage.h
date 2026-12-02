@@ -25,9 +25,10 @@ typedef enum pam_secret_result {
  * module's worker thread, one at a time. */
 typedef struct pam_secret_store pam_secret_store;
 struct pam_secret_store {
-    /* On PAM_SECRET_OK `*secret` is a malloc'd NUL-terminated string. */
-    pam_secret_result (*get)(pam_secret_store *self, const char *account, char **secret);
-    pam_secret_result (*set)(pam_secret_store *self, const char *account, const char *secret);
+    /* On PAM_SECRET_OK `*secret` is malloc'd, `*length` bytes plus a NUL
+     * terminator; secrets are UTF-8 text that may contain NUL. */
+    pam_secret_result (*get)(pam_secret_store *self, const char *account, char **secret, size_t *length);
+    pam_secret_result (*set)(pam_secret_store *self, const char *account, const char *secret, size_t length);
     /* An entry that does not exist is not an error. */
     pam_secret_result (*remove)(pam_secret_store *self, const char *account);
     void (*destroy)(pam_secret_store *self);
@@ -44,12 +45,13 @@ pam_module *pam_secure_storage_new(const char *data_directory, const char *appli
 pam_module *pam_secure_storage_with_store(const char *data_directory, pam_secret_store *store);
 
 /* The file layout, exposed for tests and interop checks. */
-char *pam_secure_account(const char *key);
+char *pam_secure_account(const char *key, size_t length);
 /* `nonce` NULL draws a random one. Returns 1 + 12 + length + 16 bytes. */
 bool pam_secure_seal(const uint8_t key[32], const char *account, const char *value, size_t length,
                      const uint8_t *nonce, pam_buf *sealed);
-/* NULL unless authentic and UTF-8. */
+/* NULL unless authentic and UTF-8; the text (NUL-terminated, may hold NUL)
+ * and its length in *length. */
 char *pam_secure_open(const uint8_t *key, size_t key_length, const char *account, const uint8_t *sealed,
-                      size_t sealed_length);
+                      size_t sealed_length, size_t *length);
 
 #endif

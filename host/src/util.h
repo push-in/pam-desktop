@@ -50,6 +50,10 @@ bool pam_ends_with(const char *text, const char *suffix);
 bool pam_utf8_valid(const uint8_t *text, size_t length);
 /* Number of Unicode scalar values of valid UTF-8. */
 size_t pam_utf8_count(const char *text, size_t length);
+/* char::is_whitespace (the Unicode White_Space property). */
+bool pam_unicode_whitespace(uint32_t c);
+/* str::trim on valid UTF-8: the range [*start, *end) of text[0, length). */
+void pam_trim(const char *text, size_t length, size_t *start, size_t *end);
 /* Rust's `{:?}` of a string: quoted, with `\"`, `\\`, `\n`, `\r`, `\t`,
  * `\0` and `\u{..}` for other control characters. */
 void pam_buf_debug_str(pam_buf *buffer, const char *text, size_t length);

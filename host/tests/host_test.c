@@ -32,16 +32,18 @@ static long fake_find(fake_store *store, const char *account) {
     return -1;
 }
 
-static pam_secret_result fake_get(pam_secret_store *self, const char *account, char **secret) {
+static pam_secret_result fake_get(pam_secret_store *self, const char *account, char **secret, size_t *length) {
     fake_store *store = (fake_store *)self;
     if (store->unreachable) return PAM_SECRET_UNAVAILABLE;
     long at = fake_find(store, account);
     if (at < 0) return PAM_SECRET_NOT_FOUND;
     *secret = pam_strdup(store->secrets[at]);
+    *length = strlen(*secret);
     return PAM_SECRET_OK;
 }
 
-static pam_secret_result fake_set(pam_secret_store *self, const char *account, const char *secret) {
+static pam_secret_result fake_set(pam_secret_store *self, const char *account, const char *secret, size_t length) {
+    (void)length; /* the tests store no NUL */
     fake_store *store = (fake_store *)self;
     if (store->unreachable || store->read_only) return PAM_SECRET_UNAVAILABLE;
     long at = fake_find(store, account);
@@ -192,7 +194,7 @@ static void small_values_live_in_the_keychain(void) {
         CHECK(strlen(f.store->accounts[index]) == 64);
         CHECK(strspn(f.store->accounts[index], "0123456789abcdef") == 64);
     }
-    char *account = pam_secure_account("chave com espaço/é");
+    char *account = pam_secure_account("chave com espaço/é", strlen("chave com espaço/é"));
     long at = fake_find(f.store, account);
     CHECK(at >= 0 && !strcmp(f.store->secrets[at], "v:v"));
     free(account);
@@ -210,7 +212,7 @@ static void large_values_are_encrypted_on_disk_under_a_keychain_key(void) {
     CHECK(set_ok(&f, "blob", large));
     CHECK(get_is(&f, "blob", large));
     CHECK(files(&f) == 1);
-    char *account = pam_secure_account("blob");
+    char *account = pam_secure_account("blob", strlen("blob"));
     char *file = pam_format("%s/%s/%s.bin", f.directory, PAM_SECURE_DIRECTORY, account);
     pam_buf sealed = {0};
     CHECK(pam_read_file(file, 1 << 20, &sealed) == 0);
@@ -264,7 +266,7 @@ static void values_that_cannot_be_decrypted_are_not_found(void) {
     char *large = repeat("x", 5000);
     CHECK(set_ok(&f, "a", large));
     CHECK(set_ok(&f, "b", large));
-    char *account_a = pam_secure_account("a"), *account_b = pam_secure_account("b");
+    char *account_a = pam_secure_account("a", strlen("a")), *account_b = pam_secure_account("b", strlen("b"));
     char *file_a = pam_format("%s/%s/%s.bin", f.directory, PAM_SECURE_DIRECTORY, account_a);
     char *file_b = pam_format("%s/%s/%s.bin", f.directory, PAM_SECURE_DIRECTORY, account_b);
     pam_buf sealed = {0};
@@ -279,7 +281,7 @@ static void values_that_cannot_be_decrypted_are_not_found(void) {
     CHECK(get_is(&f, "b", large));
     unlink(file_b);
     CHECK(get_is(&f, "b", NULL));
-    char *account_c = pam_secure_account("c");
+    char *account_c = pam_secure_account("c", strlen("c"));
     f.store->accounts[f.store->count] = account_c;
     f.store->secrets[f.store->count++] = pam_strdup("plain");
     CHECK(get_is(&f, "c", NULL));
@@ -294,20 +296,20 @@ static void sealing_is_bound_to_the_key_and_the_account(void) {
     memset(other, 8, 32);
     pam_buf sealed = {0}, second = {0};
     CHECK(pam_secure_seal(key, "account", "valor", 5, NULL, &sealed));
-    char *opened = pam_secure_open(key, 32, "account", sealed.data, sealed.length);
+    char *opened = pam_secure_open(key, 32, "account", sealed.data, sealed.length, NULL);
     CHECK_STR(opened, "valor");
     free(opened);
     CHECK(pam_secure_seal(key, "account", "valor", 5, NULL, &second));
     CHECK(second.length != sealed.length || memcmp(second.data, sealed.data, sealed.length));
-    CHECK(pam_secure_open(other, 32, "account", sealed.data, sealed.length) == NULL);
-    CHECK(pam_secure_open(key, 32, "other", sealed.data, sealed.length) == NULL);
-    CHECK(pam_secure_open(key, 16, "account", sealed.data, sealed.length) == NULL);
-    CHECK(pam_secure_open(key, 32, "account", sealed.data, sealed.length - 1) == NULL);
-    CHECK(pam_secure_open(key, 32, "account", (const uint8_t *)"", 0) == NULL);
+    CHECK(pam_secure_open(other, 32, "account", sealed.data, sealed.length, NULL) == NULL);
+    CHECK(pam_secure_open(key, 32, "other", sealed.data, sealed.length, NULL) == NULL);
+    CHECK(pam_secure_open(key, 16, "account", sealed.data, sealed.length, NULL) == NULL);
+    CHECK(pam_secure_open(key, 32, "account", sealed.data, sealed.length - 1, NULL) == NULL);
+    CHECK(pam_secure_open(key, 32, "account", (const uint8_t *)"", 0, NULL) == NULL);
     uint8_t short_file[] = {1, 1, 2};
-    CHECK(pam_secure_open(key, 32, "account", short_file, 3) == NULL);
+    CHECK(pam_secure_open(key, 32, "account", short_file, 3, NULL) == NULL);
     sealed.data[0] = 2;
-    CHECK(pam_secure_open(key, 32, "account", sealed.data, sealed.length) == NULL);
+    CHECK(pam_secure_open(key, 32, "account", sealed.data, sealed.length, NULL) == NULL);
     pam_buf fixed = {0};
     CHECK(pam_secure_seal(key, "account", "valor", 5, nonce, &fixed));
     CHECK(fixed.length == 1 + 12 + 5 + 16 && fixed.data[0] == 1 && !memcmp(fixed.data + 1, nonce, 12));

@@ -50,4 +50,10 @@ struct pjs_struct {
  * message ("… at line L column C"). */
 char *pjs_check(const pj_document *document, const pjs_struct *shape);
 
+/* `serde_json::from_slice::<T>`: parses `text` the way the typed
+ * deserializer reads it (what it skips is skipped like ignore_value: any
+ * depth, no UTF-8 or number-range checks) and then pjs_check. The document
+ * is set either way; skipped values are placeholders. */
+char *pjs_parse(const uint8_t *text, size_t length, const pjs_struct *shape, pj_document *document);
+
 #endif

@@ -59,13 +59,11 @@ static void lines_free(lines *list) {
     free(list->items);
 }
 
-static bool space(char c) { return c == ' ' || (c >= 9 && c <= 13); }
-
-/* The trimmed copy of [start, end). */
+/* The str::trim copy of [start, start + length). */
 static char *trimmed(const char *start, size_t length) {
-    while (length && space(*start)) start++, length--;
-    while (length && space(start[length - 1])) length--;
-    return pam_strndup(start, length);
+    size_t from, to;
+    pam_trim(start, length, &from, &to);
+    return pam_strndup(start + from, to - from);
 }
 
 static bool trimmed_equals(const char *text, size_t length, const char *expected) {

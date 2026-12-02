@@ -195,7 +195,7 @@ static SecretService *connect_service(void) {
     return service;
 }
 
-static pam_secret_result keychain_get(pam_secret_store *self, const char *account, char **secret) {
+static pam_secret_result keychain_get(pam_secret_store *self, const char *account, char **secret, size_t *secret_length) {
     keychain *store = (keychain *)self;
     SecretService *service = connect_service();
     if (!service) return PAM_SECRET_UNAVAILABLE;
@@ -210,8 +210,9 @@ static pam_secret_result keychain_get(pam_secret_store *self, const char *accoun
                 size_t length = 0;
                 const char *bytes = lib.value_get(value, &length);
                 /* keyring's decode_password: UTF-8 or a BadEncoding error. */
-                if (bytes && pam_utf8_valid((const uint8_t *)bytes, length) && memchr(bytes, 0, length) == NULL) {
+                if (bytes && pam_utf8_valid((const uint8_t *)bytes, length)) {
                     *secret = pam_strndup(bytes, length);
+                    *secret_length = length;
                     result = PAM_SECRET_OK;
                 }
                 lib.value_unref(value);
@@ -224,12 +225,12 @@ static pam_secret_result keychain_get(pam_secret_store *self, const char *accoun
     return result;
 }
 
-static pam_secret_result keychain_set(pam_secret_store *self, const char *account, const char *secret) {
+static pam_secret_result keychain_set(pam_secret_store *self, const char *account, const char *secret, size_t length) {
     keychain *store = (keychain *)self;
     SecretService *service = connect_service();
     if (!service) return PAM_SECRET_UNAVAILABLE;
     GError *error = NULL;
-    SecretValue *value = lib.value_new(secret, (long)strlen(secret), "text/plain");
+    SecretValue *value = lib.value_new(secret, (long)length, "text/plain");
     SecretItem *item = NULL;
     pam_secret_result result = find_item(store, service, account, &item);
     if (result == PAM_SECRET_OK) {

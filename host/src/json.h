@@ -44,6 +44,10 @@ struct pj_value {
     pj_kind kind;
     /* False for a container whose parsing stopped at a syntax error. */
     bool complete;
+    /* Read past the way serde's ignore_value does (guided parse): only its
+     * kind (array, object or, for scalars, null), extent and completeness
+     * are known. */
+    bool skipped;
     size_t start; /* offset of the first byte */
     size_t end;   /* offset just after the value */
     union {
@@ -103,6 +107,18 @@ typedef struct pj_document {
 /* Parses like `serde_json::from_slice` (or `from_str` for valid UTF-8,
  * which behaves the same). Free with pj_document_free. */
 void pj_parse(const uint8_t *text, size_t length, pj_document *document);
+
+/* What a typed deserializer reads at each position (`serde::Deserialize`
+ * for a struct): positions are opaque handles; NULL means serde_json skips
+ * the value with ignore_value (unknown fields, the inside of a value of the
+ * wrong type), which has no depth limit and checks less than a parse. */
+typedef struct pj_guide pj_guide;
+struct pj_guide {
+    const void *(*member)(const pj_guide *guide, const void *at, const char *key, size_t length);
+    const void *(*element)(const pj_guide *guide, const void *at, size_t index);
+};
+void pj_parse_guided(const uint8_t *text, size_t length, pj_document *document, const pj_guide *guide,
+                     const void *root);
 void pj_document_free(pj_document *document);
 /* "<reason> at line L column C" of a failed parse. */
 char *pj_error_message(const pj_document *document);

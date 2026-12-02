@@ -105,8 +105,7 @@ static const pjs_struct release = {"Release", release_fields, 4, true};
 
 static char *check(const char *text) {
     pj_document document;
-    pj_parse((const uint8_t *)text, strlen(text), &document);
-    char *message = pjs_check(&document, &release);
+    char *message = pjs_parse((const uint8_t *)text, strlen(text), &release, &document);
     pj_document_free(&document);
     return message ? message : pam_strdup("ok");
 }

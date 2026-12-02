@@ -40,10 +40,7 @@ uint32_t pam_utf8_next(const char *text, size_t *at) {
 
 bool pam_char_is_control(uint32_t c) { return c < 0x20 || (c >= 0x7f && c <= 0x9f); }
 
-bool pam_char_is_whitespace(uint32_t c) {
-    return (c >= 0x09 && c <= 0x0d) || c == 0x20 || c == 0x85 || c == 0xa0 || c == 0x1680 ||
-           (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000;
-}
+bool pam_char_is_whitespace(uint32_t c) { return pam_unicode_whitespace(c); }
 
 static bool is_alpha(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
 static bool is_digit(char c) { return c >= '0' && c <= '9'; }

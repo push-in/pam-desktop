@@ -56,7 +56,7 @@ typedef struct file_store {
     char *directory;
 } file_store;
 
-static pam_secret_result file_get(pam_secret_store *self, const char *account, char **secret) {
+static pam_secret_result file_get(pam_secret_store *self, const char *account, char **secret, size_t *length) {
     char *path = pam_path_join(((file_store *)self)->directory, account);
     pam_buf bytes = {0};
     int code = pam_read_file(path, SIZE_MAX, &bytes);
@@ -70,15 +70,16 @@ static pam_secret_result file_get(pam_secret_store *self, const char *account, c
         return PAM_SECRET_UNAVAILABLE;
     }
     *secret = pam_strndup((const char *)bytes.data, bytes.length);
+    *length = bytes.length;
     pam_buf_free(&bytes);
     return PAM_SECRET_OK;
 }
 
-static pam_secret_result file_set(pam_secret_store *self, const char *account, const char *secret) {
+static pam_secret_result file_set(pam_secret_store *self, const char *account, const char *secret, size_t length) {
     file_store *store = (file_store *)self;
     if (pam_mkdir_all(store->directory, 0777)) return PAM_SECRET_UNAVAILABLE;
     char *path = pam_path_join(store->directory, account);
-    int code = pam_write_file(path, secret, strlen(secret));
+    int code = pam_write_file(path, secret, length);
     free(path);
     return code ? PAM_SECRET_UNAVAILABLE : PAM_SECRET_OK;
 }
@@ -169,8 +170,7 @@ static int json(const char *kind) {
             }
         } else if (!strcmp(kind, "transaction")) {
             pj_document document;
-            pj_parse(bytes.data, bytes.length, &document);
-            error = pjs_check(&document, &pam_transaction_shape);
+            error = pjs_parse(bytes.data, bytes.length, &pam_transaction_shape, &document);
             if (!error) {
                 const pj_value *root = document.root;
                 const pj_value *version = root->kind == PJ_ARRAY ? root->array.items[0] : pj_get(root, "schemaVersion");
@@ -522,6 +522,16 @@ static int command(const char *name, int argc, char **argv) {
             free(result);
             free(value);
             free(contents);
+        } else if (!strcmp(name, "affirmative")) {
+            unhex(line, &bytes);
+            printf("%s\n", pam_affirmative((const char *)bytes.data, bytes.length) ? "true" : "false");
+        } else if (!strcmp(name, "identity")) {
+            char *release = strchr(line, ' ');
+            *release++ = 0;
+            char *error = pam_check_identity(line, release);
+            if (error) printf("err %s\n", error);
+            else printf("ok\n");
+            free(error);
         } else if (!strcmp(name, "exec-arg")) {
             unhex(line, &bytes);
             char *value = pam_strndup((const char *)bytes.data, bytes.length);

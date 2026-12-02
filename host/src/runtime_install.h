@@ -28,13 +28,16 @@ extern const size_t pam_signing_identity_count;
 size_t pam_take_assume_yes(char **arguments, size_t count);
 /* 0 given, 1 ask, 2 refused. */
 int pam_agreement(bool assume_yes, const char *environment, bool interactive);
-bool pam_affirmative(const char *answer);
+bool pam_affirmative(const char *answer, size_t length);
 char *pam_consent(const char *description);
 bool pam_valid_release(const char *value);
 bool pam_target_current(pam_target *target);
 /* `now` < 0: no freshness check. */
 char *pam_authorize_manifest(const uint8_t *source, size_t length, const char *const *pinned, size_t pinned_count,
                              const char *release, pam_target target, int64_t now, pam_authorization *authorization);
+/* check_identity: `bin/pam-run --version` of an unpacked release says
+ * "pam <release without v>" (exposed for the fixture recorder). */
+char *pam_check_identity(const char *directory, const char *release);
 char *pam_verify_pam_archive(const char *archive, const pam_authorization *authorization);
 /* NULL and the path of the `pam` link, or the message. */
 char *pam_install_pam(const char *link, char **installed);

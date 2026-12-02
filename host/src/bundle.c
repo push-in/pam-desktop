@@ -326,8 +326,7 @@ char *pam_bundle_read_manifest(const char *root, pam_bundle_manifest *manifest) 
         return io_message("cannot read the bundle manifest: %s", NULL, code);
     }
     pj_document document;
-    pj_parse(bytes.data, bytes.length, &document);
-    char *reason = pjs_check(&document, &pam_bundle_manifest_shape);
+    char *reason = pjs_parse(bytes.data, bytes.length, &pam_bundle_manifest_shape, &document);
     if (reason) {
         char *error = pam_format("invalid bundle manifest: %s", reason);
         free(reason);

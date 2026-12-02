@@ -55,10 +55,9 @@ int pam_agreement(bool yes, const char *environment, bool interactive) {
     return interactive ? 1 : 2;
 }
 
-bool pam_affirmative(const char *answer) {
-    size_t start = 0, end = strlen(answer);
-    while (start < end && (answer[start] == ' ' || (answer[start] >= 9 && answer[start] <= 13))) start++;
-    while (end > start && (answer[end - 1] == ' ' || (answer[end - 1] >= 9 && answer[end - 1] <= 13))) end--;
+bool pam_affirmative(const char *answer, size_t length) {
+    size_t start, end;
+    pam_trim(answer, length, &start, &end);
     char word[8];
     if (end - start >= sizeof word) return false;
     for (size_t index = start; index < end; index++) {
@@ -66,6 +65,7 @@ bool pam_affirmative(const char *answer) {
         word[index - start] = c >= 'A' && c <= 'Z' ? (char)(c + 32) : c;
     }
     word[end - start] = 0;
+    if (memchr(word, 0, end - start)) return false; /* NUL is text to Rust */
     return !strcmp(word, "y") || !strcmp(word, "yes") || !strcmp(word, "s") || !strcmp(word, "sim");
 }
 
@@ -76,14 +76,25 @@ char *pam_consent(const char *description) {
     case 1: {
         fprintf(stderr, "pam-desktop: %s\nInstall it now? [y/N] ", description);
         fflush(stderr);
-        char answer[256] = {0};
-        if (!fgets(answer, sizeof answer, stdin) && ferror(stdin)) {
+        /* BufRead::read_line: the whole line, which must be UTF-8. */
+        char *answer = NULL;
+        size_t capacity = 0;
+        ssize_t read = getline(&answer, &capacity, stdin);
+        if (read < 0 && ferror(stdin)) {
             char *reason = pam_os_error(errno);
             char *message = pam_format("cannot read the answer: %s", reason);
             free(reason);
+            free(answer);
             return message;
         }
-        return pam_affirmative(answer) ? NULL : pam_strdup("the installation was declined");
+        size_t length = read < 0 ? 0 : (size_t)read;
+        if (!pam_utf8_valid((const uint8_t *)(answer ? answer : ""), length)) {
+            free(answer);
+            return pam_strdup("cannot read the answer: stream did not contain valid UTF-8");
+        }
+        bool yes = answer && pam_affirmative(answer, length);
+        free(answer);
+        return yes ? NULL : pam_strdup("the installation was declined");
     }
     default:
         return pam_format("%s\nNothing was installed: there is no terminal to ask. Run again with --yes or %s=1 to "
@@ -156,8 +167,8 @@ bool pam_valid_release(const char *value) {
     return true;
 }
 
-static bool is_sha256(const char *value) {
-    if (strlen(value) != 64) return false;
+static bool is_sha256(const char *value, size_t length) {
+    if (length != 64) return false;
     for (size_t index = 0; index < 64; index++) {
         if (!((value[index] >= '0' && value[index] <= '9') || (value[index] >= 'a' && value[index] <= 'f')))
             return false;
@@ -166,12 +177,12 @@ static bool is_sha256(const char *value) {
 }
 
 /* STANDARD base64 that re-encodes to itself, of exactly `size` bytes. */
-static bool canonical_base64(const char *text, size_t size, uint8_t *output) {
+static bool canonical_base64(const char *text, size_t length, size_t size, uint8_t *output) {
     pam_buf bytes = {0};
-    bool ok = pam_base64_decode(text, strlen(text), &bytes) && bytes.length == size;
+    bool ok = pam_base64_decode(text, length, &bytes) && bytes.length == size;
     if (ok) {
         char *again = pam_base64_encode(bytes.data, bytes.length);
-        ok = !strcmp(again, text);
+        ok = strlen(again) == length && !memcmp(again, text, length);
         free(again);
         memcpy(output, bytes.data, size);
     }
@@ -179,9 +190,16 @@ static bool canonical_base64(const char *text, size_t size, uint8_t *output) {
     return ok;
 }
 
-static const char *text_of(const pj_value *object, const char *name) {
+/* A string member and its length (JSON strings may hold NUL). */
+static const char *text_of(const pj_value *object, const char *name, size_t *length) {
     const pj_value *value = pj_get(object, name);
-    return value && value->kind == PJ_STRING ? value->string.text : NULL;
+    if (!value || value->kind != PJ_STRING) return NULL;
+    *length = value->string.length;
+    return value->string.text;
+}
+
+static bool same_text(const char *text, size_t length, const char *expected) {
+    return length == strlen(expected) && !memcmp(text, expected, length);
 }
 
 static bool u64_of(const pj_value *object, const char *name, uint64_t *output) {
@@ -205,6 +223,8 @@ char *pam_authorize_manifest(const uint8_t *source, size_t length, const char *c
     pj_value *object = document.root;
     char *error = NULL;
     char *signature_text = NULL;
+    size_t signature_length = 0, public_key_length = 0, named_length = 0, version_length = 0, sha256_length = 0,
+           path_length = 0;
     if (object->kind != PJ_OBJECT) {
         error = pam_strdup("the PAM release manifest is not an object");
         goto done;
@@ -212,7 +232,8 @@ char *pam_authorize_manifest(const uint8_t *source, size_t length, const char *c
     /* Map::remove: every copy of the key goes; the last one was its value. */
     const pj_value *signature_value = pj_get(object, "manifestSignature");
     if (signature_value && signature_value->kind == PJ_STRING)
-        signature_text = pam_strndup(signature_value->string.text, signature_value->string.length);
+        signature_text = pam_strndup(signature_value->string.text, signature_value->string.length),
+        signature_length = signature_value->string.length;
     bool had_signature = signature_value != NULL;
     size_t kept = 0;
     for (size_t index = 0; index < object->object.count; index++) {
@@ -229,13 +250,13 @@ char *pam_authorize_manifest(const uint8_t *source, size_t length, const char *c
         error = pam_strdup("the PAM release manifest is not signed");
         goto done;
     }
-    const char *public_key = text_of(object, "signingPublicKey");
+    const char *public_key = text_of(object, "signingPublicKey", &public_key_length);
     if (!public_key) {
         error = pam_strdup("the PAM release manifest has no signingPublicKey");
         goto done;
     }
     uint8_t key[32];
-    if (!canonical_base64(public_key, 32, key)) {
+    if (!canonical_base64(public_key, public_key_length, 32, key)) {
         error = pam_strdup("the PAM release manifest has a malformed signing key");
         goto done;
     }
@@ -243,12 +264,12 @@ char *pam_authorize_manifest(const uint8_t *source, size_t length, const char *c
     uint8_t digest[32];
     pam_sha256(key, 32, digest);
     pam_hex_lower(digest, 32, identity);
-    const char *named = text_of(object, "signingIdentitySha256");
+    const char *named = text_of(object, "signingIdentitySha256", &named_length);
     if (!named) {
         error = pam_strdup("the PAM release manifest has no signingIdentitySha256");
         goto done;
     }
-    if (strcmp(named, identity) != 0) {
+    if (!same_text(named, named_length, identity)) {
         error = pam_strdup("the PAM release manifest names another signing identity");
         goto done;
     }
@@ -260,7 +281,7 @@ char *pam_authorize_manifest(const uint8_t *source, size_t length, const char *c
         goto done;
     }
     uint8_t signature[64];
-    if (!canonical_base64(signature_text, 64, signature)) {
+    if (!canonical_base64(signature_text, signature_length, 64, signature)) {
         error = pam_strdup("the PAM release manifest has a malformed signature");
         goto done;
     }
@@ -272,8 +293,8 @@ char *pam_authorize_manifest(const uint8_t *source, size_t length, const char *c
         error = pam_strdup("the signature of the PAM release manifest did not verify");
         goto done;
     }
-    const char *release_version = text_of(object, "releaseVersion");
-    if (!release_version || strcmp(release_version, release) != 0) {
+    const char *release_version = text_of(object, "releaseVersion", &version_length);
+    if (!release_version || !same_text(release_version, version_length, release)) {
         error = pam_format("the signed PAM manifest is not for release %s", release);
         goto done;
     }
@@ -314,8 +335,8 @@ char *pam_authorize_manifest(const uint8_t *source, size_t length, const char *c
         error = pam_strdup("the signed PAM manifest has no artifact");
         goto done;
     }
-    const char *sha256 = text_of(artifact, "sha256");
-    if (!sha256 || !is_sha256(sha256)) {
+    const char *sha256 = text_of(artifact, "sha256", &sha256_length);
+    if (!sha256 || !is_sha256(sha256, sha256_length)) {
         error = pam_strdup("the signed PAM manifest has no artifact SHA-256");
         goto done;
     }
@@ -324,8 +345,8 @@ char *pam_authorize_manifest(const uint8_t *source, size_t length, const char *c
         error = pam_strdup("the signed PAM manifest has an invalid artifact size");
         goto done;
     }
-    const char *path = text_of(artifact, "path");
-    if (!path || strcmp(path, "files/candidate.tar.gz") != 0) {
+    const char *path = text_of(artifact, "path", &path_length);
+    if (!path || !same_text(path, path_length, "files/candidate.tar.gz")) {
         error = pam_strdup("the signed PAM manifest does not describe the release archive");
         goto done;
     }
@@ -498,7 +519,7 @@ static bool runnable(const char *release) {
     return ok;
 }
 
-static char *check_identity(const char *directory, const char *release) {
+char *pam_check_identity(const char *directory, const char *release) {
     char *program = pam_path_join(directory, "bin/pam-run");
     int pipes[2];
     if (pipe2(pipes, O_CLOEXEC) != 0) {
@@ -536,36 +557,37 @@ static char *check_identity(const char *directory, const char *release) {
         }
         pam_sleep_ms(50);
     }
-    char output[4097] = {0};
+    char output[4096];
     size_t have = 0;
     fcntl(pipes[0], F_SETFL, O_NONBLOCK);
-    while (have < 4096) {
-        ssize_t count = read(pipes[0], output + have, 4096 - have);
+    while (have < sizeof output) {
+        ssize_t count = read(pipes[0], output + have, sizeof output - have);
         if (count <= 0) break;
         have += (size_t)count;
     }
     close(pipes[0]);
-    char *line_end = strchr(output, '\n');
-    size_t first_length = line_end ? (size_t)(line_end - output) : strlen(output);
-    if (first_length && output[first_length - 1] == '\r') first_length--;
-    char *first = pam_strndup(output, first_length);
+    /* read_to_string leaves the text empty when it is not UTF-8; then
+     * lines().next(): up to '\n', without the "\r" of a "\r\n". */
+    size_t used = pam_utf8_valid((const uint8_t *)output, have) ? have : 0;
+    const char *line_end = memchr(output, '\n', used);
+    size_t first_length = line_end ? (size_t)(line_end - output) : used;
+    if (line_end && first_length && output[first_length - 1] == '\r') first_length--;
     const char *version = release;
     while (*version == 'v') version++;
     char *expected = pam_format("pam %s", version);
-    size_t start = 0, end = strlen(first);
-    while (start < end && (first[start] == ' ' || (first[start] >= 9 && first[start] <= 13))) start++;
-    while (end > start && (first[end - 1] == ' ' || (first[end - 1] >= 9 && first[end - 1] <= 13))) end--;
-    bool success = WIFEXITED(status) && WEXITSTATUS(status) == 0 && have > 0 && end - start == strlen(expected) &&
-                   !strncmp(first + start, expected, end - start);
+    size_t start, end;
+    pam_trim(output, first_length, &start, &end);
+    bool success = WIFEXITED(status) && WEXITSTATUS(status) == 0 && used > 0 && end - start == strlen(expected) &&
+                   !memcmp(output + start, expected, end - start);
     char *error = NULL;
     if (!success) {
-        char *shown_first = pam_debug_str(first);
-        char *shown_expected = pam_debug_str(expected);
-        error = pam_format("the unpacked PAM runtime reports %s, expected %s", shown_first, shown_expected);
-        free(shown_first);
-        free(shown_expected);
+        pam_buf shown = {0};
+        pam_buf_append_str(&shown, "the unpacked PAM runtime reports ");
+        pam_buf_debug_str(&shown, used ? output : "", used ? first_length : 0);
+        pam_buf_append_str(&shown, ", expected ");
+        pam_buf_debug_str(&shown, expected, strlen(expected));
+        error = pam_buf_take_string(&shown);
     }
-    free(first);
     free(expected);
     return error;
 }
@@ -694,7 +716,7 @@ char *pam_install_pam(const char *link, char **installed) {
             char *folder = pam_format("pam-%s-%s", release, target.name);
             if (!error) error = pam_extract_pam_archive(archive, stage, folder);
             char *extracted = pam_path_join(stage, folder);
-            if (!error) error = check_identity(extracted, release);
+            if (!error) error = pam_check_identity(extracted, release);
             if (!error && (pam_exists(destination) || pam_is_symlink(destination))) {
                 int code = pam_remove_dir_all(destination);
                 if (code) {

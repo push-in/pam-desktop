@@ -22,7 +22,7 @@
 #define FAILED "Secure storage failed"
 #define NOT_STORED "Secure value could not be stored"
 
-char *pam_secure_account(const char *key) { return pam_sha256_hex(key, strlen(key)); }
+char *pam_secure_account(const char *key, size_t length) { return pam_sha256_hex(key, length); }
 
 bool pam_secure_seal(const uint8_t key[32], const char *account, const char *value, size_t length,
                      const uint8_t *nonce, pam_buf *sealed) {
@@ -42,7 +42,7 @@ bool pam_secure_seal(const uint8_t key[32], const char *account, const char *val
 }
 
 char *pam_secure_open(const uint8_t *key, size_t key_length, const char *account, const uint8_t *sealed,
-                      size_t sealed_length) {
+                      size_t sealed_length, size_t *opened_length) {
     if (sealed_length < 1 || sealed[0] != FILE_VERSION || sealed_length - 1 < NONCE_BYTES) return NULL;
     if (key_length != KEY_BYTES) return NULL;
     const uint8_t *nonce = sealed + 1;
@@ -57,12 +57,12 @@ char *pam_secure_open(const uint8_t *key, size_t key_length, const char *account
     }
     size_t length = ciphertext_length - 16;
     plaintext[length] = 0;
-    /* String::from_utf8; a NUL inside cannot come from a set (text values
-     * are C strings here), but a crafted file could hold one. */
-    if (!pam_utf8_valid((const uint8_t *)plaintext, length) || strlen(plaintext) != length) {
+    /* String::from_utf8 (NUL is valid UTF-8). */
+    if (!pam_utf8_valid((const uint8_t *)plaintext, length)) {
         free(plaintext);
         return NULL;
     }
+    if (opened_length) *opened_length = length;
     return plaintext;
 }
 
@@ -81,24 +81,26 @@ static char *vault_file(const vault *v, const char *account) {
 }
 
 /* PAM_SECRET_OK with *value set, PAM_SECRET_NOT_FOUND, or unavailable. */
-static pam_secret_result vault_get(vault *v, const char *key, char **value) {
-    char *account = pam_secure_account(key);
+static pam_secret_result vault_get(vault *v, const char *key, size_t key_length, char **value, size_t *value_length) {
+    char *account = pam_secure_account(key, key_length);
     char *entry = NULL;
-    pam_secret_result result = v->store->get(v->store, account, &entry);
+    size_t entry_length = 0;
+    pam_secret_result result = v->store->get(v->store, account, &entry, &entry_length);
     if (result != PAM_SECRET_OK) {
         free(account);
         return result;
     }
     *value = NULL;
-    if (pam_starts_with(entry, INLINE_PREFIX)) {
-        *value = pam_strdup(entry + strlen(INLINE_PREFIX));
-    } else if (pam_starts_with(entry, FILE_PREFIX)) {
-        const char *encoded = entry + strlen(FILE_PREFIX);
+    if (entry_length >= 2 && !memcmp(entry, INLINE_PREFIX, 2)) {
+        *value = pam_strndup(entry + 2, entry_length - 2);
+        *value_length = entry_length - 2;
+    } else if (entry_length >= 2 && !memcmp(entry, FILE_PREFIX, 2)) {
+        const char *encoded = entry + 2;
         pam_buf secret = {0}, sealed = {0};
-        if (pam_base64_decode(encoded, strlen(encoded), &secret)) {
+        if (pam_base64_decode(encoded, entry_length - 2, &secret)) {
             char *path = vault_file(v, account);
             if (pam_read_file(path, SIZE_MAX, &sealed) == 0) {
-                *value = pam_secure_open(secret.data, secret.length, account, sealed.data, sealed.length);
+                *value = pam_secure_open(secret.data, secret.length, account, sealed.data, sealed.length, value_length);
             }
             free(path);
         }
@@ -130,14 +132,17 @@ static bool write_private(const char *path, const uint8_t *bytes, size_t length)
     return close(fd) == 0 && synced;
 }
 
-static pam_secret_result vault_set(vault *v, const char *key, const char *value) {
-    char *account = pam_secure_account(key);
-    size_t length = strlen(value);
+static pam_secret_result vault_set(vault *v, const char *key, size_t key_length, const char *value, size_t length) {
+    char *account = pam_secure_account(key, key_length);
     pam_secret_result result = PAM_SECRET_UNAVAILABLE;
     if (length <= PAM_SECURE_INLINE_BYTES) {
-        char *entry = pam_format("%s%s", INLINE_PREFIX, value);
-        result = v->store->set(v->store, account, entry);
-        free(entry);
+        pam_buf entry = {0};
+        pam_buf_append_str(&entry, INLINE_PREFIX);
+        pam_buf_append(&entry, value, length);
+        pam_buf_push(&entry, 0);
+        result = v->store->set(v->store, account, (const char *)entry.data, entry.length - 1);
+        memset(entry.data, 0, entry.length);
+        pam_buf_free(&entry);
         if (result == PAM_SECRET_OK) {
             char *path = vault_file(v, account);
             unlink(path); /* a previous, larger value is of no use any more */
@@ -169,7 +174,7 @@ static pam_secret_result vault_set(vault *v, const char *key, const char *value)
     if (write_private(staged, sealed.data, sealed.length)) {
         char *encoded = pam_base64_encode(secret, sizeof secret);
         char *entry = pam_format("%s%s", FILE_PREFIX, encoded);
-        result = v->store->set(v->store, account, entry);
+        result = v->store->set(v->store, account, entry, strlen(entry));
         memset(entry, 0, strlen(entry));
         free(entry);
         free(encoded);
@@ -187,8 +192,8 @@ static pam_secret_result vault_set(vault *v, const char *key, const char *value)
     return result;
 }
 
-static pam_secret_result vault_delete(vault *v, const char *key) {
-    char *account = pam_secure_account(key);
+static pam_secret_result vault_delete(vault *v, const char *key, size_t key_length) {
+    char *account = pam_secure_account(key, key_length);
     pam_secret_result result = v->store->remove(v->store, account);
     if (result == PAM_SECRET_OK) {
         char *path = vault_file(v, account);
@@ -203,6 +208,7 @@ static pam_secret_result vault_delete(vault *v, const char *key) {
 
 typedef struct memory_entry {
     char *account, *secret;
+    size_t length;
     struct memory_entry *next;
 } memory_entry;
 
@@ -218,16 +224,16 @@ static memory_entry **memory_find(memory_store *store, const char *account) {
     return slot;
 }
 
-static pam_secret_result memory_get(pam_secret_store *self, const char *account, char **secret) {
+static pam_secret_result memory_get(pam_secret_store *self, const char *account, char **secret, size_t *length) {
     memory_store *store = (memory_store *)self;
     pthread_mutex_lock(&store->lock);
     memory_entry *entry = *memory_find(store, account);
-    if (entry) *secret = pam_strdup(entry->secret);
+    if (entry) *secret = pam_strndup(entry->secret, entry->length), *length = entry->length;
     pthread_mutex_unlock(&store->lock);
     return entry ? PAM_SECRET_OK : PAM_SECRET_NOT_FOUND;
 }
 
-static pam_secret_result memory_set(pam_secret_store *self, const char *account, const char *secret) {
+static pam_secret_result memory_set(pam_secret_store *self, const char *account, const char *secret, size_t length) {
     memory_store *store = (memory_store *)self;
     pthread_mutex_lock(&store->lock);
     memory_entry **slot = memory_find(store, account);
@@ -237,7 +243,8 @@ static pam_secret_result memory_set(pam_secret_store *self, const char *account,
         *slot = pam_xcalloc(1, sizeof **slot);
         (*slot)->account = pam_strdup(account);
     }
-    (*slot)->secret = pam_strdup(secret);
+    (*slot)->secret = pam_strndup(secret, length);
+    (*slot)->length = length;
     pthread_mutex_unlock(&store->lock);
     return PAM_SECRET_OK;
 }
@@ -288,6 +295,7 @@ typedef struct job {
     vault *vault;
     operation operation;
     char *key, *value;
+    size_t key_length, value_length;
     pam_reply *reply;
 } job;
 
@@ -298,25 +306,26 @@ static void run_job(void *data) {
     switch (work->operation) {
     case GET: {
         char *value = NULL;
-        pam_secret_result result = vault_get(work->vault, work->key, &value);
+        size_t value_length = 0;
+        pam_secret_result result = vault_get(work->vault, work->key, work->key_length, &value, &value_length);
         if (result == PAM_SECRET_UNAVAILABLE) {
             pam_reply_failure(reply, FAILED);
             break;
         }
         pam_wiremap map = {0};
         pam_wiremap_set_boolean(&map, "found", value != NULL);
-        pam_wiremap_set_str(&map, "value", value ? value : "");
+        pam_wiremap_set_text(&map, "value", value ? value : "", value ? value_length : 0);
         pam_reply_map(reply, &map);
         pam_wiremap_free(&map);
         free(value);
         break;
     }
     case SET:
-        if (vault_set(work->vault, work->key, work->value) == PAM_SECRET_OK) pam_reply_done(reply);
+        if (vault_set(work->vault, work->key, work->key_length, work->value, work->value_length) == PAM_SECRET_OK) pam_reply_done(reply);
         else pam_reply_failure(reply, NOT_STORED);
         break;
     case DELETE:
-        if (vault_delete(work->vault, work->key) == PAM_SECRET_OK) pam_reply_done(reply);
+        if (vault_delete(work->vault, work->key, work->key_length) == PAM_SECRET_OK) pam_reply_done(reply);
         else pam_reply_failure(reply, FAILED);
         break;
     }
@@ -327,7 +336,7 @@ static void release_job(void *data) {
     if (work->reply) pam_reply_drop(work->reply);
     free(work->key);
     if (work->value) {
-        memset(work->value, 0, strlen(work->value));
+        memset(work->value, 0, work->value_length);
         free(work->value);
     }
     free(work);
@@ -341,22 +350,22 @@ static void secure_call(pam_module *self, const char *method, const uint8_t *pay
     if (error) return pam_reply_failure(reply, pam_wiremap_error_text(error));
     size_t key_length = 0;
     const char *key = pam_wiremap_text(&request, "key", &key_length);
-    /* Keys and values with NUL bytes cannot be C strings; they are
-     * refused the way an invalid key is (Rust stores them). */
-    if (!key || key_length == 0 || strlen(key) != key_length || pam_utf8_count(key, key_length) > MAX_KEY_CHARACTERS) {
+    /* Keys and values are counted, not NUL-terminated: NUL is text too. */
+    if (!key || key_length == 0 || pam_utf8_count(key, key_length) > MAX_KEY_CHARACTERS) {
         pam_wiremap_free(&request);
         return pam_reply_failure(reply, "Secure storage key is required");
     }
     job *work = pam_xcalloc(1, sizeof *work);
     work->vault = module->vault;
-    work->key = pam_strdup(key);
+    work->key = pam_strndup(key, key_length);
+    work->key_length = key_length;
     work->reply = reply;
     if (strcmp(method, "get") == 0) {
         work->operation = GET;
     } else if (strcmp(method, "set") == 0) {
         size_t value_length = 0;
         const char *value = pam_wiremap_text(&request, "value", &value_length);
-        if (!value || strlen(value) != value_length) {
+        if (!value) {
             work->reply = NULL;
             release_job(work);
             pam_wiremap_free(&request);
@@ -369,7 +378,8 @@ static void secure_call(pam_module *self, const char *method, const uint8_t *pay
             return pam_reply_failure(reply, "Secure values are limited to 65536 characters");
         }
         work->operation = SET;
-        work->value = pam_strdup(value);
+        work->value = pam_strndup(value, value_length);
+        work->value_length = value_length;
     } else if (strcmp(method, "delete") == 0) {
         work->operation = DELETE;
     } else {

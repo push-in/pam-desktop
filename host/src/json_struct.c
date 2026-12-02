@@ -253,3 +253,53 @@ char *pjs_check(const pj_document *document, const pjs_struct *shape) {
     if (result == SYNTAX || document->code != PJ_OK) return pj_error_message(document);
     return NULL;
 }
+
+/* ---- the guided parse ------------------------------------------------------------ */
+
+typedef struct element_slot {
+    const pjs_field *sequence;
+    pjs_field element;
+} element_slot;
+
+typedef struct struct_guide {
+    pj_guide base;
+    element_slot *slots;
+    size_t count, capacity;
+} struct_guide;
+
+static const void *guide_member(const pj_guide *guide, const void *at, const char *key, size_t length) {
+    (void)guide;
+    const pjs_field *field = at;
+    if (field->type != PJS_STRUCT) return NULL; /* serde stops at the opener */
+    const pjs_struct *shape = field->nested;
+    for (size_t index = 0; index < shape->count; index++) {
+        if (strlen(shape->fields[index].name) == length && !memcmp(shape->fields[index].name, key, length))
+            return &shape->fields[index];
+    }
+    return NULL; /* an unknown field: ignored */
+}
+
+static const void *guide_element(const pj_guide *guide, const void *at, size_t index) {
+    const pjs_field *field = at;
+    if (field->type == PJS_STRUCT) return index < field->nested->count ? &field->nested->fields[index] : NULL;
+    if (field->type != PJS_VEC_STRUCT) return NULL;
+    struct_guide *self = (struct_guide *)guide;
+    for (size_t slot = 0; slot < self->count; slot++)
+        if (self->slots[slot].sequence == field) return &self->slots[slot].element;
+    if (self->count == self->capacity) {
+        /* No shape tree has anywhere near 16 sequence fields. */
+        return NULL;
+    }
+    element_slot *slot = &self->slots[self->count++];
+    slot->sequence = field;
+    slot->element = (pjs_field){.name = field->name, .type = PJS_STRUCT, .nested = field->nested};
+    return &slot->element;
+}
+
+char *pjs_parse(const uint8_t *text, size_t length, const pjs_struct *shape, pj_document *document) {
+    element_slot slots[16];
+    struct_guide guide = {{guide_member, guide_element}, slots, 0, 16};
+    pjs_field root = {.name = shape->name, .type = PJS_STRUCT, .nested = shape};
+    pj_parse_guided(text, length, document, &guide.base, &root);
+    return pjs_check(document, shape);
+}

@@ -20,6 +20,7 @@ typedef struct parser {
     size_t line, column;
     size_t error_index;
     pam_buf scratch;
+    const pj_guide *guide; /* NULL: a plain Value parse */
 } parser;
 
 static void position_of(const uint8_t *s, size_t index, size_t *line, size_t *column) {
@@ -398,9 +399,184 @@ static bool parse_string(parser *p) {
 
 /* ---- values ---------------------------------------------------------------- */
 
-static bool parse_value(parser *p, pj_value **out);
+static bool parse_value(parser *p, pj_value **out, const void *at);
 
-static bool parse_array(parser *p, pj_value *array) {
+/* ---- serde_json's ignore_value, ignore_str and ignore_integer ---------------- */
+
+static bool ignore_str(parser *p) {
+    for (;;) {
+        while (p->index < p->length) {
+            uint8_t c = p->s[p->index];
+            if (c == '"' || c == '\\' || c < 0x20) break;
+            p->index++;
+        }
+        if (p->index == p->length) return fail(p, PJ_EOF_STRING);
+        uint8_t c = p->s[p->index];
+        if (c == '"') {
+            p->index++;
+            return true;
+        }
+        if (c == '\\') {
+            p->index++;
+            if (p->index >= p->length) return fail(p, PJ_EOF_STRING);
+            uint8_t escape = p->s[p->index++];
+            if (escape == 'u') {
+                uint32_t ignored;
+                if (!decode_hex_escape(p, &ignored)) return false;
+            } else if (!strchr("\"\\/bfnrt", escape) || escape == 0) {
+                return fail(p, PJ_INVALID_ESCAPE);
+            }
+            continue;
+        }
+        return fail(p, PJ_CONTROL_CHARACTER);
+    }
+}
+
+static int next_or_null(parser *p) { return p->index < p->length ? p->s[p->index++] : 0; }
+static int peek_or_null(parser *p) { return p->index < p->length ? p->s[p->index] : 0; }
+
+static bool ignore_exponent(parser *p) {
+    p->index++;
+    int c = peek_or_null(p);
+    if (c == '+' || c == '-') p->index++;
+    c = next_or_null(p);
+    if (c < '0' || c > '9') return fail(p, PJ_INVALID_NUMBER);
+    while ((c = peek_or_null(p)) >= '0' && c <= '9') p->index++;
+    return true;
+}
+
+static bool ignore_decimal(parser *p) {
+    p->index++;
+    bool digit = false;
+    int c;
+    while ((c = peek_or_null(p)) >= '0' && c <= '9') p->index++, digit = true;
+    if (!digit) return fail_peek(p, PJ_INVALID_NUMBER);
+    c = peek_or_null(p);
+    return c == 'e' || c == 'E' ? ignore_exponent(p) : true;
+}
+
+static bool ignore_integer(parser *p) {
+    int c = next_or_null(p);
+    if (c == '0') {
+        c = peek_or_null(p);
+        if (c >= '0' && c <= '9') return fail_peek(p, PJ_INVALID_NUMBER);
+    } else if (c >= '1' && c <= '9') {
+        while ((c = peek_or_null(p)) >= '0' && c <= '9') p->index++;
+    } else {
+        return fail(p, PJ_INVALID_NUMBER);
+    }
+    c = peek_or_null(p);
+    if (c == '.') return ignore_decimal(p);
+    if (c == 'e' || c == 'E') return ignore_exponent(p);
+    return true;
+}
+
+/* Iterative, like serde_json: any depth. */
+static bool ignore_value(parser *p) {
+    pam_buf frames = {0};
+    int enclosing = 0;
+    bool ok = false;
+    for (;;) {
+        int c = whitespace(p);
+        if (c < 0) {
+            fail_peek(p, PJ_EOF_VALUE);
+            break;
+        }
+        int frame = 0;
+        bool step = true;
+        switch (c) {
+        case 'n': p->index++; step = parse_ident(p, "ull"); break;
+        case 't': p->index++; step = parse_ident(p, "rue"); break;
+        case 'f': p->index++; step = parse_ident(p, "alse"); break;
+        case '-': p->index++; step = ignore_integer(p); break;
+        case '0': case '1': case '2': case '3': case '4':
+        case '5': case '6': case '7': case '8': case '9': step = ignore_integer(p); break;
+        case '"': p->index++; step = ignore_str(p); break;
+        case '[':
+        case '{':
+            if (enclosing) pam_buf_push(&frames, (uint8_t)enclosing), enclosing = 0;
+            p->index++;
+            frame = c;
+            break;
+        default: step = fail_peek(p, PJ_EXPECTED_VALUE);
+        }
+        if (!step) break;
+        bool accept_comma;
+        if (frame) {
+            accept_comma = false;
+        } else if (enclosing) {
+            frame = enclosing, enclosing = 0, accept_comma = true;
+        } else if (frames.length) {
+            frame = frames.data[--frames.length], accept_comma = true;
+        } else {
+            ok = true;
+            break;
+        }
+        bool finished = false, failed = false;
+        for (;;) {
+            int d = whitespace(p);
+            if (d == ',' && accept_comma) {
+                p->index++;
+                break;
+            }
+            if (!((d == ']' && frame == '[') || (d == '}' && frame == '{'))) {
+                if (d < 0) {
+                    failed = !fail_peek(p, frame == '[' ? PJ_EOF_LIST : PJ_EOF_OBJECT);
+                } else if (accept_comma) {
+                    failed = !fail_peek(p, frame == '[' ? PJ_EXPECTED_LIST_COMMA_OR_END : PJ_EXPECTED_OBJECT_COMMA_OR_END);
+                } else {
+                    break;
+                }
+                break;
+            }
+            p->index++;
+            if (!frames.length) {
+                finished = true;
+                break;
+            }
+            frame = frames.data[--frames.length];
+            accept_comma = true;
+        }
+        if (failed) break;
+        if (finished) {
+            ok = true;
+            break;
+        }
+        if (frame == '{') {
+            int d = whitespace(p);
+            if (d != '"') {
+                fail_peek(p, d < 0 ? PJ_EOF_OBJECT : PJ_KEY_MUST_BE_STRING);
+                break;
+            }
+            p->index++;
+            if (!ignore_str(p)) break;
+            d = whitespace(p);
+            if (d != ':') {
+                fail_peek(p, d < 0 ? PJ_EOF_OBJECT : PJ_EXPECTED_COLON);
+                break;
+            }
+            p->index++;
+        }
+        enclosing = frame;
+    }
+    pam_buf_free(&frames);
+    return ok;
+}
+
+/* A value serde_json would skip: a placeholder of its kind and extent. */
+static bool skip_value(parser *p, pj_value **out) {
+    int c = whitespace(p);
+    size_t start = p->index;
+    bool ok = ignore_value(p);
+    if (c < 0) return false;
+    *out = new_value(c == '[' ? PJ_ARRAY : c == '{' ? PJ_OBJECT : PJ_NULL, start);
+    (*out)->skipped = true;
+    (*out)->complete = ok;
+    (*out)->end = p->index;
+    return ok;
+}
+
+static bool parse_array(parser *p, pj_value *array, const void *at) {
     bool first = true;
     for (;;) {
         int c = whitespace(p);
@@ -417,7 +593,8 @@ static bool parse_array(parser *p, pj_value *array) {
             return fail_peek(p, PJ_EXPECTED_LIST_COMMA_OR_END);
         }
         pj_value *item = NULL;
-        bool ok = parse_value(p, &item);
+        const void *inner = p->guide ? p->guide->element(p->guide, at, array->array.count) : NULL;
+        bool ok = parse_value(p, &item, inner);
         if (item) pj_array_push(array, item);
         if (!ok) return false;
     }
@@ -430,7 +607,7 @@ static bool parse_array(parser *p, pj_value *array) {
     return fail_peek(p, PJ_EOF_LIST);
 }
 
-static bool parse_object(parser *p, pj_value *object) {
+static bool parse_object(parser *p, pj_value *object, const void *at) {
     bool first = true;
     for (;;) {
         int c = whitespace(p);
@@ -466,7 +643,8 @@ static bool parse_object(parser *p, pj_value *object) {
             return fail_peek(p, PJ_EXPECTED_COLON);
         }
         pj_value *value = NULL;
-        bool ok = parse_value(p, &value);
+        const void *inner = p->guide ? p->guide->member(p->guide, at, member->key, member->key_length) : NULL;
+        bool ok = parse_value(p, &value, inner);
         member->value = value;
         if (!ok) return false;
     }
@@ -478,7 +656,8 @@ static bool parse_object(parser *p, pj_value *object) {
     return fail_peek(p, PJ_EOF_OBJECT);
 }
 
-static bool parse_value(parser *p, pj_value **out) {
+static bool parse_value(parser *p, pj_value **out, const void *at) {
+    if (p->guide && !at) return skip_value(p, out);
     int c = whitespace(p);
     if (c < 0) return fail_peek(p, PJ_EOF_VALUE);
     size_t start = p->index;
@@ -522,7 +701,7 @@ static bool parse_value(parser *p, pj_value **out) {
         p->index++;
         pj_value *container = new_value(c == '[' ? PJ_ARRAY : PJ_OBJECT, start);
         *out = container;
-        bool ok = c == '[' ? parse_array(p, container) : parse_object(p, container);
+        bool ok = c == '[' ? parse_array(p, container, at) : parse_object(p, container, at);
         p->remaining_depth++;
         if (!ok) {
             container->complete = false;
@@ -539,12 +718,17 @@ static bool parse_value(parser *p, pj_value **out) {
 }
 
 void pj_parse(const uint8_t *text, size_t length, pj_document *document) {
-    parser p = {.s = text, .length = length, .remaining_depth = 128};
+    pj_parse_guided(text, length, document, NULL, NULL);
+}
+
+void pj_parse_guided(const uint8_t *text, size_t length, pj_document *document, const pj_guide *guide,
+                     const void *root_at) {
+    parser p = {.s = text, .length = length, .remaining_depth = 128, .guide = guide};
     memset(document, 0, sizeof *document);
     document->text = text;
     document->length = length;
     pj_value *root = NULL;
-    if (parse_value(&p, &root)) {
+    if (parse_value(&p, &root, root_at)) {
         if (whitespace(&p) >= 0) fail_peek(&p, PJ_TRAILING_CHARACTERS);
     }
     pam_buf_free(&p.scratch);
