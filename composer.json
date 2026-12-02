@@ -3,7 +3,7 @@
     "description": "Build fast native Linux, macOS and Windows applications with PHP and PAM.",
     "type": "library",
     "license": "MIT",
-    "homepage": "https://github.com/push-in/pam-desktop",
+    "homepage": "https://pamphp.com/desktop/overview/",
     "keywords": [
         "desktop",
         "native",
@@ -56,6 +56,7 @@
         }
     },
     "support": {
+        "docs": "https://pamphp.com/desktop/overview/",
         "issues": "https://github.com/push-in/pam-desktop/issues",
         "source": "https://github.com/push-in/pam-desktop"
     },

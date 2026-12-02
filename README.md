@@ -14,7 +14,7 @@ Components, state and styles in PHP; a Rust host that lays the tree out and driv
 [![CI](https://img.shields.io/github/actions/workflow/status/push-in/pam-desktop/ci.yml?branch=main&label=ci)](https://github.com/push-in/pam-desktop/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/push-in/pam-desktop?color=1f6feb)](LICENSE)
 
-[Install](#install) · [Quick example](#quick-example) · [Platforms](#platform-support) · [Features](#features) · [Docs](#docs) · [Issues](https://github.com/push-in/pam-desktop/issues)
+[Documentation](https://pamphp.com/desktop/overview/) · [Install](#install) · [Quick example](#quick-example) · [Platforms](#platform-support) · [Features](#features) · [Docs](#docs) · [Issues](https://github.com/push-in/pam-desktop/issues)
 
 </div>
 
@@ -204,6 +204,6 @@ PAM runs PHP natively on servers, desktops and phones. This repository is one pi
 | --- | --- | --- |
 | the runtime and CLI | native Android and iOS apps in PHP | every official package and plugin |
 
-<sub>Docs: [push-in.github.io/pam-docs](https://push-in.github.io/pam-docs/introduction/) · [Issues](https://github.com/push-in/pam-desktop/issues)</sub>
+<sub>Docs: [pamphp.com](https://pamphp.com/introduction/) · [Issues](https://github.com/push-in/pam-desktop/issues)</sub>
 
 <p align="center"><sub><a href="LICENSE">MIT License</a>. The reactive PHP component core, the binary wire protocol and the layout and diff engine started as a copy of <a href="https://github.com/push-in/pam-native">PAM Native</a> and remain under the Apache License 2.0; <a href="NOTICE">NOTICE</a> lists the origin release and the directories that hold the copied code. The two projects do not depend on each other; fixes are ported between them by hand.<br>Made in Brazil by Pushin</sub></p>
