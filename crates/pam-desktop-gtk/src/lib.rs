@@ -26,6 +26,7 @@ mod share;
 mod shell;
 mod system;
 mod text;
+pub mod trace;
 #[cfg(feature = "tray")]
 mod tray;
 mod trim;
