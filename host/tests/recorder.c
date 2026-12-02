@@ -421,7 +421,8 @@ static int command(const char *name, int argc, char **argv) {
             pam_manifest manifest;
             char *error = pam_manifest_read(&manifest, line);
             if (error) printf("err %s | ", error);
-            else printf("ok | "), pam_manifest_free(&manifest);
+            else printf("ok | ");
+            pam_manifest_free(&manifest); /* freed either way */
             free(error);
             pam_manifest_load(&manifest, line);
             pam_buf out = {0};

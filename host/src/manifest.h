@@ -31,7 +31,8 @@ typedef struct pam_manifest {
 
 /* Manifest::load: anything unreadable is an empty manifest. */
 void pam_manifest_load(pam_manifest *manifest, const char *project);
-/* Manifest::read: NULL, or the error message. */
+/* Manifest::read: NULL, or the error message. `manifest` is set either way
+ * (empty on error) and is released with pam_manifest_free. */
 char *pam_manifest_read(pam_manifest *manifest, const char *project);
 void pam_manifest_free(pam_manifest *manifest);
 
