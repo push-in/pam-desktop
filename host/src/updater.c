@@ -1300,6 +1300,10 @@ char *pam_apply_options_parse(char *const *arguments, size_t count, pam_apply_op
     }
     TAKE("--launcher", launcher);
 #undef TAKE
+    /* Rust names `values.keys().next()` of a HashMap with RandomState: with
+     * two or more unknown options the one it names changes from run to run
+     * (updater.rs, ApplyOptions::parse). The first one given is named here;
+     * with a single unknown option both agree. */
     for (size_t index = 0; index < pairs; index++) {
         if (!used[index]) return pam_format("unknown apply-update option %s", keys[index]);
     }
