@@ -7,23 +7,31 @@
  * PAM_SSH_TEST_USER, and PAM_SSH_TEST_KEYS (a directory with a keys.txt
  * manifest: `<file> <passphrase|-> <ok|expected failure>` per line). Without
  * them it is skipped. */
-#include <arpa/inet.h>
 #include <errno.h>
-#include <netinet/in.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
 #include <time.h>
-#include <unistd.h>
 
 #include "pam_ssh.h"
 #include "pam_standin.h"
 #include "ssh_internal.h"
 #include "ssh_keys.h"
+#include "ssh_platform.h"
+
+#ifdef _WIN32
+#include <direct.h>
+#include <process.h>
+#define mkdir(path, mode) _mkdir(path)
+#define rmdir _rmdir
+#define unlink _unlink
+#define getpid _getpid
+#else
+#include <unistd.h>
+#endif
 
 static int checks, failures;
 
@@ -616,9 +624,9 @@ static void test_without_session(void)
     pam_terminal_hub_free(hub);
 }
 
-static int listener(uint16_t *port)
+static ssh_socket listener(uint16_t *port)
 {
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ssh_socket fd = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in a = {0};
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -633,7 +641,7 @@ static int listener(uint16_t *port)
 static void test_refused(void)
 {
     uint16_t port;
-    close(listener(&port));
+    ssh_socket_close(listener(&port));
     pam_terminal_hub *hub = pam_terminal_hub_new();
     pam_module m = pam_ssh_module_new(hub);
     pam_wiremap *request = map_of("host", "127.0.0.1", "username", "nobody", "password", "secret", NULL);
@@ -652,7 +660,7 @@ static void test_refused(void)
 static void test_never_answers(void)
 {
     uint16_t port;
-    int fd = listener(&port);
+    ssh_socket fd = listener(&port);
     pam_terminal_hub *hub = pam_terminal_hub_new();
     pam_module m = pam_ssh_module_new(hub);
     pam_wiremap *request = map_of("host", "127.0.0.1", "username", "u", "password", "p", NULL);
@@ -661,7 +669,7 @@ static void test_never_answers(void)
     char *message = call_failure(&m, "connect", request);
     CHECK(strcmp(message, "timeout") == 0, "%s", message);
     free(message);
-    close(fd);
+    ssh_socket_close(fd);
     CHECK(threads_stop(&m));
     pam_wiremap_free(request);
     m.destroy(m.self);
@@ -1192,24 +1200,28 @@ static void test_end_to_end(void)
     CHECK(forward_port > 0);
     pam_wiremap_free(pump_until(&m, &p, kind_is, (void *)(intptr_t)SSH_FORWARD_OPENED));
     {
-        int fd = socket(AF_INET, SOCK_STREAM, 0);
+        ssh_socket fd = socket(AF_INET, SOCK_STREAM, 0);
         struct sockaddr_in a = {0};
         a.sin_family = AF_INET;
         a.sin_port = htons((uint16_t)forward_port);
         a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         CHECK(connect(fd, (struct sockaddr *)&a, sizeof(a)) == 0);
+#ifdef _WIN32
+        DWORD tv = 10000;
+#else
         struct timeval tv = {10, 0};
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+#endif
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const void *)&tv, sizeof(tv));
         char banner[8];
         size_t got = 0;
         while (got < 8) {
-            ssize_t n = recv(fd, banner + got, 8 - got, 0);
+            ptrdiff_t n = recv(fd, banner + got, (int)(8 - got), 0);
             if (n <= 0)
                 break;
             got += (size_t)n;
         }
         CHECK(got == 8 && memcmp(banner, "SSH-2.0-", 8) == 0);
-        close(fd);
+        ssh_socket_close(fd);
     }
     pam_wiremap_free(pump_until(&m, &p, connections_zero, NULL));
     map = map_of("forward", forward_id ? forward_id : "", NULL);
@@ -1220,13 +1232,13 @@ static void test_end_to_end(void)
         bool refused = false;
         int64_t deadline = now_ms() + 10000;
         while (!refused && now_ms() < deadline) {
-            int fd = socket(AF_INET, SOCK_STREAM, 0);
+            ssh_socket fd = socket(AF_INET, SOCK_STREAM, 0);
             struct sockaddr_in a = {0};
             a.sin_family = AF_INET;
             a.sin_port = htons((uint16_t)forward_port);
             a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
             refused = connect(fd, (struct sockaddr *)&a, sizeof(a)) != 0;
-            close(fd);
+            ssh_socket_close(fd);
             if (!refused)
                 sleep_ms(20);
         }
@@ -1342,8 +1354,89 @@ static void test_end_to_end(void)
     pam_terminal_hub_free(hub);
 }
 
+/* The platform layer (ssh_platform.c): what the Windows build swaps out. */
+static void test_platform(void)
+{
+#ifdef _WIN32
+    CHECK(ssh_path_absolute("C:\\x") && ssh_path_absolute("c:/x") && ssh_path_absolute("\\\\srv\\share"));
+    CHECK(!ssh_path_absolute("/x") && !ssh_path_absolute("C:x") && !ssh_path_absolute("x"));
+    CHECK(ssh_path_separator('\\') && ssh_path_separator('/'));
+#else
+    CHECK(ssh_path_absolute("/x") && !ssh_path_absolute("x") && !ssh_path_absolute("C:\\x"));
+    CHECK(ssh_path_separator('/') && !ssh_path_separator('\\'));
+#endif
+    /* the wake channel: a signal makes it readable, draining empties it */
+    ssh_socket wake[2];
+    CHECK(ssh_wake_open(wake));
+    struct pollfd p = {wake[0], POLLIN, 0};
+    CHECK(ssh_poll(&p, 1, 0) == 0);
+    for (int i = 0; i < 3; i++)
+        ssh_wake_signal(wake[1]);
+    p.revents = 0;
+    CHECK(ssh_poll(&p, 1, 2000) == 1 && (p.revents & POLLIN));
+    ssh_wake_drain(wake[0]);
+    p.revents = 0;
+    CHECK(ssh_poll(&p, 1, 50) == 0);
+    ssh_wake_close(wake);
+    /* a connect to a closed port is refused, through the non-blocking path */
+    uint16_t port;
+    ssh_socket_close(listener(&port));
+    ssh_socket sock = ssh_socket_open(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    CHECK(sock != SSH_NO_SOCKET);
+    struct sockaddr_in a = {0};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int error = 0;
+    if (connect(sock, (struct sockaddr *)&a, sizeof(a)) != 0) {
+        error = ssh_net_error();
+        while (error == EINPROGRESS || error == EAGAIN || error == EINTR)
+            if (ssh_connect_wait(sock, 5000, &error) < 0)
+                break;
+    }
+    CHECK(error == ECONNREFUSED, "%d", error);
+    ssh_socket_close(sock);
+    /* local files: create, write, sync, replace, read back, errors */
+    char dir[512], part[600], final[600];
+    const char *tmp = getenv("TMPDIR") ? getenv("TMPDIR") : getenv("TEMP");
+#ifdef _WIN32
+    snprintf(dir, sizeof(dir), "%s\\pam-ssh-platform-%d", tmp ? tmp : ".", (int)getpid());
+    snprintf(part, sizeof(part), "%s\\f\xc3\xa9.part", dir);
+    snprintf(final, sizeof(final), "%s\\f\xc3\xa9", dir);
+#else
+    snprintf(dir, sizeof(dir), "%s/pam-ssh-platform-%d", tmp ? tmp : "/tmp", (int)getpid());
+    snprintf(part, sizeof(part), "%s/f\xc3\xa9.part", dir);
+    snprintf(final, sizeof(final), "%s/f\xc3\xa9", dir);
+#endif
+    mkdir(dir, 0700);
+    uint64_t size = 0;
+    error = 0;
+    CHECK(ssh_file_open_read(final, &size, &error) == SSH_NO_FILE && error == ENOENT, "%d", error);
+    for (int round = 0; round < 2; round++) { /* the second replaces an existing file */
+        error = 0;
+        ssh_file f = ssh_file_create(part, &error);
+        CHECK(f != SSH_NO_FILE, "%d", error);
+        const char *text = round ? "second" : "first!!";
+        CHECK(ssh_file_write(f, text, strlen(text), &error) == (ptrdiff_t)strlen(text));
+        CHECK(ssh_file_sync(f, &error) == 0 && ssh_file_close(f, &error) == 0);
+        CHECK(ssh_file_replace(part, final, &error) == 0, "%d", error);
+    }
+    ssh_file f = ssh_file_open_read(final, &size, &error);
+    CHECK(f != SSH_NO_FILE && size == 6);
+    char back[16] = {0};
+    CHECK(ssh_file_read(f, back, sizeof(back), &error) == 6 && memcmp(back, "second", 6) == 0);
+    CHECK(ssh_file_read(f, back, sizeof(back), &error) == 0);
+    ssh_file_close(f, &error);
+    error = 0;
+    CHECK(ssh_file_create(dir, &error) == SSH_NO_FILE && error != 0); /* a directory */
+    ssh_file_remove(final);
+    CHECK(ssh_file_open_read(final, &size, &error) == SSH_NO_FILE && error == ENOENT);
+    rmdir(dir);
+}
+
 int main(int argc, char **argv)
 {
+    ssh_net_start(); /* the raw sockets of the tests themselves (Windows) */
     struct {
         const char *name;
         void (*run)(void);
@@ -1360,6 +1453,7 @@ int main(int argc, char **argv)
         {"permits_bound_their_counter", test_permits},
         {"sftp_helpers", test_sftp_helpers},
         {"key_errors", test_keys_errors},
+        {"platform_layer", test_platform},
         {"calls_without_a_session_fail_and_nothing_starts", test_without_session},
         {"a_refused_connection_fails_and_the_runtime_stops_again", test_refused},
         {"a_server_that_never_answers_times_out", test_never_answers},
@@ -1377,5 +1471,6 @@ int main(int argc, char **argv)
         fprintf(stderr, "%s %s\n", failures == before ? "ok  " : "FAIL", tests[i].name);
     }
     fprintf(stderr, "%d/%d tests passed (%d checks, %d failed)\n", passed, total, checks, failures);
+    ssh_net_stop();
     return failures ? 1 : 0;
 }

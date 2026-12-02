@@ -51,11 +51,7 @@ pam_reply *pam_reply_channel(pam_reply_receiver **receiver)
         return NULL;
     }
     pthread_mutex_init(&r->lock, NULL);
-    pthread_condattr_t attributes;
-    pthread_condattr_init(&attributes);
-    pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC);
-    pthread_cond_init(&r->ready, &attributes);
-    pthread_condattr_destroy(&attributes);
+    pthread_cond_init(&r->ready, NULL);
     r->references = 2;
     reply->receiver = r;
     *receiver = r;
@@ -114,22 +110,29 @@ void pam_reply_drop(pam_reply *reply) { deliver(reply, 0, NULL, 0, true); }
 bool pam_reply_receiver_wait(pam_reply_receiver *r, int timeout_ms, uint8_t *status,
                              uint8_t **payload, size_t *length, bool *dropped)
 {
-    struct timespec deadline;
-    clock_gettime(CLOCK_MONOTONIC, &deadline);
-    if (timeout_ms >= 0) {
-        deadline.tv_sec += timeout_ms / 1000;
-        deadline.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
-        if (deadline.tv_nsec >= 1000000000L) {
-            deadline.tv_sec++;
-            deadline.tv_nsec -= 1000000000L;
-        }
-    }
+    /* The deadline on the monotonic clock, waited for in short realtime
+     * steps: macOS and winpthreads have no pthread_condattr_setclock. */
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    int64_t deadline = (int64_t)start.tv_sec * 1000 + start.tv_nsec / 1000000 + timeout_ms;
     pthread_mutex_lock(&r->lock);
     while (!r->answered && !r->dropped) {
-        if (timeout_ms < 0)
+        if (timeout_ms < 0) {
             pthread_cond_wait(&r->ready, &r->lock);
-        else if (pthread_cond_timedwait(&r->ready, &r->lock, &deadline) == ETIMEDOUT)
+            continue;
+        }
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        int64_t left = deadline - ((int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000);
+        if (left <= 0)
             break;
+        int64_t step = left > 100 ? 100 : left;
+        struct timespec until;
+        clock_gettime(CLOCK_REALTIME, &until);
+        until.tv_nsec += (long)(step % 1000) * 1000000L;
+        until.tv_sec += (time_t)(step / 1000) + until.tv_nsec / 1000000000L;
+        until.tv_nsec %= 1000000000L;
+        pthread_cond_timedwait(&r->ready, &r->lock, &until);
     }
     bool answered = r->answered;
     if (dropped)
