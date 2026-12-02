@@ -1,0 +1,733 @@
+#!/usr/bin/env python3
+"""Fixture comparison: runs the Rust recorder (host/rust-recorder, built
+from the Rust host's sources) and the C recorder (host/build/recorder) on
+the same generated cases and compares their answers line by line.
+
+    python3 tests/compare.py RUST_RECORDER C_RECORDER WORK_DIR [only...]
+
+Prints one line per command: passed/total and the first divergence."""
+import gzip
+import io
+import json
+import os
+import random
+import shutil
+import struct
+import subprocess
+import sys
+import tarfile
+
+RUST, C, WORK = sys.argv[1], sys.argv[2], os.path.abspath(sys.argv[3])
+ONLY = set(sys.argv[4:])
+rng = random.Random(20261202)
+results = []
+
+
+def run(binary, arguments, lines, cwd=None):
+    text = "".join(line + "\n" for line in lines)
+    done = subprocess.run([binary, *arguments], input=text.encode(), capture_output=True, cwd=cwd, timeout=1800)
+    if done.returncode != 0:
+        raise SystemExit(f"{binary} {arguments} failed: {done.stderr.decode(errors='replace')[:2000]}")
+    return done.stdout.decode(errors="replace").splitlines()
+
+
+def compare(name, arguments, lines, rust_arguments=None, c_arguments=None, post=None):
+    if ONLY and name.split(":")[0] not in ONLY:
+        return
+    rust = run(RUST, rust_arguments or arguments, lines)
+    c = run(C, c_arguments or arguments, lines)
+    if post:
+        rust, c = post(rust, c)
+    total = max(len(rust), len(c), len(lines))
+    passed = sum(1 for index in range(total)
+                 if index < len(rust) and index < len(c) and rust[index] == c[index])
+    first = None
+    for index in range(total):
+        r = rust[index] if index < len(rust) else "<missing>"
+        k = c[index] if index < len(c) else "<missing>"
+        if r != k:
+            case = lines[index] if index < len(lines) else ""
+            first = f"case {index}: {case[:160]}\n    rust: {r[:300]}\n    c:    {k[:300]}"
+            break
+    results.append((name, passed, total, first))
+    print(f"{name}: {passed}/{total}" + (f"\n  first divergence {first}" if first else ""), flush=True)
+
+
+def hexs(data):
+    if isinstance(data, str):
+        data = data.encode()
+    return data.hex()
+
+
+# ---- JSON ---------------------------------------------------------------------------------------
+
+def mutate(text, count):
+    data = bytearray(text.encode() if isinstance(text, str) else text)
+    out = []
+    alphabet = b'{}[]:,"\\ 0123456789-+.eEtrufalsn\t\n\x00\xff\xc3\xa9u'
+    for _ in range(count):
+        copy = bytearray(data)
+        for _ in range(rng.randint(1, 3)):
+            choice = rng.random()
+            if not copy:
+                copy = bytearray(b"{")
+            at = rng.randrange(len(copy) + 1)
+            if choice < 0.35 and at < len(copy):
+                copy[at] = rng.choice(alphabet)
+            elif choice < 0.6:
+                copy[at:at] = bytes([rng.choice(alphabet)])
+            elif choice < 0.85 and at < len(copy):
+                del copy[at]
+            else:
+                copy = copy[:at]
+        out.append(bytes(copy))
+    return out
+
+
+VALUES = [
+    '{}', '[]', 'null', 'true', 'false', '0', '-0', '1', '-1', '1.5', '-1.5e10', '1e400', '-1e400', '1e-400',
+    '18446744073709551615', '18446744073709551616', '-9223372036854775808', '-9223372036854775809',
+    '0.1', '123456789012345678901234567890', '1.7976931348623157e308', '5e-324', '2.2250738585072014e-308',
+    '"a"', '"\\u00e9\\ud83d\\ude00"', '"\\ud800"', '"\\udc00x"', '"\\x"', '"tab\there"', '"é"',
+    '{"b":1,"a":2,"b":3}', '{"a":[1,2,{"c":null}],"z":{"y":"x"}}', ' { "a" : 1 } ', '[1,]', '{"a":1,}',
+    '[1 2]', '{"a" 1}', '{1:2}', '01', '1.', '.5', '-', '1e', '1e+', 'nul', 'tru', '"abc', '[', '{', '{"a":',
+    '[1]x', '"\\u12"', '"\\u123g"', '1.0', '100e-2', '0.000001', '1e21', '1e20', '123456789e-30',
+    '[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]',
+    '[' * 130 + ']' * 130, '{"a":' * 129 + '1' + '}' * 129, '﻿{}', '"\x01"', '"\x7f"',
+    '{"\\u0000":1}', '[1e999999999999999999]', '[-0.0]', '[0e0]', '[1E2]', '[1e-2]', '"' + 'x' * 300 + '"',
+]
+
+
+def json_cases():
+    cases = [hexs(v) for v in VALUES]
+    for value in VALUES[:40]:
+        cases += [m.hex() for m in mutate(value, 12)]
+    for _ in range(1500):
+        number = rng.choice([
+            str(rng.randint(-10**20, 10**20)),
+            repr(rng.uniform(-1e6, 1e6)),
+            f"{rng.randint(1, 9)}.{rng.randint(0, 10**18)}e{rng.randint(-330, 330)}",
+            f"{rng.random()}e{rng.randint(-20, 20)}",
+            "0." + "".join(rng.choice("0123456789") for _ in range(rng.randint(1, 40))),
+        ])
+        cases.append(hexs(f"[{number}]"))
+    return cases
+
+
+def release(**changes):
+    document = {
+        "schemaVersion": 1, "applicationId": "dev.pam.example", "channel": "stable", "version": "1.2.0",
+        "publishedAt": "2026-11-30T12:00:00Z", "notesUrl": "https://updates.example.test/notes/1.2.0",
+        "artifacts": [{"platform": 1, "architecture": "x86_64", "kind": 1,
+                       "url": "https://updates.example.test/app-1.2.0.tar.gz", "bytes": 1024,
+                       "sha256": "ab" * 32}],
+        "expiresAtUnix": 1900000000,
+    }
+    for key, value in changes.items():
+        if value is ...:
+            document.pop(key, None)
+        else:
+            document[key] = value
+    return document
+
+
+def release_cases():
+    docs = [release(), release(notesUrl=...), release(expiresAtUnix=...), release(notesUrl=None),
+            release(expiresAtUnix=None), release(extra=1), release(schemaVersion=70000), release(schemaVersion=-1),
+            release(schemaVersion=1.5), release(schemaVersion="1"), release(version=...), release(artifacts=[]),
+            release(artifacts={}), release(artifacts=[{"platform": 4}]), release(artifacts=[[1, "x", 1, "u", 2, "h"]]),
+            release(artifacts=[[1, "x", 1, "u", 2]]), release(artifacts=[[1, "x", 1, "u", 2, "h", 7]]),
+            release(artifacts=[{"platform": 1, "architecture": "x", "kind": 3, "url": "u", "bytes": 1, "sha256": "h"}]),
+            release(artifacts=[{"platform": 1, "architecture": "x", "kind": 1, "url": "u", "bytes": -1, "sha256": "h"}]),
+            release(artifacts=[{"platform": 1, "architecture": "x", "kind": 1, "url": "u", "bytes": 1, "sha256": "h",
+                                "extra": True}]),
+            release(channel=5), release(applicationId=None), release(publishedAt=[]),
+            ]
+    texts = [json.dumps(d, separators=(",", ":")) for d in docs]
+    texts += [json.dumps(d, indent=2) for d in docs[:5]]
+    texts += [
+        '[1,"dev.pam.example","stable","1.2.0","t",null,[],5]',
+        '[1,"dev.pam.example","stable","1.2.0","t"]',
+        '[1,"dev.pam.example","stable","1.2.0","t",null,[],5,9]',
+        '{"schemaVersion":1,"schemaVersion":1}', '{"a":1}', '[]', '{}', '5', 'null',
+        '{"schemaVersion":1,"applicationId":"a","channel":"c","version":"1","publishedAt":"p","artifacts":[]}',
+        '{"schemaVersion":1,"applicationId":"a","channel":"c","version":"1","publishedAt":"p","artifacts":[],"x":1}',
+        '{"schemaVersion":1,"applicationId":"a","channel":"c","version":"1","publishedAt":"p","artifacts":[]} x',
+        '{"schemaVersion":1,"applicationId":"a" , "channel":"c","version":"1","publishedAt":"p","artifacts":[ ] }',
+        '{"schemaVersion":256}', '{"schemaVersion":65536}', '{"schemaVersion":1e2}', '{"notesUrl":5}',
+    ]
+    cases = [hexs(t) for t in texts]
+    for text in texts[:10]:
+        cases += [m.hex() for m in mutate(text, 25)]
+    return cases
+
+
+def signed_cases(releases):
+    cases = []
+    for text in releases:
+        cases.append(hexs('{"release":' + bytes.fromhex(text).decode(errors="replace") + ',"signature":"' + "00" * 64 + '"}'))
+    cases += [hexs(t) for t in ['{"release":{},"signature":"x"}', '{"signature":"x"}', '{"release":5}',
+                                '["x","y"]', '{"release":null,"signature":"s","more":1}']]
+    return cases
+
+
+def transaction_cases():
+    texts = ['{"schemaVersion":1,"archiveSha256":"' + "ab" * 32 + '"}', '{"schemaVersion":1}',
+             '{"archiveSha256":"x","schemaVersion":2}', '[1,"x"]', '[1]', '[1,"x",2]', '{"schemaVersion":300}',
+             '{"schemaVersion":1,"archiveSha256":"x","extra":0}', '{"schemaVersion":-1,"archiveSha256":"x"}',
+             '{"schemaVersion":"1","archiveSha256":"x"}', '{"schemaVersion":1,"archiveSha256":5}',
+             '{"schemaVersion":1,"schemaVersion":1,"archiveSha256":"x"}', '']
+    cases = [hexs(t) for t in texts]
+    for text in texts[:3]:
+        cases += [m.hex() for m in mutate(text, 30)]
+    return cases
+
+
+# ---- floats and WireMap ------------------------------------------------------------------------
+
+def float_cases():
+    special = [0.0, -0.0, 1.0, 0.1, 1e15, 1e16, 1e-5, 1e-6, 1e-7, 123456789.0, 1.5e300, 5e-324,
+               1.7976931348623157e308, 2.2250738585072014e-308, float("nan"), float("inf"), -float("inf"),
+               9007199254740993.0, 0.3, 2.0 ** 63, 1e21, 1e22, 1e23, 4.35, 100.0, 1e-4]
+    cases = [struct.pack(">d", v).hex() for v in special]
+    cases += [f"{rng.getrandbits(64):016x}" for _ in range(20000)]
+    cases += [struct.pack(">d", rng.uniform(-1e6, 1e6)).hex() for _ in range(5000)]
+    cases += [struct.pack(">d", float(rng.randint(-10**17, 10**17))).hex() for _ in range(2000)]
+    return cases
+
+
+def wire(entries):
+    out = bytearray(struct.pack("<H", len(entries)))
+    for key, tag, value in entries:
+        raw = key.encode() if isinstance(key, str) else key
+        out += struct.pack("<H", len(raw)) + raw + bytes([tag])
+        if tag in (1, 5):
+            data = value.encode() if isinstance(value, str) else value
+            out += struct.pack("<I", len(data)) + data
+        elif tag == 2:
+            out += struct.pack("<q", value)
+        elif tag == 3:
+            out += struct.pack("<d", value)
+        elif tag == 4:
+            out += bytes([value])
+    return bytes(out)
+
+
+def wiremap_cases():
+    keys = ["a", "b", "flag", "n", "x", "", "é", "a b", "\x00", "zz"]
+    cases = []
+    for _ in range(3000):
+        entries = []
+        for _ in range(rng.randint(0, 6)):
+            tag = rng.choice([1, 2, 3, 4, 5, 6, 0])
+            value = {1: rng.choice(["", "texto", "é ", "\x00z"]), 2: rng.choice([0, 1, -1, 2**63 - 1, -2**63]),
+                     3: rng.choice([0.0, 1.9, -2.5, 1e300, float("nan"), float("inf"), 9.3e18, -9.3e18]),
+                     4: rng.choice([0, 1, 2, 255]), 5: b"\x00\xff", 6: None, 0: None}[tag]
+            entries.append((rng.choice(keys), tag, value))
+        if rng.random() < 0.7:
+            entries.sort(key=lambda e: e[0].encode())
+        data = wire(entries)
+        if rng.random() < 0.2 and data:
+            data = data[:rng.randrange(len(data))]
+        if rng.random() < 0.1:
+            data += b"\x00"
+        if rng.random() < 0.05:
+            data = data[:2] + b"\xff" + data[3:]
+        cases.append(data.hex())
+    cases.append(wire([("a", 1, b"\xff\xfe")]).hex())
+    cases.append((b"\x01\x00\x01\x00a\x01" + struct.pack("<I", 2 ** 31) + b"x").hex())
+    cases.append("")
+    return cases
+
+
+# ---- module traces ------------------------------------------------------------------------------
+
+def call(method, entries):
+    return f"{method} {wire(entries).hex()}"
+
+
+def sqlite_trace():
+    def q(method, sql, arguments="[]", database="main"):
+        entries = []
+        if database is not None:
+            entries.append(("arguments", 1, arguments) if arguments is not None else None)
+        entries = [("arguments", 1, arguments)] if arguments is not None else []
+        if database is not None:
+            entries.append(("database", 1, database))
+        if sql is not None:
+            entries.append(("sql", 1, sql))
+        entries.sort(key=lambda e: e[0])
+        return call(method, entries)
+
+    lines = [
+        q("execute", "CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, body BLOB, score REAL, ok INTEGER)"),
+        q("execute", "INSERT INTO notes (title, body, score, ok) VALUES (?, ?, ?, ?)", '["olá", null, 1.5, true]'),
+        q("execute", "INSERT INTO notes (title, score) VALUES (?1, ?2)", '["b", 1e300]'),
+        q("execute", "INSERT INTO notes (title, score) VALUES (:t, :s)", '{"t":"c","s":2}'),
+        q("query", "SELECT * FROM notes ORDER BY id"),
+        q("query", "SELECT id, id, title AS id FROM notes"),
+        q("query", "SELECT 1.0, 0.1, -0.0, 1e16, 1e-7, 9007199254740993, x'00ff', NULL, 'é'"),
+        q("query", "SELECT CAST(x'ff' AS TEXT), zeroblob(3), 1/0.0, -1/0.0"),
+        q("query", "SELECT ?", '[18446744073709551615]'),
+        q("query", "SELECT ?", '[-9223372036854775808]'),
+        q("query", "SELECT ?", '[[1]]'), q("query", "SELECT ?", '[{"a":1}]'), q("query", "SELECT ?, ?", '[1]'),
+        q("query", "SELECT ?", '[1, 2]'), q("query", "SELECT ?", "not json"), q("query", "SELECT ?", "{}"),
+        q("query", "SELECT ?", '{"a":1}'), q("query", "SELECT :a", '{"a":1}'), q("query", "SELECT :a", '{":a":1}'),
+        q("query", "SELECT * FROM missing"), q("query", "SELEC 1"), q("query", "SELECT 1; SELECT 2"),
+        q("query", "SELECT 1;"), q("query", "  "), q("query", ""), q("query", "SELECT 1", None),
+        q("query", None), q("query", "SELECT 1", "[]", None), q("query", "SELECT 1", "[]", "../x"),
+        q("query", "SELECT 1", "[]", "a" * 65), q("query", "SELECT 1", "[]", "ok_name-1"),
+        q("execute", "INSERT INTO notes (title) VALUES (NULL)"), q("execute", "INSERT INTO notes (id, title) VALUES (1, 'x')"),
+        q("execute", "CREATE TABLE child (id INTEGER PRIMARY KEY, note INTEGER REFERENCES notes(id))"),
+        q("execute", "INSERT INTO child (note) VALUES (999)"),
+        q("executeMany", "INSERT INTO notes (title) VALUES (?)", '[["a"],["b"],["c"]]'),
+        q("executeMany", "INSERT INTO notes (title) VALUES (?)", '[]'),
+        q("executeMany", "INSERT INTO notes (title) VALUES (?)", '[["a"],[null]]'),
+        q("executeMany", "INSERT INTO notes (title) VALUES (?)", '[1]'),
+        q("transaction", "", '[{"sql":"INSERT INTO notes (title) VALUES (?)","arguments":["t1"]},{"sql":"UPDATE notes SET score = 3"}]'),
+        q("transaction", "", '[{"sql":"INSERT INTO notes (title) VALUES (?)","argumentSets":[["s1"],["s2"]]}]'),
+        q("transaction", "", '[{"sql":"INSERT INTO notes (title) VALUES (?)","arguments":["ok"]},{"sql":"INSERT INTO nope VALUES (1)"}]'),
+        q("transaction", "", '[]'), q("transaction", "", '[{"sql":""}]'), q("transaction", "", '[{"arguments":[]}]'),
+        q("transaction", "", '{"sql":"x"}'),
+        q("transactionIf", "SELECT COUNT(*) > 0 FROM notes", '{"guardArguments":[],"statements":[{"sql":"DELETE FROM child"}]}'),
+        q("transactionIf", "SELECT 0", '{"guardArguments":[],"statements":[{"sql":"DELETE FROM notes"}]}'),
+        q("transactionIf", "SELECT 2", '{"guardArguments":[],"statements":[{"sql":"DELETE FROM notes"}]}'),
+        q("transactionIf", "SELECT 1, 2", '{"guardArguments":[],"statements":[{"sql":"DELETE FROM notes"}]}'),
+        q("transactionIf", "DELETE FROM notes", '{"guardArguments":[],"statements":[{"sql":"DELETE FROM notes"}]}'),
+        q("transactionIf", "SELECT 1 FROM notes", '{"guardArguments":[],"statements":[{"sql":"SELECT 1"}]}'),
+        q("transactionIf", "SELECT 1 WHERE 0", '{"guardArguments":[],"statements":[{"sql":"SELECT 1"}]}'),
+        q("transactionIf", "SELECT ?", '{"guardArguments":[1],"statements":[{"sql":"UPDATE notes SET ok = 1"}]}'),
+        q("transactionIf", "SELECT 1", '{"statements":[]}'), q("transactionIf", "SELECT 1", '{"guardArguments":[]}'),
+        q("transactionIf", "SELECT 1", '[]'),
+        q("query", "SELECT title, score, ok FROM notes ORDER BY id"),
+        q("query", "PRAGMA journal_mode"), q("query", "PRAGMA foreign_keys"), q("query", "PRAGMA synchronous"),
+        q("query", "PRAGMA temp_store"), q("query", "SELECT sqlite_version() IS NOT NULL"),
+        q("other", "SELECT 1"), q("query", "SELECT 1", "[]", "second"),
+        q("execute", "CREATE TABLE big (v TEXT)"), q("execute", "INSERT INTO big VALUES (?)", json.dumps(["x" * 100000])),
+        q("query", "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c WHERE n < 2000) SELECT n, 'row' FROM c"),
+        q("query", "SELECT v || v || v || v || v || v || v || v || v || v || v || v FROM big"),
+        q("query", "SELECT json_object('a', 1), fts5_source_id() IS NOT NULL"),
+        "execute 00", "query ffff", "execute ",
+    ]
+    for _ in range(200):
+        a, b = rng.choice(["1", "'x'", "NULL", "2.5", "x'01'", "?"]), rng.choice(["+", "||", "=", "<", "AND"])
+        lines.append(q("query", f"SELECT {a} {b} {rng.choice(['1', '?', 'NULL'])}", rng.choice(["[]", "[1]", "[1,2]", '["s"]'])))
+    return lines
+
+
+def secure_trace():
+    def c(method, **fields):
+        return call(method, sorted([(k, 1, v) for k, v in fields.items()], key=lambda e: e[0]))
+
+    lines = [c("get", key="missing"), c("set", key="token", value="abc"), c("get", key="token"),
+             c("set", key="long", value="x" * 5000), c("get", key="long"), c("set", key="empty", value=""),
+             c("get", key="empty"), c("set", key="é ☃", value="valor ☃"), c("get", key="é ☃"),
+             c("delete", key="token"), c("get", key="token"), c("delete", key="never"), c("get", key=""),
+             c("set", key="", value="v"), c("set", key="k"), c("get"), c("unknown", key="k"),
+             c("set", key="k" * 300, value="v"), c("get", key="k" * 300), c("set", key="v1024", value="y" * 1024),
+             c("get", key="v1024"), c("set", key="v1025", value="y" * 1025), c("get", key="v1025"),
+             c("set", key="big", value="z" * 70000), "get 0000", "get ff", c("set", key="long", value="short"),
+             c("get", key="long")]
+    for index in range(40):
+        key = f"key-{rng.randint(0, 9)}"
+        method = rng.choice(["get", "set", "delete"])
+        lines.append(c(method, key=key, value="v" * rng.choice([0, 1, 1000, 1500])) if method == "set" else c(method, key=key))
+    return lines
+
+
+# ---- updater, bundles, archives ----------------------------------------------------------------
+
+def version_cases():
+    parts = ["0", "1", "2", "10", "01", "+1", "a", "", "1-alpha", "1-alpha.1", "1-beta", "1-1", "1-01", "1.0-rc.1",
+             "1.0.0", "1.0", "1.0.0+build", "1.0.0-rc.1+b", "2.0.0-x.7.z.92", "18446744073709551616", "1.-1", "1..2"]
+    return [f"{rng.choice(parts)} {rng.choice(parts)}" for _ in range(3000)]
+
+
+def sign(seed, payload):
+    out = run(C, ["sign"], [f"{seed} {payload.hex()}"])[0].split(" ")
+    return out[0], out[1]
+
+
+def feed_cases():
+    seed = "07" * 32
+    base = release()
+    payload = json.dumps(base, separators=(",", ":")).encode()
+    public, signature = sign(seed, payload)
+    cases = []
+
+    def signed(document, signature_hex):
+        return hexs('{"release":' + json.dumps(document, separators=(",", ":")) + ',"signature":"' + signature_hex + '"}')
+
+    cases.append(signed(base, signature))
+    cases.append(signed(base, signature[:-2] + "00"))
+    cases.append(signed(base, signature.upper()))
+    cases.append(signed(base, signature[:10]))
+    cases.append(signed(dict(base, version="1.2.1"), signature))
+    reordered = dict(reversed(list(base.items())))
+    cases.append(signed(reordered, signature))
+    pretty = '{"release": ' + json.dumps(base, indent=1) + ', "signature": "' + signature + '"}'
+    cases.append(hexs(pretty))
+    variants = [release(schemaVersion=2), release(applicationId="bad id"), release(channel="Stable"),
+                release(version="v1"), release(publishedAt=""), release(publishedAt="x" * 65),
+                release(notesUrl="http://example.test/n"), release(notesUrl="https://user@example.test/"),
+                release(artifacts=[]), release(expiresAtUnix=0),
+                release(artifacts=[dict(base["artifacts"][0], bytes=0)]),
+                release(artifacts=[dict(base["artifacts"][0], sha256="AB" * 32)]),
+                release(artifacts=[dict(base["artifacts"][0], url="ftp://x/y")]),
+                release(artifacts=[dict(base["artifacts"][0], url="http://127.0.0.1:8080/a")]),
+                release(artifacts=[dict(base["artifacts"][0], architecture="")]),
+                release(artifacts=[base["artifacts"][0], base["artifacts"][0]]),
+                release(artifacts=[base["artifacts"][0], dict(base["artifacts"][0], kind=2)])]
+    for document in variants:
+        data = json.dumps(document, separators=(",", ":")).encode()
+        _, good = sign(seed, data)
+        cases.append(signed(document, good))
+    cases.append(signed(base, "00" * 64))
+    cases.append(signed(base, "ff" * 64))
+    # small-order and non-canonical keys exercise verify_strict
+    return public, cases, [("00" * 32), ("01" + "00" * 31), ("ec" + "ff" * 30 + "7f"), "zz" * 32, "ab"]
+
+
+def freshness_cases(directories):
+    """The same cases and the same pre-written watermarks in each directory."""
+    lines = []
+    for directory in directories:
+        os.makedirs(directory, exist_ok=True)
+    for index in range(60):
+        document = release(version=rng.choice(["1.0.0", "1.2.0", "1.10.0", "2.0.0-rc.1", "2.0.0"]),
+                           channel=rng.choice(["stable", "beta"]),
+                           expiresAtUnix=rng.choice([..., 1000, 2000, 1999]))
+        name = f"w{index % 6}"
+        if rng.random() < 0.15:
+            contents = rng.choice([b"stable\n1.5.0\n", b"beta\n9.0.0", b"stable\nv1\n", b"\xff\n1.0.0\n",
+                                   b"stable", b"stable\n1.2.0\n \t\n"])
+            # written before the run: the first case of each file sees it
+            for directory in directories:
+                path = os.path.join(directory, name)
+                if not os.path.exists(path):
+                    with open(path, "wb") as handle:
+                        handle.write(contents)
+        lines.append(hexs(json.dumps(document)) + " " + ("{DIR}/" + name if rng.random() < 0.9 else "-"))
+    return lines
+
+
+def tar_bytes(members, gnu=False, pax=False):
+    buffer = io.BytesIO()
+    fmt = tarfile.PAX_FORMAT if pax else tarfile.GNU_FORMAT if gnu else tarfile.USTAR_FORMAT
+    with tarfile.open(fileobj=buffer, mode="w", format=fmt) as archive:
+        for member in members:
+            info = tarfile.TarInfo(member["name"])
+            info.type = member.get("type", tarfile.REGTYPE)
+            info.mode = member.get("mode", 0o644)
+            info.mtime = member.get("mtime", 1700000000)
+            info.linkname = member.get("link", "")
+            data = member.get("data", b"")
+            info.size = len(data) if info.type == tarfile.REGTYPE else 0
+            archive.addfile(info, io.BytesIO(data) if info.type == tarfile.REGTYPE else None)
+    return buffer.getvalue()
+
+
+def archives(directory):
+    os.makedirs(directory, exist_ok=True)
+    F, D, S, L = tarfile.REGTYPE, tarfile.DIRTYPE, tarfile.SYMTYPE, tarfile.LNKTYPE
+    sets = [
+        [dict(name="app", type=D, mode=0o755), dict(name="app/a.txt", data=b"hello"),
+         dict(name="app/bin", type=D), dict(name="app/bin/run", data=b"#!/bin/sh\n", mode=0o4755),
+         dict(name="app/link", type=S, link="a.txt"), dict(name="app/bin/up", type=S, link="../a.txt")],
+        [dict(name="app/a", data=b"x"), dict(name="../evil", data=b"x")],
+        [dict(name="/abs", data=b"x")],
+        [dict(name="./app/a", data=b"x")],
+        [dict(name="app/./b", data=b"x")],
+        [dict(name="app/l", type=S, link="../../out")],
+        [dict(name="app/l", type=S, link="/etc/passwd")],
+        [dict(name="app/l", type=S, link="")],
+        [dict(name="app/h", type=L, link="app/a")],
+        [dict(name="app/fifo", type=tarfile.FIFOTYPE)],
+        [dict(name="app/" + "d" * 120 + "/f", data=b"long")],
+        [dict(name="app/" + "n" * 200, data=b"long name")],
+        [dict(name="app/x", data=b"1"), dict(name="app/x", data=b"2")],
+        [dict(name="app/dir", type=D), dict(name="app/dir", type=D, mode=0o700)],
+        [dict(name="app/f", data=b"z", mtime=0)],
+        [dict(name="app/l", type=S, link="x"), dict(name="app/l/y", data=b"through link")],
+        [],
+        [dict(name="one", data=b"1"), dict(name="two", data=b"2")],
+        [dict(name="app/", type=D), dict(name="app/é", data=b"utf8")],
+        [dict(name="app/big", data=os.urandom(300000))],
+    ]
+    files = []
+    for index, members in enumerate(sets):
+        for variant, (gnu, pax) in enumerate([(False, False), (True, False), (False, True)]):
+            try:
+                raw = tar_bytes(members, gnu=gnu, pax=pax)
+            except ValueError:
+                continue
+            path = os.path.join(directory, f"a{index}-{variant}.tar.gz")
+            with open(path, "wb") as handle:
+                handle.write(gzip.compress(raw, mtime=0))
+            files.append(path)
+    base = tar_bytes(sets[0])
+    corruptions = [base[:100], base[:700], base[:-1024], base[:148] + b"0000000\x00" + base[156:],
+                   base[:124] + b"77777777777\x00" + base[136:], base[:124] + b"zzzzzzzzzzz\x00" + base[136:],
+                   base + b"trailing garbage", b"\x00" * 1024 + base]
+    for index, raw in enumerate(corruptions):
+        path = os.path.join(directory, f"c{index}.tar.gz")
+        with open(path, "wb") as handle:
+            handle.write(gzip.compress(raw, mtime=0))
+        files.append(path)
+    compressed = gzip.compress(base, mtime=0)
+    for index, raw in enumerate([compressed[:20], compressed[:-8], b"not gzip at all", b"",
+                                 compressed[:30] + bytes([compressed[30] ^ 0xff]) + compressed[31:],
+                                 compressed + gzip.compress(b"second member")]):
+        path = os.path.join(directory, f"g{index}.tar.gz")
+        with open(path, "wb") as handle:
+            handle.write(raw)
+        files.append(path)
+    return files
+
+
+def tree(root):
+    """A listing of a directory: kind, mode bits, size, link target, content digest."""
+    import hashlib
+    rows = []
+    for current, directories, files in os.walk(root):
+        directories.sort()
+        for name in sorted(directories + files):
+            path = os.path.join(current, name)
+            status = os.lstat(path)
+            relative = os.path.relpath(path, root)
+            if os.path.islink(path):
+                rows.append(f"l {relative} -> {os.readlink(path)} {int(status.st_mtime)}")
+            elif os.path.isdir(path):
+                rows.append(f"d {relative} {oct(status.st_mode & 0o7777)}")
+            else:
+                with open(path, "rb") as handle:
+                    digest = hashlib.sha256(handle.read()).hexdigest()[:16]
+                rows.append(f"f {relative} {oct(status.st_mode & 0o7777)} {status.st_size} {int(status.st_mtime)} {digest}")
+    return ";".join(rows)
+
+
+def extract_compare(name, command, files, extra=None):
+    if ONLY and name not in ONLY:
+        return
+    lines_rust, lines_c = [], []
+    for index, path in enumerate(files):
+        suffix = f" {extra}" if extra else ""
+        lines_rust.append(f"{path} {WORK}/{name}/rust/{index}{suffix}")
+        lines_c.append(f"{path} {WORK}/{name}/c/{index}{suffix}")
+    shutil.rmtree(f"{WORK}/{name}", ignore_errors=True)
+    rust = run(RUST, [command], lines_rust)
+    c = run(C, [command], lines_c)
+    rust = [line.replace(f"{WORK}/{name}/rust", "DEST") + " | " + tree(f"{WORK}/{name}/rust/{i}")
+            for i, line in enumerate(rust)]
+    c = [line.replace(f"{WORK}/{name}/c", "DEST") + " | " + tree(f"{WORK}/{name}/c/{i}") for i, line in enumerate(c)]
+    total = len(files)
+    passed = sum(1 for i in range(total) if i < len(rust) and i < len(c) and rust[i] == c[i])
+    first = next((f"case {i}: {files[i]}\n    rust: {rust[i][:400]}\n    c:    {c[i][:400]}"
+                  for i in range(total) if rust[i] != c[i]), None)
+    results.append((name, passed, total, first))
+    print(f"{name}: {passed}/{total}" + (f"\n  first divergence {first}" if first else ""), flush=True)
+
+
+def write_bundle(root, files, manifest_changes=None, extra=None, launcher="bin/app"):
+    import hashlib
+    shutil.rmtree(root, ignore_errors=True)
+    os.makedirs(root)
+    declared = []
+    for relative, data in files.items():
+        path = os.path.join(root, relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as handle:
+            handle.write(data)
+        declared.append({"path": relative, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+    manifest = {"schemaVersion": 2,
+                "application": {"identifier": "dev.pam.example", "name": "Example", "version": "1.0.0"},
+                "project": "app", "entry": "app/index.php", "launcher": launcher,
+                "runtime": {"pamDesktop": "2.3.1", "php": "8.5.0", "phpBinary": "php"},
+                "target": {"operatingSystem": "linux", "architecture": "x86_64", "abi": "gnu"},
+                "sourceDateEpoch": 1, "files": sorted(declared, key=lambda f: f["path"])}
+    for key, value in (manifest_changes or {}).items():
+        if value is ...:
+            manifest.pop(key)
+        else:
+            manifest[key] = value
+    for relative, data in (extra or {}).items():
+        path = os.path.join(root, relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as handle:
+            handle.write(data)
+    with open(os.path.join(root, "pam-bundle.json"), "w") as handle:
+        handle.write(manifest if isinstance(manifest, str) else json.dumps(manifest))
+    return root
+
+
+BUNDLE_FILES = {"app/index.php": b"<?php echo 1;", "bin/app": b"#!/bin/sh\n", "runtime/php": b"\x7fELF"}
+
+
+def bundle_cases(directory):
+    roots = []
+    cases = [({}, None), ({"schemaVersion": 3}, None), ({"application": {"identifier": "x"}}, None),
+             ({"files": ...}, None), ({"project": "../app"}, None), ({"entry": "/abs"}, None),
+             ({"launcher": "./bin/app"}, None), ({"launcher": "bin/./app"}, None), ({}, {"undeclared.txt": b"x"}),
+             ({"application": {"identifier": "dev.pam.example", "name": "E", "version": "v1"}}, None),
+             ({"files": [{"path": "app/index.php", "bytes": 1, "sha256": "00" * 32}]}, None),
+             ({"extra": True, "application": {"identifier": "dev.pam.example", "name": "E", "version": "1.0.0",
+                                              "unknown": 1}}, None),
+             ({"schemaVersion": "2"}, None), ({"files": {}}, None), ({"files": [[]]}, None)]
+    for index, (changes, extra) in enumerate(cases):
+        roots.append(write_bundle(os.path.join(directory, f"b{index}"), BUNDLE_FILES, changes, extra))
+    tampered = write_bundle(os.path.join(directory, "tampered"), BUNDLE_FILES)
+    with open(os.path.join(tampered, "runtime/php"), "wb") as handle:
+        handle.write(b"\x7fELG")
+    roots.append(tampered)
+    sized = write_bundle(os.path.join(directory, "sized"), BUNDLE_FILES)
+    with open(os.path.join(sized, "runtime/php"), "ab") as handle:
+        handle.write(b"!")
+    roots.append(sized)
+    linked = write_bundle(os.path.join(directory, "linked"), BUNDLE_FILES)
+    os.symlink("app", os.path.join(linked, "applink"))
+    roots.append(linked)
+    missing = write_bundle(os.path.join(directory, "missing"), BUNDLE_FILES)
+    os.remove(os.path.join(missing, "bin/app"))
+    roots.append(missing)
+    bad = os.path.join(directory, "badjson")
+    os.makedirs(bad, exist_ok=True)
+    for index, text in enumerate(["{", "[]", "", '{"schemaVersion":2}', "null"]):
+        path = os.path.join(bad, str(index))
+        os.makedirs(path, exist_ok=True)
+        with open(os.path.join(path, "pam-bundle.json"), "w") as handle:
+            handle.write(text)
+        roots.append(path)
+    roots.append(os.path.join(directory, "does-not-exist"))
+    return roots
+
+
+def apply_option_cases():
+    sha = "ab" * 32
+    rows = [["--parent", "12", "--bundle", "/a", "--archive", "/b", "--sha256", sha],
+            ["--parent", "12", "--bundle", "/a", "--archive", "/b", "--sha256", sha, "--launcher", "bin/x"],
+            ["--parent", "0", "--bundle", "/a", "--archive", "/b", "--sha256", sha],
+            ["--parent", "+7", "--bundle", "/a", "--archive", "/b", "--sha256", sha],
+            ["--parent", "4294967296", "--bundle", "/a", "--archive", "/b", "--sha256", sha],
+            ["--parent", "12", "--bundle", "/a", "--archive", "/b", "--sha256", sha.upper()],
+            ["--parent", "12", "--bundle", "/a", "--archive", "/b"], ["--parent"], ["parent", "1"], [],
+            ["--parent", "1", "--parent", "2"], ["--parent", "1", "--bundle", "/a", "--archive", "/b",
+                                                 "--sha256", sha, "--other", "x"],
+            ["--bundle", "/a"], ["--parent", "x", "--bundle", "/a"], ["--parent", "1"],
+            ["--parent", "1", "--bundle", "/a"], ["--parent", "1", "--bundle", "/a", "--archive", "/b",
+                                                   "--sha256", "short"]]
+    return [" ".join(hexs(argument) for argument in row) for row in rows]
+
+
+def authorize_cases():
+    fixture = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "../../crates/pam-desktop-host/tests/fixtures/pam-v2.2.9-linux-x86_64.update.json")
+    with open(fixture, "rb") as handle:
+        genuine = handle.read()
+    issued = 1793159360
+    document = json.loads(genuine)
+    lines = [f"- v2.2.9 - {genuine.hex()}", f"- v2.2.9 {issued + 60} {genuine.hex()}",
+             f"- v2.2.9 {issued + 31 * 86400 + 1} {genuine.hex()}", f"- v2.2.9 {issued - 3600} {genuine.hex()}",
+             f"- v2.2.8 - {genuine.hex()}", f"{'00' * 32} v2.2.9 - {genuine.hex()}",
+             f"- v2.2.9 - {json.dumps(document, indent=3).encode().hex()}",
+             f"- v2.2.9 - {json.dumps(dict(reversed(list(document.items())))).encode().hex()}",
+             f"- v2.2.9 - {b''.hex()}", f"- v2.2.9 - {b'[1]'.hex()}", f"- v2.2.9 - {b'{x'.hex()}",
+             f"- v2.2.9 - {(b' ' * 300000).hex()}"]
+    for key in ["manifestSignature", "signingPublicKey", "signingIdentitySha256", "artifact", "releaseVersion",
+                "platformCode", "issuedAtUnix", "expiresAtUnix", "surfaceCode"]:
+        changed = dict(document)
+        changed.pop(key)
+        lines.append(f"- v2.2.9 {issued} {json.dumps(changed).encode().hex()}")
+    for key, value in [("manifestSignature", 5), ("manifestSignature", "AAAA"), ("signingPublicKey", "QyBd"),
+                       ("platformCode", 2), ("revision", "x"), ("artifact", {"path": "x"})]:
+        lines.append(f"- v2.2.9 - {json.dumps(dict(document, **{key: value})).encode().hex()}")
+    for mutated in mutate(genuine, 80):
+        lines.append(f"- v2.2.9 - {mutated.hex()}")
+    return lines
+
+
+def pam_archives(directory):
+    os.makedirs(directory, exist_ok=True)
+    F, D, S = tarfile.REGTYPE, tarfile.DIRTYPE, tarfile.SYMTYPE
+    root = "pam-v2.2.9-linux-x86_64"
+    sets = [[dict(name=root, type=D), dict(name=f"{root}/bin", type=D), dict(name=f"{root}/bin/pam-run", data=b"#!", mode=0o755)],
+            [dict(name="other/x", data=b"x")], [dict(name=f"{root}/../x", data=b"x")], [dict(name=f"./{root}/x", data=b"x")],
+            [dict(name=f"{root}/l", type=S, link="x")], [dict(name=f"{root}/x", data=b"x"), dict(name="x", data=b"y")],
+            [dict(name="other", type=D)], [], [dict(name=f"{root}/./y", data=b"y")]]
+    files = []
+    for index, members in enumerate(sets):
+        path = os.path.join(directory, f"p{index}.tar.gz")
+        with open(path, "wb") as handle:
+            handle.write(gzip.compress(tar_bytes(members), mtime=0))
+        files.append(path)
+    return files, root
+
+
+def dev_link_cases():
+    texts = ["", "[Default Applications]\nx-scheme-handler/demo=pam.desktop;\n",
+             "[Added Associations]\ntext/plain=editor.desktop;\n\n[Default Applications]\nx-scheme-handler/demo=browser.desktop;other.desktop;\n",
+             "[Default Applications]\r\n x-scheme-handler/demo = a.desktop \r\n[Other]\nx=y", "no sections\n",
+             "[Default Applications]\nx-scheme-handler/demo=a\n[Default Applications]\nx-scheme-handler/demo=b\n"]
+    lines = []
+    for text in texts:
+        for handler in [None, "pam.desktop", "a;b;", " spaced ", ""]:
+            for mime in ["x-scheme-handler/demo", "x-scheme-handler/other"]:
+                lines.append(f"{hexs(text)} {mime} {hexs(handler) if handler is not None else '-'}")
+    return lines
+
+
+def main():
+    os.makedirs(WORK, exist_ok=True)
+    compare("json:value", ["json", "value"], json_cases())
+    releases = release_cases()
+    compare("json:release", ["json", "release"], releases)
+    compare("json:signed", ["json", "signed"], signed_cases(releases))
+    compare("json:transaction", ["json", "transaction"], transaction_cases())
+    compare("floats", ["floats"], float_cases())
+    compare("wiremap", ["wiremap"], wiremap_cases())
+    if not ONLY or "sqlite" in ONLY:
+        for side in ("rust", "c"):
+            shutil.rmtree(f"{WORK}/sqlite-{side}", ignore_errors=True)
+        compare("sqlite", [], sqlite_trace(), rust_arguments=["trace", "sqlite", f"{WORK}/sqlite-rust"],
+                c_arguments=["trace", "sqlite", f"{WORK}/sqlite-c"])
+    if not ONLY or "secure" in ONLY:
+        for side in ("rust", "c"):
+            shutil.rmtree(f"{WORK}/secure-{side}", ignore_errors=True)
+        compare("secure", [], secure_trace(), rust_arguments=["trace", "secure-file", f"{WORK}/secure-rust"],
+                c_arguments=["trace", "secure-file", f"{WORK}/secure-c"])
+    compare("versions", ["versions"], version_cases())
+    if not ONLY or "feed" in ONLY:
+        public, cases, keys = feed_cases()
+        compare("feed", ["feed", public], cases)
+        for key in keys:
+            compare(f"feed:{key[:8]}", ["feed", key], cases[:2])
+    if not ONLY or "freshness" in ONLY:
+        for side in ("rust", "c"):
+            shutil.rmtree(f"{WORK}/fresh-{side}", ignore_errors=True)
+        template = freshness_cases([f"{WORK}/fresh-rust", f"{WORK}/fresh-c"])
+        if not ONLY or "freshness" in ONLY:
+            rust = run(RUST, ["freshness", "1500"], [t.replace("{DIR}", f"{WORK}/fresh-rust") for t in template])
+            c = run(C, ["freshness", "1500"], [t.replace("{DIR}", f"{WORK}/fresh-c") for t in template])
+            passed = sum(1 for a, b in zip(rust, c) if a == b)
+            first = next((f"case {i}: {template[i][-40:]}\n    rust: {a}\n    c:    {b}"
+                          for i, (a, b) in enumerate(zip(rust, c)) if a != b), None)
+            results.append(("freshness", passed, len(template), first))
+            print(f"freshness: {passed}/{len(template)}" + (f"\n  first divergence {first}" if first else ""))
+    files = archives(f"{WORK}/archives")
+    extract_compare("extract", "extract", files)
+    pam_files, pam_root = pam_archives(f"{WORK}/pam-archives")
+    extract_compare("pam-extract", "pam-extract", pam_files, pam_root)
+    compare("bundle", ["bundle"], bundle_cases(f"{WORK}/bundles"))
+    compare("apply-options", ["apply-options"], apply_option_cases())
+    compare("authorize", ["authorize"], authorize_cases())
+    compare("release-tag", ["release-tag"], ["v1.2.3", "1.2.3", "v1.2", "v01.2.3", "v1.2.3-rc.1", "v1.2.3-rc.01",
+                                             "v1.2.3+b", "v1.2.3-", "v1.2.3-a..b", "v0.0.0", "v" + "1" * 70,
+                                             "v1.2.3-x-y", "v1.2.3-é"])
+    compare("set-default", ["set-default"], dev_link_cases())
+    compare("exec-arg", ["exec-arg"], [hexs(t) for t in ["/a path/app\"$x", "plain", "%u`\\", "é"]])
+    passed = sum(r[1] for r in results)
+    total = sum(r[2] for r in results)
+    print(f"TOTAL {passed}/{total}")
+    return 0 if passed == total else 1
+
+
+sys.exit(main())

@@ -6,7 +6,7 @@
  * shapes below, which follow the Rust ones one to one; the lead maps them
  * onto the core's C types at merge time.
  *
- * Statuses are the core's MODULE_SUCCESS (0) and MODULE_FAILURE (1). */
+ * Statuses are the core's MODULE_SUCCESS (1) and MODULE_FAILURE (2). */
 #ifndef PAM_HOST_MODULE_ASSUMED_H
 #define PAM_HOST_MODULE_ASSUMED_H
 
@@ -17,8 +17,8 @@
 #include "util.h"
 #include "wiremap_assumed.h"
 
-#define PAM_MODULE_SUCCESS 0
-#define PAM_MODULE_FAILURE 1
+#define PAM_MODULE_SUCCESS 1
+#define PAM_MODULE_FAILURE 2
 
 /* The pending answer of one request. Exactly one of `send`/`drop` is
  * called, once, from any thread; both release the reply. */

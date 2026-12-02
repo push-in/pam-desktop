@@ -1,0 +1,466 @@
+/* The C side of the fixture recorder: the same commands, input and output
+ * as rust-recorder (src/record.rs and hooks/updater.rs), so the two can be
+ * compared byte for byte (tests/compare.py). */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "bundle.h"
+#include "dev_links.h"
+#include "ed25519.h"
+#include "json.h"
+#include "module_assumed.h"
+#include "runtime_install.h"
+#include "secure_storage.h"
+#include "sqlite_module.h"
+#include "tar_gz.h"
+#include "updater.h"
+#include "util.h"
+
+static char *read_line(void) {
+    char *line = NULL;
+    size_t capacity = 0;
+    ssize_t length = getline(&line, &capacity, stdin);
+    if (length < 0) {
+        free(line);
+        return NULL;
+    }
+    while (length && (line[length - 1] == '\n' || line[length - 1] == '\r')) line[--length] = 0;
+    return line;
+}
+
+static void unhex(const char *text, pam_buf *out) {
+    out->length = 0;
+    size_t length = strlen(text) / 2;
+    for (size_t index = 0; index < length; index++) {
+        unsigned value;
+        sscanf(text + 2 * index, "%2x", &value);
+        pam_buf_push(out, (uint8_t)value);
+    }
+}
+
+static void print_hex(const uint8_t *bytes, size_t length) {
+    for (size_t index = 0; index < length; index++) printf("%02x", bytes[index]);
+}
+
+/* ---- FileStore: secrets as files <directory>/<account> ---------------------------------- */
+
+typedef struct file_store {
+    pam_secret_store base;
+    char *directory;
+} file_store;
+
+static pam_secret_result file_get(pam_secret_store *self, const char *account, char **secret) {
+    char *path = pam_path_join(((file_store *)self)->directory, account);
+    pam_buf bytes = {0};
+    int code = pam_read_file(path, SIZE_MAX, &bytes);
+    free(path);
+    if (code == ENOENT) {
+        pam_buf_free(&bytes);
+        return PAM_SECRET_NOT_FOUND;
+    }
+    if (code || !pam_utf8_valid(bytes.data, bytes.length)) {
+        pam_buf_free(&bytes);
+        return PAM_SECRET_UNAVAILABLE;
+    }
+    *secret = pam_strndup((const char *)bytes.data, bytes.length);
+    pam_buf_free(&bytes);
+    return PAM_SECRET_OK;
+}
+
+static pam_secret_result file_set(pam_secret_store *self, const char *account, const char *secret) {
+    file_store *store = (file_store *)self;
+    if (pam_mkdir_all(store->directory, 0777)) return PAM_SECRET_UNAVAILABLE;
+    char *path = pam_path_join(store->directory, account);
+    int code = pam_write_file(path, secret, strlen(secret));
+    free(path);
+    return code ? PAM_SECRET_UNAVAILABLE : PAM_SECRET_OK;
+}
+
+static pam_secret_result file_remove(pam_secret_store *self, const char *account) {
+    char *path = pam_path_join(((file_store *)self)->directory, account);
+    int code = unlink(path) == 0 || errno == ENOENT ? 0 : errno;
+    free(path);
+    return code ? PAM_SECRET_UNAVAILABLE : PAM_SECRET_OK;
+}
+
+static void file_destroy(pam_secret_store *self) {
+    free(((file_store *)self)->directory);
+    free(self);
+}
+
+static int trace(int argc, char **argv) {
+    const char *data = argv[1];
+    const char *application = argc > 2 ? argv[2] : "dev.pam.recorder";
+    pam_module *module;
+    if (!strcmp(argv[0], "sqlite")) {
+        module = pam_sqlite_new(data);
+    } else if (!strcmp(argv[0], "secure-file")) {
+        file_store *store = pam_xcalloc(1, sizeof *store);
+        store->base = (pam_secret_store){file_get, file_set, file_remove, file_destroy};
+        store->directory = pam_path_join(data, "keychain");
+        module = pam_secure_storage_with_store(data, &store->base);
+    } else if (!strcmp(argv[0], "secure-keychain")) {
+        module = pam_secure_storage_new(data, application);
+    } else {
+        fprintf(stderr, "unknown module %s\n", argv[0]);
+        return 1;
+    }
+    pam_buf payload = {0}, answer = {0};
+    for (char *line; (line = read_line()); free(line)) {
+        char *space = strchr(line, ' ');
+        const char *hex = "";
+        if (space) {
+            *space = 0;
+            hex = space + 1;
+        }
+        unhex(hex, &payload);
+        pam_reply_box *box = pam_reply_box_new();
+        module->call(module, line, payload.data, payload.length, pam_reply_box_reply(box));
+        uint8_t status;
+        answer.length = 0;
+        if (pam_reply_box_wait(box, 30000, &status, &answer)) {
+            printf("%u ", status);
+            print_hex(answer.data, answer.length);
+            printf("\n");
+        } else {
+            printf("none\n");
+        }
+        pam_reply_box_free(box);
+        fflush(stdout);
+    }
+    module->destroy(module);
+    pam_buf_free(&payload);
+    pam_buf_free(&answer);
+    return 0;
+}
+
+static int json(const char *kind) {
+    pam_buf bytes = {0};
+    for (char *line; (line = read_line()); free(line)) {
+        unhex(line, &bytes);
+        pam_buf text = {0};
+        char *error = NULL;
+        if (!strcmp(kind, "value")) {
+            pj_document document;
+            pj_parse(bytes.data, bytes.length, &document);
+            if (document.code == PJ_OK) pj_write(&text, document.root, true);
+            else error = pj_error_message(&document);
+            pj_document_free(&document);
+        } else if (!strcmp(kind, "release")) {
+            pam_release release;
+            error = pam_release_parse(bytes.data, bytes.length, &release);
+            if (!error) {
+                pam_release_serialize(&release, &text);
+                pam_release_free(&release);
+            }
+        } else if (!strcmp(kind, "signed")) {
+            pam_signed_release feed = {0};
+            error = pam_signed_release_parse(bytes.data, bytes.length, &feed);
+            if (!error) {
+                pam_signed_release_serialize(&feed, &text);
+                pam_signed_release_free(&feed);
+            }
+        } else if (!strcmp(kind, "transaction")) {
+            pj_document document;
+            pj_parse(bytes.data, bytes.length, &document);
+            error = pjs_check(&document, &pam_transaction_shape);
+            if (!error) {
+                const pj_value *root = document.root;
+                const pj_value *version = root->kind == PJ_ARRAY ? root->array.items[0] : pj_get(root, "schemaVersion");
+                const pj_value *digest = root->kind == PJ_ARRAY ? root->array.items[1] : pj_get(root, "archiveSha256");
+                pam_buf_append_str(&text, "{\"schemaVersion\":");
+                pj_write_u64(&text, version->u);
+                pam_buf_append_str(&text, ",\"archiveSha256\":");
+                pj_write_string(&text, digest->string.text, digest->string.length);
+                pam_buf_push(&text, '}');
+            }
+            pj_document_free(&document);
+        } else {
+            error = pam_format("unknown json kind %s", kind);
+        }
+        if (error) {
+            printf("err %s\n", error);
+            free(error);
+        } else {
+            printf("ok ");
+            print_hex(text.data, text.length);
+            printf("\n");
+        }
+        pam_buf_free(&text);
+    }
+    pam_buf_free(&bytes);
+    return 0;
+}
+
+static int floats(void) {
+    for (char *line; (line = read_line()); free(line)) {
+        uint64_t bits = strtoull(line, NULL, 16);
+        double value;
+        memcpy(&value, &bits, sizeof value);
+        pam_buf text = {0};
+        if (value != value || value - value != 0) pam_buf_append_str(&text, "null");
+        else pj_write_f64(&text, value);
+        printf("%.*s\n", (int)text.length, (const char *)text.data);
+        pam_buf_free(&text);
+    }
+    return 0;
+}
+
+static int wiremap(void) {
+    pam_buf bytes = {0};
+    for (char *line; (line = read_line()); free(line)) {
+        unhex(line, &bytes);
+        pam_wiremap map;
+        pam_wiremap_error error = pam_wiremap_decode(bytes.data, bytes.length, &map);
+        if (error) {
+            printf("err %s\n", pam_wiremap_error_text(error));
+            continue;
+        }
+        pam_buf encoded = {0};
+        pam_wiremap_encode(&map, &encoded);
+        printf("ok ");
+        print_hex(encoded.data, encoded.length);
+        const char *keys[] = {"a", "b", "flag", "n", "x"};
+        for (int index = 0; index < 5; index++) {
+            pam_buf view = {0};
+            size_t length;
+            const char *text = pam_wiremap_text(&map, keys[index], &length);
+            if (text) {
+                pam_buf_append_str(&view, "Some(");
+                pam_buf_debug_str(&view, text, length);
+                pam_buf_push(&view, ')');
+            } else {
+                pam_buf_append_str(&view, "None");
+            }
+            int64_t integer;
+            if (pam_wiremap_integer(&map, keys[index], &integer)) pam_buf_printf(&view, "/Some(%lld)", (long long)integer);
+            else pam_buf_append_str(&view, "/None");
+            bool boolean;
+            if (pam_wiremap_boolean(&map, keys[index], &boolean))
+                pam_buf_printf(&view, "/Some(%s)", boolean ? "true" : "false");
+            else pam_buf_append_str(&view, "/None");
+            printf(" %s=%.*s", keys[index], (int)view.length, (const char *)view.data);
+            pam_buf_free(&view);
+        }
+        printf("\n");
+        pam_buf_free(&encoded);
+        pam_wiremap_free(&map);
+    }
+    pam_buf_free(&bytes);
+    return 0;
+}
+
+static void outcome(char *error, const char *text) {
+    if (error) {
+        printf("err %s\n", error);
+        free(error);
+    } else {
+        printf("ok %s\n", text ? text : "");
+    }
+}
+
+static char **hex_arguments(const char *line, size_t *count) {
+    char **list = NULL;
+    *count = 0;
+    char *copy = pam_strdup(line);
+    for (char *part = strtok(copy, " "); part; part = strtok(NULL, " ")) {
+        pam_buf bytes = {0};
+        unhex(part, &bytes);
+        list = pam_xrealloc(list, (*count + 2) * sizeof *list);
+        list[(*count)++] = pam_strndup((const char *)bytes.data, bytes.length);
+        list[*count] = NULL;
+        pam_buf_free(&bytes);
+    }
+    free(copy);
+    if (!list) list = pam_xcalloc(1, sizeof *list);
+    return list;
+}
+
+static int command(const char *name, int argc, char **argv) {
+    pam_buf bytes = {0};
+    for (char *line; (line = read_line()); free(line), fflush(stdout)) {
+        if (!strcmp(name, "versions")) {
+            char *space = strchr(line, ' ');
+            *space = 0;
+            printf("%d\n", pam_compare_versions(line, space + 1));
+        } else if (!strcmp(name, "feed")) {
+            unhex(line, &bytes);
+            pam_signed_release feed = {0};
+            char *error = pam_signed_release_parse(bytes.data, bytes.length, &feed);
+            if (error) {
+                char *message = pam_format("parse %s", error);
+                free(error);
+                outcome(message, NULL);
+                continue;
+            }
+            outcome(pam_verify_signed_feed(&feed, argv[0]), NULL);
+            pam_signed_release_free(&feed);
+        } else if (!strcmp(name, "freshness")) {
+            char *space = strchr(line, ' ');
+            *space = 0;
+            const char *watermark = strcmp(space + 1, "-") ? space + 1 : NULL;
+            unhex(line, &bytes);
+            pam_release release;
+            char *error = pam_release_parse(bytes.data, bytes.length, &release);
+            if (error) {
+                fprintf(stderr, "freshness: %s\n", error);
+                return 1;
+            }
+            error = pam_check_feed_freshness(&release, strtoull(argv[0], NULL, 10), watermark);
+            pam_release_free(&release);
+            if (error) printf("err %s | ", error);
+            else printf("ok  | ");
+            free(error);
+            pam_buf seen = {0};
+            if (watermark && pam_read_file(watermark, SIZE_MAX, &seen) == 0) print_hex(seen.data, seen.length);
+            else printf("-");
+            printf("\n");
+            pam_buf_free(&seen);
+        } else if (!strcmp(name, "extract")) {
+            char *space = strchr(line, ' ');
+            *space = 0;
+            pam_mkdir_all(space + 1, 0777);
+            outcome(pam_extract_tar_gz(line, space + 1), NULL);
+        } else if (!strcmp(name, "pam-extract")) {
+            char *destination = strchr(line, ' ');
+            *destination++ = 0;
+            char *root = strchr(destination, ' ');
+            *root++ = 0;
+            pam_mkdir_all(destination, 0777);
+            outcome(pam_extract_pam_archive(line, destination, root), NULL);
+        } else if (!strcmp(name, "bundle")) {
+            pam_bundle_manifest manifest;
+            char *error = pam_bundle_verify(line, &manifest);
+            if (error) {
+                outcome(error, NULL);
+                continue;
+            }
+            char *text = pam_format("%s %s %s %s %s %s %zu", manifest.identifier, manifest.version, manifest.project,
+                                    manifest.entry, manifest.launcher, manifest.php_binary, manifest.file_count);
+            outcome(NULL, text);
+            free(text);
+            pam_bundle_manifest_free(&manifest);
+        } else if (!strcmp(name, "apply-options") || !strcmp(name, "apply")) {
+            size_t count;
+            char **arguments = hex_arguments(line, &count);
+            pam_apply_options options;
+            char *error = pam_apply_options_parse(arguments, count, &options);
+            if (!strcmp(name, "apply")) {
+                if (!error) error = pam_apply(&options);
+                outcome(error, NULL);
+            } else if (error) {
+                outcome(error, NULL);
+            } else {
+                pam_buf text = {0};
+                pam_buf_printf(&text, "%u %s %s %s ", options.parent_pid, options.bundle, options.archive,
+                               options.sha256);
+                if (options.launcher) {
+                    pam_buf_append_str(&text, "Some(");
+                    pam_buf_debug_str(&text, options.launcher, strlen(options.launcher));
+                    pam_buf_push(&text, ')');
+                } else {
+                    pam_buf_append_str(&text, "None");
+                }
+                char *shown = pam_buf_take_string(&text);
+                outcome(NULL, shown);
+                free(shown);
+            }
+            pam_apply_options_free(&options);
+            pam_string_list_free(arguments);
+        } else if (!strcmp(name, "authorize")) {
+            char *parts[4];
+            char *at = line;
+            for (int index = 0; index < 4; index++) {
+                parts[index] = at;
+                at = strchr(at, ' ');
+                if (at) *at++ = 0;
+            }
+            const char *pins[1] = {parts[0]};
+            unhex(parts[3], &bytes);
+            pam_target target;
+            pam_target_current(&target);
+            pam_authorization authorization;
+            char *error = strcmp(parts[0], "-")
+                              ? pam_authorize_manifest(bytes.data, bytes.length, pins, 1, parts[1], target,
+                                                       strcmp(parts[2], "-") ? strtoll(parts[2], NULL, 10) : -1,
+                                                       &authorization)
+                              : pam_authorize_manifest(bytes.data, bytes.length, pam_signing_identities,
+                                                       pam_signing_identity_count, parts[1], target,
+                                                       strcmp(parts[2], "-") ? strtoll(parts[2], NULL, 10) : -1,
+                                                       &authorization);
+            if (error) {
+                outcome(error, NULL);
+            } else {
+                char *text = pam_format("%s %llu", authorization.sha256, (unsigned long long)authorization.bytes);
+                outcome(NULL, text);
+                free(text);
+            }
+        } else if (!strcmp(name, "sign")) {
+            /* test tooling: "<seed hex> <payload hex>" -> "<public key> <signature>" */
+            char *space = strchr(line, ' ');
+            *space = 0;
+            pam_buf seed = {0};
+            unhex(line, &seed);
+            unhex(space + 1, &bytes);
+            uint8_t secret[64], public_key[32], signature[64];
+            pam_ed25519_key_pair(seed.data, secret, public_key);
+            pam_ed25519_sign(signature, secret, bytes.data, bytes.length);
+            print_hex(public_key, 32);
+            printf(" ");
+            print_hex(signature, 64);
+            printf("\n");
+            pam_buf_free(&seed);
+        } else if (!strcmp(name, "release-tag")) {
+            printf("%s\n", pam_valid_release(line) ? "true" : "false");
+        } else if (!strcmp(name, "set-default")) {
+            char *mime = strchr(line, ' ');
+            *mime++ = 0;
+            char *handler = strchr(mime, ' ');
+            *handler++ = 0;
+            unhex(line, &bytes);
+            char *contents = pam_strndup((const char *)bytes.data, bytes.length);
+            char *value = NULL;
+            if (strcmp(handler, "-")) {
+                unhex(handler, &bytes);
+                value = pam_strndup((const char *)bytes.data, bytes.length);
+            }
+            char *result = pam_dev_set_default(contents, mime, value);
+            print_hex((const uint8_t *)result, strlen(result));
+            printf("\n");
+            free(result);
+            free(value);
+            free(contents);
+        } else if (!strcmp(name, "exec-arg")) {
+            unhex(line, &bytes);
+            char *value = pam_strndup((const char *)bytes.data, bytes.length);
+            char *result = pam_dev_desktop_exec_arg(value);
+            print_hex((const uint8_t *)result, strlen(result));
+            printf("\n");
+            free(result);
+            free(value);
+        } else {
+            fprintf(stderr, "unknown command %s\n", name);
+            return 64;
+        }
+    }
+    (void)argc;
+    pam_buf_free(&bytes);
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc < 2) {
+        fprintf(stderr, "usage: recorder <command> ...\n");
+        return 64;
+    }
+    if (!strcmp(argv[1], "trace")) return trace(argc - 2, argv + 2);
+    if (!strcmp(argv[1], "json")) return json(argv[2]);
+    if (!strcmp(argv[1], "floats")) return floats();
+    if (!strcmp(argv[1], "wiremap")) return wiremap();
+    return command(argv[1], argc - 2, argv + 2);
+}

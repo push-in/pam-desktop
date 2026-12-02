@@ -62,10 +62,14 @@ $(BUILD)/pam-desktop-host: src/main.c $(LIBRARY)
 $(BUILD)/%_test: tests/%_test.c tests/test.h $(LIBRARY)
 	$(CC) $(CFLAGS_ALL) -Itests $< $(LIBRARY) -o $@ $(LDFLAGS_ALL) $(LDLIBS)
 
+# The C side of the fixture recorder (rust-recorder/ is the Rust side).
+$(BUILD)/recorder: tests/recorder.c $(LIBRARY)
+	$(CC) $(CFLAGS_ALL) -Itests $< $(LIBRARY) -o $@ $(LDFLAGS_ALL) $(LDLIBS)
+
 $(BUILD)/obj $(BUILD)/vendor:
 	mkdir -p $@
 
-test: $(TESTS)
+test: $(TESTS) $(BUILD)/recorder
 	@set -e; for t in $(TESTS); do echo "== $$t"; ./$$t; done
 
 asan:
