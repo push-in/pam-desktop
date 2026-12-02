@@ -48,6 +48,7 @@ pub mod testing;
 pub mod text;
 pub mod textlayout;
 pub mod toast;
+pub mod trace;
 pub mod watch;
 pub mod webview;
 pub mod window_memory;
