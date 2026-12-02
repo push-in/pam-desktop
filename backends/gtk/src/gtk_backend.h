@@ -1,0 +1,187 @@
+/* Internal declarations of the GTK backend (one section per Rust module of
+   crates/pam-desktop-gtk). */
+#ifndef PGTK_GTK_BACKEND_H
+#define PGTK_GTK_BACKEND_H
+
+#include <gtk/gtk.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "../include/backend_assumed.h"
+#include "../include/pam_desktop_gtk.h"
+
+/* ---- Rust numeric casts (`as`: saturating, NaN to 0) -------------------- */
+
+static inline int32_t pgtk_f64_to_i32(double v)
+{
+    if (v != v)
+        return 0;
+    if (v >= 2147483647.0)
+        return INT32_MAX;
+    if (v <= -2147483648.0)
+        return INT32_MIN;
+    return (int32_t)v;
+}
+static inline int32_t pgtk_f32_to_i32(float v) { return pgtk_f64_to_i32((double)v); }
+static inline int64_t pgtk_f64_to_i64(double v)
+{
+    if (v != v)
+        return 0;
+    if (v >= 9223372036854775807.0)
+        return INT64_MAX;
+    if (v <= -9223372036854775808.0)
+        return INT64_MIN;
+    return (int64_t)v;
+}
+static inline uint32_t pgtk_f64_to_u32(double v)
+{
+    if (v != v || v <= 0.0)
+        return 0;
+    if (v >= 4294967295.0)
+        return UINT32_MAX;
+    return (uint32_t)v;
+}
+static inline uint32_t pgtk_f32_to_u32(float v) { return pgtk_f64_to_u32((double)v); }
+static inline uint8_t pgtk_f64_to_u8(double v)
+{
+    if (v != v || v <= 0.0)
+        return 0;
+    if (v >= 255.0)
+        return 255;
+    return (uint8_t)v;
+}
+static inline uint8_t pgtk_f32_to_u8(float v) { return pgtk_f64_to_u8((double)v); }
+static inline uint16_t pgtk_f64_to_u16(double v)
+{
+    if (v != v || v <= 0.0)
+        return 0;
+    if (v >= 65535.0)
+        return 65535;
+    return (uint16_t)v;
+}
+/* Rust f32::clamp / f64::clamp (min <= max). */
+static inline float pgtk_clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+static inline double pgtk_clamp(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+/* Rust's `Display` of an f32/f64 (shortest round trip, no exponent):
+   10.0 -> "10", 6.5 -> "6.5". Returns `buffer`. */
+char *pgtk_fmt_f32(float value, char buffer[64]);
+char *pgtk_fmt_f64(double value, char buffer[64]);
+
+/* A copy of `text` without leading and trailing whitespace (g_free). */
+char *pgtk_trim_dup(const char *text);
+
+/* ---- fonts.rs ------------------------------------------------------------ */
+
+void pgtk_invalidate_map(PangoFontMap *map);
+/* "hintnone".."hintfull" from Fontconfig's defaults; NULL when unset. */
+const char *pgtk_default_hint_style(void);
+void pgtk_fonts_set_root(const char *root);
+/* The canonical file of an asset:// font inside `root`; NULL if refused. */
+char *pgtk_asset_path(const char *root, const char *source);
+/* The font's family ("" when not loadable) and whether the map changed. */
+char *pgtk_font_family(const char *source, bool *changed);
+/* A CSS font-family list as a Pango family list. */
+char *pgtk_font_stack(const char *list, bool *changed);
+/* A resolved Pango family list as a GTK CSS font-family list. */
+char *pgtk_css_list(const char *pango);
+
+/* ---- prof.rs ------------------------------------------------------------- */
+
+typedef struct {
+    const char *name;
+    gint64 started;
+} PgtkSpan;
+
+bool pgtk_prof_enabled(void);
+PgtkSpan pgtk_span_new(const char *name);
+void pgtk_span_drop(PgtkSpan *span);
+/* The calls since the last report, heaviest first, when they add up to
+   2 ms; NULL otherwise (g_free). */
+char *pgtk_prof_report(void);
+#define PGTK_SPAN(name)                                                          \
+    PgtkSpan pgtk_span_ __attribute__((cleanup(pgtk_span_drop))) = pgtk_span_new(name)
+
+/* ---- trim.rs --------------------------------------------------------- */
+
+void pgtk_trim_watch(GtkWidget *window);
+
+/* ---- x11.rs ---------------------------------------------------------- */
+
+bool pgtk_x11_center(GtkWindow *window);
+void pgtk_x11_set_always_on_top(GtkWindow *window, bool enabled);
+/* 1 managed, 0 not managed, -1 not X11. */
+int pgtk_x11_xsettings_managed(GdkDisplay *display);
+
+/* ---- compat.rs --------------------------------------------------------- */
+
+bool pgtk_scrolls_in_wheel_steps(GtkEventControllerScroll *controller);
+void pgtk_set_content_fit(GtkPicture *picture, pam_desktop_image_fit fit);
+GdkContentProvider *pgtk_file_list(const char *const *paths, size_t len);
+GdkRGBA pgtk_widget_color(GtkWidget *widget);
+bool pgtk_push_alpha_mask(GtkSnapshot *snapshot);
+void pgtk_append_scaled_texture(GtkSnapshot *snapshot, GdkTexture *texture, GskScalingFilter filter,
+                                const graphene_rect_t *bounds);
+bool pgtk_stroke_rounded_rect(GtkSnapshot *snapshot, const GskRoundedRect *rect, float width,
+                              const float *dash, size_t dash_len, bool round, const GdkRGBA *color);
+void pgtk_load_css(GtkCssProvider *provider, const char *css);
+bool pgtk_announce(GtkWidget *widget, const char *message, bool assertive);
+void pgtk_launch_uri(GtkWindow *parent, const char *uri);
+void pgtk_open_with(GtkWindow *parent, GFile *file);
+void pgtk_show_in_folder(GtkWindow *parent, GFile *file);
+
+typedef struct {
+    const char *message;
+    const char *detail;
+    const char *const *buttons;
+    size_t buttons_len;
+    bool has_cancel;
+    size_t cancel;
+    size_t default_button;
+} PgtkAlert;
+
+void pgtk_choose(GtkWindow *parent, const PgtkAlert *alert, pam_desktop_index_done done, void *data);
+
+typedef enum { PGTK_PICK_OPEN, PGTK_PICK_OPEN_MULTIPLE, PGTK_PICK_SAVE, PGTK_PICK_FOLDER } PgtkPick;
+
+typedef struct {
+    PgtkPick pick;
+    const char *title;
+    const char *initial_name;
+    GFile *initial_folder; /* NULL = None */
+    GtkFileFilter **filters;
+    size_t filters_len;
+} PgtkFileDialog;
+
+/* The chosen files (empty when cancelled); borrowed for the call. */
+typedef void (*PgtkFilesDone)(void *data, GFile **files, size_t len);
+void pgtk_pick_files(GtkWindow *parent, const PgtkFileDialog *config, PgtkFilesDone done, void *data);
+
+/* ---- raster.rs ---------------------------------------------------------- */
+
+#define PGTK_ROWS_KEPT_US ((gint64)1000 * 1000)
+
+typedef struct {
+    GHashTable *entries; /* GtkWidget* -> entry */
+    bool scrolled;
+    gint64 scrolled_at;
+} PgtkRowCache;
+
+bool pgtk_software_rendered(GtkWidget *widget);
+void pgtk_row_cache_init(PgtkRowCache *cache);
+void pgtk_row_cache_clear(PgtkRowCache *cache);
+bool pgtk_row_cache_active(const PgtkRowCache *cache);
+bool pgtk_row_cache_scrolled(PgtkRowCache *cache);
+/* -1 when released (or idle), else the microseconds still to wait. */
+gint64 pgtk_row_cache_release(PgtkRowCache *cache);
+bool pgtk_row_cache_snapshot_children(PgtkRowCache *cache, GtkWidget *view, GtkSnapshot *snapshot);
+void pgtk_keep_pace(GtkWidget *view);
+
+/* ---- glyphs.rs (Raster) -------------------------------------------------- */
+
+bool pgtk_raster_append(GtkWidget *widget, GtkSnapshot *snapshot, PangoLayout *layout,
+                        const GdkRGBA *color, double origin_x, double origin_y, double phase,
+                        int scale);
+void pgtk_raster_clear(void);
+
+#endif
