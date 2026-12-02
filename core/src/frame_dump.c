@@ -60,14 +60,60 @@ void pd_json_write_str(pd_string *out, pd_str text) {
     pd_string_push(out, "\"", 1);
 }
 
+/* Whether "d.ddd" × 10^exp10 parses back to `value`. */
+static bool round_trips(const char *digits, size_t n, int exp10, double value) {
+    char rebuilt[64];
+    size_t r = 0;
+    rebuilt[r++] = digits[0];
+    if (n > 1) {
+        rebuilt[r++] = '.';
+        memcpy(rebuilt + r, digits + 1, n - 1);
+        r += n - 1;
+    }
+    r += (size_t)snprintf(rebuilt + r, sizeof rebuilt - r, "e%d", exp10);
+    double back;
+    return pd_parse_f64(pd_str_make(rebuilt, r), &back) && back == value;
+}
+
+/* The n-digit neighbour one unit in the last place up or down. */
+static void neighbour(const char *digits, size_t n, int exp10, int step, char *out, int *out_exp) {
+    memcpy(out, digits, n);
+    *out_exp = exp10;
+    size_t i = n;
+    if (step > 0) {
+        while (i > 0 && out[i - 1] == '9') {
+            out[--i] = '0';
+        }
+        if (i == 0) { /* 9.99 -> 1.00e+1 */
+            out[0] = '1';
+            *out_exp = exp10 + 1;
+        } else {
+            out[i - 1]++;
+        }
+    } else {
+        while (i > 0 && out[i - 1] == '0') {
+            out[--i] = '9';
+        }
+        out[i - 1]--;
+        if (out[0] == '0') { /* 1.00 -> 9.90e-1 */
+            memmove(out, out + 1, n - 1);
+            out[n - 1] = '0';
+            *out_exp = exp10 - 1;
+        }
+    }
+}
+
 /* Shortest digits that round-trip (`digits`, no leading zeros) and the
- * decimal exponent of the first digit. */
+ * decimal exponent of the first digit, like Schubfach (zmij): among the
+ * shortest candidates inside the rounding interval, the one closest to the
+ * exact value. printf's correctly rounded candidate is the closest; when it
+ * falls outside the interval (asymmetric at powers of two, e.g. 2^-24 is
+ * 5.960464477539063e-8, not ...062) a neighbour may still be inside. */
 static size_t shortest_digits(double value, char digits[24], int *exponent) {
     char buffer[64];
     for (int precision = 1; precision <= 17; precision++) {
         snprintf(buffer, sizeof buffer, "%.*e", precision - 1, value);
-        double back;
-        /* Rebuild "d.ddde±x" with '.' whatever the locale. */
+        /* Digits and exponent, whatever the locale's decimal point. */
         size_t n = 0;
         const char *p = buffer;
         while (*p && *p != 'e' && *p != 'E') {
@@ -77,16 +123,18 @@ static size_t shortest_digits(double value, char digits[24], int *exponent) {
             p++;
         }
         int exp10 = *p ? atoi(p + 1) : 0;
-        char rebuilt[64];
-        size_t r = 0;
-        rebuilt[r++] = digits[0];
-        if (n > 1) {
-            rebuilt[r++] = '.';
-            memcpy(rebuilt + r, digits + 1, n - 1);
-            r += n - 1;
+        bool found = round_trips(digits, n, exp10, value);
+        for (int step = 1; !found && step >= -1; step -= 2) {
+            char other[24];
+            int other_exp;
+            neighbour(digits, n, exp10, step, other, &other_exp);
+            if (round_trips(other, n, other_exp, value)) {
+                memcpy(digits, other, n);
+                exp10 = other_exp;
+                found = true;
+            }
         }
-        r += (size_t)snprintf(rebuilt + r, sizeof rebuilt - r, "e%d", exp10);
-        if (pd_parse_f64(pd_str_make(rebuilt, r), &back) && back == value) {
+        if (found) {
             while (n > 1 && digits[n - 1] == '0') {
                 n--;
             }
@@ -117,7 +165,8 @@ void pd_json_write_f64(pd_string *out, double value) {
     char digits[24];
     int first;
     size_t length = shortest_digits(value, digits, &first);
-    /* ryu: value = digits × 10^k, the point after `kk` digits. */
+    /* serde_json 1.0.154 formats with zmij: value = digits × 10^k, the point
+     * after `kk` digits; scientific beyond -5..=15 with a signed exponent. */
     int k = first - (int)length + 1;
     int kk = (int)length + k;
     char buffer[64];
@@ -138,13 +187,13 @@ void pd_json_write_f64(pd_string *out, double value) {
         }
         pd_string_push(out, digits, length);
     } else if (length == 1) {
-        int n = snprintf(buffer, sizeof buffer, "%ce%d", digits[0], kk - 1);
+        int n = snprintf(buffer, sizeof buffer, "%ce%+d", digits[0], kk - 1);
         pd_string_push(out, buffer, (size_t)n);
     } else {
         pd_string_push(out, digits, 1);
         pd_string_push(out, ".", 1);
         pd_string_push(out, digits + 1, length - 1);
-        int n = snprintf(buffer, sizeof buffer, "e%d", kk - 1);
+        int n = snprintf(buffer, sizeof buffer, "e%+d", kk - 1);
         pd_string_push(out, buffer, (size_t)n);
     }
 }

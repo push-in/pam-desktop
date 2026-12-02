@@ -21,7 +21,7 @@ void pd_frame_dump_document(const struct pd_scene *scene, uint64_t window, pd_st
 /* Rewrites the dump file; errors are reported once on stderr and ignored. */
 void pd_frame_dump_write(const struct pd_scene *scene, uint64_t window);
 
-/* serde_json's formatting of a finite f64 (ryu, shortest round trip), used
+/* serde_json's formatting of a finite f64 (zmij, shortest round trip), used
  * for every float of the dump. Non-finite values are written as `null`. */
 void pd_json_write_f64(pd_string *out, double value);
 /* serde_json's string escaping, quotes included. */
