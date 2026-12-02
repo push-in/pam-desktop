@@ -92,6 +92,40 @@ pub struct GtkBackend {
 }
 
 impl GtkBackend {
+    /// Renders the content of `window` (its root and overlays, without the
+    /// window decorations) to a PNG file, in the process: the capture of
+    /// trace recordings and replays.
+    ///
+    /// # Errors
+    ///
+    /// When the window is not shown or the file cannot be written.
+    pub fn capture_window(&self, window: WindowId, path: &std::path::Path) -> Result<(), String> {
+        let entry = self
+            .windows
+            .get(&window)
+            .ok_or_else(|| format!("no window {window}"))?;
+        let widget: gtk::Widget = entry.host.clone().upcast();
+        let (width, height) = (widget.width(), widget.height());
+        if width <= 0 || height <= 0 {
+            return Err("the window is not laid out".into());
+        }
+        let paintable = gtk::WidgetPaintable::new(Some(&widget));
+        let snapshot = gtk::Snapshot::new();
+        paintable.snapshot(&snapshot, f64::from(width), f64::from(height));
+        let node = snapshot
+            .to_node()
+            .ok_or_else(|| String::from("the window painted nothing"))?;
+        let renderer = widget
+            .native()
+            .and_then(|native| native.renderer())
+            .ok_or_else(|| String::from("the window has no renderer"))?;
+        let texture = renderer.render_texture(
+            &node,
+            Some(&graphene::Rect::new(0.0, 0.0, width as f32, height as f32)),
+        );
+        texture.save_to_png(path).map_err(|error| error.to_string())
+    }
+
     #[must_use]
     pub fn new(application: gtk::Application, events: Rc<EventQueue>) -> Self {
         let shell = Shell::new(application.clone(), Rc::clone(&events));
@@ -1660,7 +1694,10 @@ pub fn run(application_id: &str, config: RuntimeConfig) -> ExitCode {
         }
     });
     let config = RefCell::new(Some(config));
-    let shared: Rc<RefCell<Option<Rc<Shared<GtkBackend>>>>> = Rc::new(RefCell::new(None));
+    let shared: Rc<RefCell<Option<Rc<dyn std::any::Any>>>> = Rc::new(RefCell::new(None));
+    let trace_path = std::env::var_os("PAM_DESKTOP_TRACE")
+        .filter(|path| !path.is_empty())
+        .map(std::path::PathBuf::from);
     let failed = Rc::new(Cell::new(false));
 
     let keep = Rc::clone(&shared);
@@ -1673,25 +1710,7 @@ pub fn run(application_id: &str, config: RuntimeConfig) -> ExitCode {
             }
             return;
         };
-        if let Some(display) = gdk::Display::default() {
-            // Without a settings daemon GTK's X11 fallback is full hinting;
-            // the fontconfig default (what Chromium and Qt use) is kept instead.
-            if crate::x11::xsettings_managed(&display) == Some(false)
-                && let (Some(style), Some(settings)) = (
-                    crate::fonts::default_hint_style(),
-                    gtk::Settings::for_display(&display).into(),
-                )
-            {
-                settings.set_gtk_xft_hintstyle(Some(style));
-            }
-            let provider = gtk::CssProvider::new();
-            crate::compat::load_css(&provider, STYLESHEET);
-            gtk::style_context_add_provider_for_display(
-                &display,
-                &provider,
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-            );
-        }
+        prepare_display();
         let events = EventQueue::new();
         *queue.borrow_mut() = Some(Rc::clone(&events));
         // Always queued, never run in place: `MainContext::invoke` calls the
@@ -1705,9 +1724,32 @@ pub fn run(application_id: &str, config: RuntimeConfig) -> ExitCode {
             });
         });
         let backend = GtkBackend::new(application.clone(), Rc::clone(&events));
+        if let Some(path) = &trace_path {
+            // A `.pdt` trace of this run (temporary harness of the C port).
+            if !crate::trace::start_recording(path, &config) {
+                failure.set(true);
+                application.quit();
+                return;
+            }
+            let traced = pam_desktop_ui::trace::backend::TracingBackend::new(backend);
+            match Runtime::new(traced, inbox, events, config) {
+                Ok(runtime) => {
+                    let installed = Shared::install(runtime);
+                    crate::trace::schedule_capture(application, &installed);
+                    *keep.borrow_mut() = Some(installed as Rc<dyn std::any::Any>);
+                    runtime::pump();
+                }
+                Err(error) => {
+                    eprintln!("pam-desktop: could not start the PHP worker: {error}");
+                    failure.set(true);
+                    application.quit();
+                }
+            }
+            return;
+        }
         match Runtime::new(backend, inbox, events, config) {
             Ok(runtime) => {
-                *keep.borrow_mut() = Some(Shared::install(runtime));
+                *keep.borrow_mut() = Some(Shared::install(runtime) as Rc<dyn std::any::Any>);
                 runtime::pump();
             }
             Err(error) => {
@@ -1720,10 +1762,35 @@ pub fn run(application_id: &str, config: RuntimeConfig) -> ExitCode {
     let status = application.run_with_args::<&str>(&[]);
     runtime::set_pump(None);
     shared.borrow_mut().take();
+    pam_desktop_ui::trace::finish();
     if failed.get() || status != glib::ExitCode::SUCCESS {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+/// The display settings of every run: the fontconfig hinting default and
+/// the focus ring stylesheet (also the replay's, for identical pixels).
+pub(crate) fn prepare_display() {
+    if let Some(display) = gdk::Display::default() {
+        // Without a settings daemon GTK's X11 fallback is full hinting;
+        // the fontconfig default (what Chromium and Qt use) is kept instead.
+        if crate::x11::xsettings_managed(&display) == Some(false)
+            && let (Some(style), Some(settings)) = (
+                crate::fonts::default_hint_style(),
+                gtk::Settings::for_display(&display).into(),
+            )
+        {
+            settings.set_gtk_xft_hintstyle(Some(style));
+        }
+        let provider = gtk::CssProvider::new();
+        crate::compat::load_css(&provider, STYLESHEET);
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
     }
 }
 
@@ -2211,7 +2278,7 @@ pub(crate) fn assert_classic_scrollbar() {
 /// Cairo all the same. There the probe is skipped. A GL setting or a GPU
 /// renderer the user chose (`GDK_DISABLE`, `GDK_DEBUG=gl-…`, `GSK_RENDERER`
 /// other than `cairo`) is kept.
-fn skip_gl_without_gpu() {
+pub(crate) fn skip_gl_without_gpu() {
     // GSK_RENDERER=cairo alone does not stop the probe.
     let chosen = std::env::var("GSK_RENDERER").is_ok_and(|renderer| renderer != "cairo")
         || std::env::var_os("GDK_DISABLE").is_some()
@@ -2237,7 +2304,7 @@ fn skip_gl_without_gpu() {
 /// waits for it to fail: about 5-13 ms per widget, a second and a half for
 /// a screen of a few hundred views. There accessibility is switched off.
 /// A `GTK_A11Y` the user set is kept.
-fn skip_a11y_without_bus() {
+pub(crate) fn skip_a11y_without_bus() {
     if std::env::var_os("GTK_A11Y").is_some() || session_bus() {
         return;
     }
