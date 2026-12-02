@@ -1,6 +1,6 @@
 {
     "name": "pushinbr/pam-desktop",
-    "description": "Build fast native Linux, macOS and Windows applications with PHP and PAM.",
+    "description": "Build native Linux, macOS and Windows applications with PHP and PAM.",
     "type": "library",
     "license": "MIT",
     "homepage": "https://github.com/push-in/pam-desktop",
