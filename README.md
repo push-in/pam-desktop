@@ -16,14 +16,18 @@ Components, state and styles in PHP; a Rust host that lays the tree out and driv
 
 [Install](#install) · [Quick example](#quick-example) · [Platforms](#platform-support) · [Features](#features) · [Docs](#docs) · [Issues](https://github.com/push-in/pam-desktop/issues)
 
+<a href="examples/slack"><img src="examples/slack/demo.gif" width="720" alt="Slack clone written in PHP with PAM Desktop, recorded live on Linux (GTK 4)"></a><br>
+<sub>The <a href="examples/slack">Slack example</a>, written only in PHP and rendered with GTK 4 on Linux. More in <a href="#examples">Examples</a>.</sub>
+
 </div>
 
 <a id="install"></a>
 ## <picture><img src=".github/assets/icons/terminal.svg" width="22" height="22" alt=""></picture> Install
 
-Create a project with the PAM CLI and run it:
+Install the PAM CLI once, then create a project and run it:
 
 ```sh
+curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh | sh
 pam init my-app --template desktop
 cd my-app && pam desktop dev
 ```
@@ -177,9 +181,12 @@ Every directory under [`examples/`](examples) is a runnable application that exe
 - [Media and web](docs/media-and-web.md)
 - [Animation and gestures](docs/animation-and-gestures.md)
 - [Modules](docs/modules.md)
+- [SSH module](docs/ssh.md)
 - [Accessibility](docs/accessibility.md)
 - [Development](docs/development.md)
 - [Architecture](docs/architecture.md)
+- [Text rendering](docs/text-rendering.md)
+- [Performance](docs/performance.md)
 - [Compatibility](docs/compatibility.md)
 - [Platforms](docs/platforms.md)
 - [First run on macOS and Windows](docs/first-run-macos-windows.md)
@@ -189,6 +196,11 @@ Every directory under [`examples/`](examples) is a runnable application that exe
 - [Examples](docs/examples.md)
 - [Repository layout](docs/repository-layout.md)
 - [Changelog](CHANGELOG.md)
+
+<a id="contributing"></a>
+## <picture><img src=".github/assets/icons/plug.svg" width="22" height="22" alt=""></picture> Contributing
+
+Bug reports, documentation fixes and first runs on macOS and Windows are welcome. Good starting points are the [good first issues](https://github.com/push-in/pam-desktop/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22); questions and ideas go to [Discussions](https://github.com/push-in/pam-desktop/discussions). If PAM Desktop is useful to you, a star helps other PHP developers find it.
 
 <a id="pam-ecosystem"></a>
 ## <picture><img src=".github/assets/icons/plug.svg" width="22" height="22" alt=""></picture> Part of the PAM ecosystem
