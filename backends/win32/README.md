@@ -132,7 +132,7 @@ unit tests and both replays, plus the `test_effects_draw` and
 | Call | What Wine does | What the backend loses under Wine |
 |---|---|---|
 | `ID2D1DeviceContext5::CreateSvgDocument` | stub, `E_NOTIMPL` | SVG images (`svg_rasterize`) fail with `image-failed` |
-| `IDWriteTextLayout::HitTestPoint` / `HitTestTextPosition` | stubs, return zeros | caret and selection geometry, `text_index_at` / `text_caret_rect` (always index 0) |
+| `IDWriteTextLayout::HitTestPoint` / `HitTestTextPosition` | stubs | caret and selection geometry, `text_index_at` / `text_caret_rect` (always index 0) |
 | `CreateEffect(CLSID_D2D1GaussianBlur)` | `D2DERR_EFFECT_IS_NOT_REGISTERED` | blur filters and backdrop blur are skipped |
 | `CreateEffect(Shadow / ColorMatrix / Composite)` + `DrawImage(effect output)` | created, draw nothing | box shadows, text shadows and color filters are not painted |
 | `IDXGISwapChain1::Present1` dirty rects | ignored, full present | none visible: the partial present path is not exercised |
