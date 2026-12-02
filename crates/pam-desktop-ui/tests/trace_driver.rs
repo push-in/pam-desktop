@@ -40,7 +40,7 @@ fn reproduces_a_live_recording() {
             .lines()
             .zip(driven.lines())
             .position(|(a, b)| a != b)
-            .map_or_else(|| live.lines().count().min(driven.lines().count()), |at| at);
+            .unwrap_or_else(|| live.lines().count().min(driven.lines().count()));
         panic!(
             "first divergence at line {}:\n  live:   {:?}\n  driven: {:?}",
             line + 1,
