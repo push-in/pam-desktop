@@ -27,3 +27,7 @@ Local changes to vendored libssh2 1.11.1 (everything else is upstream bytes).
      frees a handle without sending FXP_CLOSE.
      Why: handles of a broken subsystem or an ending session must be freed
      without the network; libssh2_sftp_shutdown() does not free handles.
+   - src/sftp.c, include/libssh2_sftp.h: libssh2_sftp_init_channel_open(),
+     whether the libssh2_sftp_init() in progress has opened its channel.
+     Why: the Rust module's 15 s subsystem timeout starts after the channel
+     open (session.rs Connection::sftp); the module starts it at that point.

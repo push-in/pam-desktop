@@ -2762,6 +2762,15 @@ sftp_close_handle(LIBSSH2_SFTP_HANDLE *handle)
 /* pam: libssh2_sftp_handle_discard
  * Frees a handle without telling the server: for a subsystem that is broken
  * or a session that is ending. */
+/* pam: whether the libssh2_sftp_init in progress has its channel open (the
+ * Rust module times only the subsystem start and the version exchange). */
+LIBSSH2_API int
+libssh2_sftp_init_channel_open(LIBSSH2_SESSION *session)
+{
+    return session->sftpInit_state != libssh2_NB_state_idle &&
+           session->sftpInit_state != libssh2_NB_state_created;
+}
+
 LIBSSH2_API void
 libssh2_sftp_handle_discard(LIBSSH2_SFTP_HANDLE *handle)
 {
