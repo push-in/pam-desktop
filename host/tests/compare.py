@@ -17,7 +17,7 @@ import subprocess
 import sys
 import tarfile
 
-RUST, C, WORK = sys.argv[1], sys.argv[2], os.path.abspath(sys.argv[3])
+RUST, C, WORK = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3])
 ONLY = set(sys.argv[4:])
 rng = random.Random(20261202)
 results = []
@@ -475,7 +475,15 @@ def archives(directory):
             handle.write(gzip.compress(raw, mtime=0))
         files.append(path)
     compressed = gzip.compress(base, mtime=0)
-    for index, raw in enumerate([compressed[:20], compressed[:-8], b"not gzip at all", b"",
+    flagged = bytearray(compressed)
+    flagged[3] |= 0x20
+    named = gzip.compress(base, mtime=0)
+    named = named[:3] + b"\x08" + named[4:10] + b"name\x00" + named[10:]
+    crc = bytearray(compressed)
+    crc[-8] ^= 0xff
+    for index, raw in enumerate([compressed[:20], compressed[:-8], b"not gzip at all", b"", b"plain", b"\x1f\x8b",
+                                 bytes(flagged), named, named[:13], bytes(crc), compressed[:-3],
+                                 compressed[:2] + b"\x07" + compressed[3:],
                                  compressed[:30] + bytes([compressed[30] ^ 0xff]) + compressed[31:],
                                  compressed + gzip.compress(b"second member")]):
         path = os.path.join(directory, f"g{index}.tar.gz")
@@ -483,6 +491,14 @@ def archives(directory):
             handle.write(raw)
         files.append(path)
     return files
+
+
+NOW = None
+
+
+def stamp(value):
+    """Times set during a run (markers, copies) differ by the clock, not by behaviour."""
+    return "now" if NOW is not None and value >= NOW else str(int(value))
 
 
 def tree(root):
@@ -496,13 +512,13 @@ def tree(root):
             status = os.lstat(path)
             relative = os.path.relpath(path, root)
             if os.path.islink(path):
-                rows.append(f"l {relative} -> {os.readlink(path)} {int(status.st_mtime)}")
+                rows.append(f"l {relative} -> {os.readlink(path)} {stamp(status.st_mtime)}")
             elif os.path.isdir(path):
                 rows.append(f"d {relative} {oct(status.st_mode & 0o7777)}")
             else:
                 with open(path, "rb") as handle:
                     digest = hashlib.sha256(handle.read()).hexdigest()[:16]
-                rows.append(f"f {relative} {oct(status.st_mode & 0o7777)} {status.st_size} {int(status.st_mtime)} {digest}")
+                rows.append(f"f {relative} {oct(status.st_mode & 0o7777)} {status.st_size} {stamp(status.st_mtime)} {digest}")
     return ";".join(rows)
 
 
@@ -555,7 +571,7 @@ def write_bundle(root, files, manifest_changes=None, extra=None, launcher="bin/a
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as handle:
             handle.write(data)
-    with open(os.path.join(root, "pam-bundle.json"), "w") as handle:
+    with open(os.path.join(root, "manifest.json"), "w") as handle:
         handle.write(manifest if isinstance(manifest, str) else json.dumps(manifest))
     return root
 
@@ -594,7 +610,7 @@ def bundle_cases(directory):
     for index, text in enumerate(["{", "[]", "", '{"schemaVersion":2}', "null"]):
         path = os.path.join(bad, str(index))
         os.makedirs(path, exist_ok=True)
-        with open(os.path.join(path, "pam-bundle.json"), "w") as handle:
+        with open(os.path.join(path, "manifest.json"), "w") as handle:
             handle.write(text)
         roots.append(path)
     roots.append(os.path.join(directory, "does-not-exist"))
@@ -675,6 +691,131 @@ def dev_link_cases():
     return lines
 
 
+def secure_interop():
+    """Secrets written by one side and read by the other (file store)."""
+    if ONLY and "secure-interop" not in ONLY:
+        return
+
+    def c(method, **fields):
+        return call(method, sorted([(k, 1, v) for k, v in fields.items()], key=lambda e: e[0]))
+
+    values = {"short": "abc", "empty": "", "inline-max": "i" * 1024, "file": "f" * 1025, "big": "é" * 20000,
+              "unicode ☃": "valor ☃"}
+    writes = [c("set", key=k, value=v) for k, v in values.items()] + [c("delete", key="short")]
+    reads = [c("get", key=k) for k in values] + [c("get", key="missing")]
+    total, passed, first = 0, 0, None
+    for writer, reader, label in [(RUST, C, "rust-wrote/c-read"), (C, RUST, "c-wrote/rust-read")]:
+        directory = f"{WORK}/interop-{label.replace('/', '-')}"
+        shutil.rmtree(directory, ignore_errors=True)
+        run(writer, ["trace", "secure-file", directory], writes)
+        own = run(writer, ["trace", "secure-file", directory], reads)
+        other = run(reader, ["trace", "secure-file", directory], reads)
+        for index, (a, b) in enumerate(zip(own, other)):
+            total += 1
+            if a == b and a.startswith("1 "):
+                passed += 1
+            elif first is None:
+                first = f"{label} case {index}: own {a[:120]} other {b[:120]}"
+    results.append(("secure-interop", passed, total, first))
+    print(f"secure-interop: {passed}/{total}" + (f"\n  first divergence {first}" if first else ""), flush=True)
+
+
+def update_bundle(root, version, identifier="dev.pam.example", tamper=False):
+    files = dict(BUNDLE_FILES)
+    files["app/version.txt"] = version.encode()
+    write_bundle(root, files, {"application": {"identifier": identifier, "name": "Example", "version": version}})
+    if tamper:
+        with open(os.path.join(root, "app/version.txt"), "ab") as handle:
+            handle.write(b"!")
+
+
+def tar_directory(source, archive, roots):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        for name in roots:
+            tar.add(os.path.join(source, name), arcname=name)
+    with open(archive, "wb") as handle:
+        handle.write(gzip.compress(buffer.getvalue(), mtime=0))
+
+
+def apply_scenarios():
+    """Staged bundles applied by each side's apply-update; outcome and trees compared."""
+    if ONLY and "apply" not in ONLY:
+        return
+    import hashlib
+    import time
+    global NOW
+    NOW = time.time() - 1
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    parent = str(dead.pid)
+    names = ["success", "launcher", "hash-mismatch", "other-app", "two-roots", "tampered", "not-gzip",
+             "recover-backup", "resume-installed", "missing-both", "symlink-bundle", "relative-bundle"]
+    total, passed, first = 0, 0, None
+    for name in names:
+        outcomes = {}
+        for side, binary in (("rust", RUST), ("c", C)):
+            base = f"{WORK}/apply/{side}/{name}"
+            shutil.rmtree(base, ignore_errors=True)
+            install = f"{base}/install"
+            stage = f"{base}/install/.pam-update-dev.pam.example-2.0.0-0000000000000000"
+            os.makedirs(stage)
+            bundle = f"{install}/Example"
+            update_bundle(bundle, "1.0.0")
+            source = f"{base}/source"
+            update_bundle(f"{source}/Example", "2.0.0", identifier="dev.pam.other" if name == "other-app" else "dev.pam.example",
+                          tamper=name == "tampered")
+            roots = ["Example"]
+            if name == "two-roots":
+                update_bundle(f"{source}/Second", "2.0.0")
+                roots.append("Second")
+            archive = f"{stage}/update.tar.gz"
+            tar_directory(source, archive, roots)
+            if name == "not-gzip":
+                with open(archive, "wb") as handle:
+                    handle.write(b"plain")
+            digest = hashlib.sha256(open(archive, "rb").read()).hexdigest()
+            if name == "hash-mismatch":
+                digest = "00" * 32
+            arguments = ["--parent", parent, "--bundle", bundle, "--archive", archive, "--sha256", digest]
+            if name == "launcher":
+                with open(f"{bundle}/bin/app", "w") as handle:
+                    handle.write("#!/bin/sh\nexit 0\n")
+                arguments += ["--launcher", "bin/does-not-exist"]
+            if name == "recover-backup":
+                os.rename(bundle, f"{install}/.Example.previous")
+                with open(f"{install}/.Example.update-transaction.json", "w") as handle:
+                    handle.write(json.dumps({"schemaVersion": 1, "archiveSha256": digest}))
+            if name == "resume-installed":
+                os.rename(bundle, f"{install}/.Example.previous")
+                update_bundle(bundle, "2.0.0")
+                with open(f"{install}/.Example.update-transaction.json", "w") as handle:
+                    handle.write(json.dumps({"schemaVersion": 1, "archiveSha256": digest}))
+            if name == "missing-both":
+                shutil.rmtree(bundle)
+                with open(f"{install}/.Example.update-transaction.json", "w") as handle:
+                    handle.write(json.dumps({"schemaVersion": 1, "archiveSha256": digest}))
+            if name == "symlink-bundle":
+                os.rename(bundle, f"{install}/Real")
+                os.symlink("Real", bundle)
+            if name == "relative-bundle":
+                arguments[3] = "install/Example"
+            shutil.rmtree(source)
+            line = " ".join(hexs(a) for a in arguments)
+            answer = run(binary, ["apply"], [line], cwd=base)[0]
+            outcomes[side] = answer.replace(base, "BASE") + " | " + tree(install).replace(
+                f"{os.path.basename(base)}", "X")
+        total += 1
+        if outcomes["rust"] == outcomes["c"]:
+            passed += 1
+        elif first is None:
+            first = f"{name}\n    rust: {outcomes['rust'][:600]}\n    c:    {outcomes['c'][:600]}"
+        print(f"  apply {name}: {'same' if outcomes['rust'] == outcomes['c'] else 'DIFF'}: {outcomes['c'][:140]}")
+    NOW = None
+    results.append(("apply", passed, total, first))
+    print(f"apply: {passed}/{total}" + (f"\n  first divergence {first}" if first else ""), flush=True)
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     compare("json:value", ["json", "value"], json_cases())
@@ -694,6 +835,8 @@ def main():
             shutil.rmtree(f"{WORK}/secure-{side}", ignore_errors=True)
         compare("secure", [], secure_trace(), rust_arguments=["trace", "secure-file", f"{WORK}/secure-rust"],
                 c_arguments=["trace", "secure-file", f"{WORK}/secure-c"])
+    secure_interop()
+    apply_scenarios()
     compare("versions", ["versions"], version_cases())
     if not ONLY or "feed" in ONLY:
         public, cases, keys = feed_cases()

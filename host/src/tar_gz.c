@@ -24,6 +24,7 @@ typedef struct stream {
     z_stream z;
     uint8_t input[64 * 1024];
     bool ended, failed;
+    bool short_file; /* under the 10 bytes flate2 reads before looking */
     char *error;
     uint64_t position; /* decompressed bytes consumed */
 } stream;
@@ -60,7 +61,17 @@ static long stream_read(stream *s, uint8_t *buffer, size_t length) {
         }
         if (rc != Z_OK && rc != Z_BUF_ERROR) {
             s->failed = true;
-            s->error = pam_strdup(rc == Z_DATA_ERROR && s->z.total_in < 10 ? "invalid gzip header" : "corrupt deflate stream");
+            /* flate2's words: its own header parser, its CRC check, and
+             * "corrupt deflate stream" for the body. */
+            const char *reason = "corrupt deflate stream";
+            const char *message = s->z.msg ? s->z.msg : "";
+            if (!strcmp(message, "incorrect header check") || !strcmp(message, "unknown compression method") ||
+                !strcmp(message, "unknown header flags set"))
+                reason = s->short_file ? "unexpected end of file" : "invalid gzip header";
+            else if (!strcmp(message, "header crc mismatch") || !strcmp(message, "incorrect data check") ||
+                     !strcmp(message, "incorrect length check"))
+                reason = "corrupt gzip stream does not have a matching checksum";
+            s->error = pam_strdup(reason);
             return -1;
         }
     }
@@ -735,6 +746,8 @@ static char *walk(const char *archive_path, const char *destination, const char 
         free(reason);
         return message;
     }
+    struct stat status;
+    a.s.short_file = fstat(a.s.fd, &status) == 0 && S_ISREG(status.st_mode) && status.st_size < 10;
     if (inflateInit2(&a.s.z, 16 + MAX_WBITS) != Z_OK) {
         close(a.s.fd);
         return pam_format("%s is unreadable: cannot start zlib", what);
