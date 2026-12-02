@@ -382,64 +382,37 @@ char *pam_verify_pam_archive(const char *archive, const pam_authorization *autho
 
 /* ---- downloads ---------------------------------------------------------------------------------- */
 
-static char *redirect_location(const char *current, const char *location) {
-    if (strstr(location, "://")) return pam_strdup(location);
-    const char *separator = strstr(current, "://");
-    if (!separator) return NULL;
-    const char *rest = separator + 3;
-    size_t authority = strcspn(rest, "/?#");
-    if (location[0] == '/' && location[1] == '/')
-        return pam_format("%.*s:%s", (int)(separator - current), current, location);
-    if (location[0] == '/')
-        return pam_format("%.*s%.*s%s", (int)(separator + 3 - current), current, (int)authority, rest, location);
-    return NULL;
+char *pam_download(pam_http_client *client, const char *url, uint64_t limit, const char *file, pam_buf *memory) {
+    pam_download_options options = {true, CONNECT_TIMEOUT_MS, STALL_TIMEOUT_MS};
+    return pam_download_with(client, url, limit, file, memory, &options);
 }
 
-char *pam_download(pam_http_client *client, const char *url, uint64_t limit, const char *file, pam_buf *memory) {
+char *pam_download_with(pam_http_client *client, const char *url, uint64_t limit, const char *file, pam_buf *memory,
+                        const pam_download_options *options) {
     if (!client) return pam_format("cannot download %s: no HTTP client (libcurl) is available", url);
-    char *current = pam_strdup(url);
+    /* windows_php::agent(): https only, at most 3 redirects, the connect
+     * and stall limits, and an error status is an error. */
     pam_http_response response = {0};
-    bool have = false;
-    for (int redirects = 0;; redirects++) {
-        if (!pam_starts_with(current, "https://")) {
-            free(current);
-            return pam_format("cannot download %s: https required", url);
-        }
-        pam_http_request request = pam_http_get(current);
-        request.connect_timeout_ms = CONNECT_TIMEOUT_MS;
-        request.read_timeout_ms = STALL_TIMEOUT_MS;
-        char *error = NULL;
-        if (client->send(client, &request, NULL, NULL, NULL, &response, &error) != 0) {
-            char *message = pam_format("cannot download %s: %s", url, error);
-            free(error);
-            free(current);
-            return message;
-        }
-        uint16_t status = response.status;
-        const char *location = pam_http_response_header(&response, "location");
-        if (status >= 300 && status < 400 && location) {
-            if (redirects == 3) {
-                pam_http_response_free(&response);
-                free(current);
-                return pam_format("cannot download %s: too many redirects", url);
-            }
-            char *next = redirect_location(current, location);
-            pam_http_response_free(&response);
-            free(current);
-            if (!next) return pam_format("cannot download %s: invalid redirect location", url);
-            current = next;
-            continue;
-        }
-        if (status < 200 || status >= 300) {
-            pam_http_response_free(&response);
-            free(current);
-            return pam_format("cannot download %s: http status: %u", url, status);
-        }
-        have = true;
-        break;
+    pam_http_request request = pam_http_get(url);
+    request.connect_timeout_ms = options->connect_timeout_ms;
+    request.read_timeout_ms = options->stall_timeout_ms;
+    request.response_timeout_ms = options->stall_timeout_ms;
+    request.follow_redirects = true;
+    request.max_redirects = 3;
+    request.https_only = options->https_only;
+    request.ureq_errors = true;
+    request.accept_any = true;
+    char *error = NULL;
+    if (client->send(client, &request, NULL, NULL, NULL, &response, &error) != 0) {
+        char *message = pam_format("cannot download %s: %s", url, error);
+        free(error);
+        return message;
     }
-    free(current);
-    (void)have;
+    if (response.status >= 400 && response.status < 600) {
+        char *message = pam_format("cannot download %s: http status: %u", url, response.status);
+        pam_http_response_free(&response);
+        return message;
+    }
     int fd = -1;
     if (file) {
         fd = open(file, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);

@@ -311,7 +311,7 @@ static void transport_failures_are_messages(void) {
     pam_http_response response;
     char *error = NULL;
     CHECK(client->send(client, &request, NULL, NULL, &never, &response, &error) != 0);
-    CHECK_STR(error, "Connection failed");
+    CHECK_STR(error, "Connection refused (os error 111)"); /* io::Error, as ureq gives it */
     free(error);
     const char *invalid[] = {"not a url", "http://exa mple.com/"};
     for (int index = 0; index < 2; index++) {

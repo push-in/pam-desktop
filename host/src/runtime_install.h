@@ -43,5 +43,12 @@ char *pam_verify_pam_archive(const char *archive, const pam_authorization *autho
 char *pam_install_pam(const char *link, char **installed);
 /* windows_php::get: GET over HTTPS (3 redirects) into memory or a file. */
 char *pam_download(pam_http_client *client, const char *url, uint64_t limit, const char *file, pam_buf *memory);
+/* The same with the agent's https rule and timeouts given (fixtures). */
+typedef struct pam_download_options {
+    bool https_only;
+    uint64_t connect_timeout_ms, stall_timeout_ms;
+} pam_download_options;
+char *pam_download_with(pam_http_client *client, const char *url, uint64_t limit, const char *file, pam_buf *memory,
+                        const pam_download_options *options);
 
 #endif

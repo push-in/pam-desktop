@@ -4,8 +4,10 @@
  * One call sends a request and returns once the response headers arrived;
  * the body is then read lazily. Any HTTP status is a success; a transport
  * failure is an error message in the words the Rust host uses ("Host not
- * found", "Connection failed", "Connection timed out", "Request timed out",
- * "Request cancelled", ...). Nothing here logs: headers carry credentials. */
+ * found", "Connection timed out", "Request timed out", "Request
+ * cancelled", an io::Error such as "Connection refused (os error 111)",
+ * or ureq's own: "too many redirects", "protocol: ..."). Nothing here
+ * logs: headers carry credentials. */
 #ifndef PAM_HTTP_H
 #define PAM_HTTP_H
 
@@ -45,7 +47,15 @@ typedef struct pam_http_request {
     uint64_t connect_timeout_ms; /* default 10 000 */
     uint64_t read_timeout_ms;    /* longest time without data; default 30 000 */
     uint64_t total_timeout_ms;   /* 0: none */
-    bool follow_redirects;       /* at most 10 */
+    bool follow_redirects;       /* at most max_redirects */
+    unsigned max_redirects;      /* 0: 10 */
+    /* ureq's agent settings the downloads use: only https, a limit on the
+     * wait for the response head, and errors as ureq::Error displays them
+     * ("io: ...", "timeout: ...") instead of the fetch module's words. */
+    bool https_only;
+    uint64_t response_timeout_ms; /* 0: none */
+    bool ureq_errors;
+    bool accept_any; /* send ureq's default Accept header (any type) */
 } pam_http_request;
 
 /* HttpRequest::get: the defaults above. */
