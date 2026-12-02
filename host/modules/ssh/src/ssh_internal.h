@@ -31,6 +31,8 @@
 #define SSH_MAX_SHELLS 8
 #define SSH_MAX_FORWARDS 16
 #define SSH_MAX_TRANSFERS 4
+#define SSH_SFTP_INIT_TIMEOUT_MS 15000 /* subsystem start and version exchange */
+#define SSH_KBDINT_ROUNDS 4      /* keyboard-interactive info requests answered */
 #define SSH_MAX_BYTES_VALUE (960 * 1024)
 #define SSH_MAX_PATH 4096
 #define SSH_MAX_ENDED 16

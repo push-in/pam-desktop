@@ -105,6 +105,8 @@ struct ssh_conn {
     bool transport_failed;
     int64_t keepalive_at;
     int keepalive_timeouts;
+    bool keepalive_pending;
+    int kbdint_rounds;       /* keyboard-interactive info requests answered */
 
     ssh_sftp *sftp;          /* current subsystem, NULL until first use */
     ssh_sftp *retired;       /* broken subsystems still holding handles */

@@ -456,6 +456,26 @@ def scenario(d, keys, port, record):
     events = pump.until(lambda e: e.get("kind") == 2)
     record("shell closed exit", [(e.get("kind"), e.get("exitCode")) for e in events if e.get("kind") == 2])
 
+    # Keepalive (session.rs: keepalive_max 3): with the server frozen, the
+    # fourth silent interval ends the session. Needs PAM_SSH_TEST_CONTAINER,
+    # the id of the throwaway container (paused and resumed by that id).
+    container = os.environ.get("PAM_SSH_TEST_CONTAINER")
+    if container:
+        status, idle = d.call("connect", connect(password=PASSWORD, keepaliveSeconds=1))
+        idle_pump = Pump(d, idle["id"])
+        time.sleep(0.5)
+        subprocess.run(["docker", "pause", container], check=True, capture_output=True)
+        started = time.time()
+        try:
+            events = idle_pump.until(lambda e: e.get("kind") in (9, 10), timeout=20)
+            took = time.time() - started
+        finally:
+            subprocess.run(["docker", "unpause", container], check=True, capture_output=True)
+        record("keepalive end", [e for e in events if e.get("kind") in (9, 10)])
+        record("keepalive seconds", round(took), strict=False)
+        record("keepalive within 3..5.5 s", 3.0 <= took <= 5.5)
+        d.call("disconnect", {"id": idle["id"]})
+
     # The end.
     record("next idle", pump.next(0.2))
     record("disconnect", d.call("disconnect", {"id": sid}))

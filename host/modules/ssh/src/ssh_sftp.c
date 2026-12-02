@@ -461,11 +461,11 @@ int ssh_sftp_acquire(ssh_conn *conn, ssh_task *task, int64_t now, ssh_sftp **out
             snprintf(err->text, sizeof(err->text), "ssh: out of memory");
             return -1;
         }
-        conn->sftp_open->deadline = now + SUBSYSTEM_TIMEOUT_MS;
+        /* the deadline starts once the channel is open (step_opens) */
     }
     ssh_open *open = conn->sftp_open;
     if (!open->done) {
-        if (now < open->deadline) {
+        if (!open->deadline || now < open->deadline) {
             task->deadline = open->deadline;
             return 0;
         }

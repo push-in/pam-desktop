@@ -20,6 +20,8 @@
 
 /* libssh2 internal: reads and handles one packet (transport.h). */
 int _libssh2_transport_read(LIBSSH2_SESSION *session);
+int _libssh2_transport_send(LIBSSH2_SESSION *session, const unsigned char *data, size_t data_len,
+                            const unsigned char *data2, size_t data2_len);
 
 /* russh's preferred host key order (negotiation.rs Preferred::DEFAULT). */
 static const char HOSTKEY_ORDER[] = "ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,"
@@ -404,8 +406,13 @@ static bool step_opens(ssh_conn *conn)
             open->sftp = libssh2_sftp_init(conn->session);
             if (!open->sftp) {
                 int rc = libssh2_session_last_errno(conn->session);
-                if (ssh_would_block(conn, rc))
+                if (ssh_would_block(conn, rc)) {
+                    /* Rust times the subsystem start and the version exchange,
+                     * not the channel open (session.rs Connection::sftp) */
+                    if (!open->deadline && libssh2_sftp_init_channel_open(conn->session))
+                        open->deadline = ssh_now_ms() + SSH_SFTP_INIT_TIMEOUT_MS;
                     return progressed;
+                }
                 char *message = NULL;
                 libssh2_session_last_error(conn->session, &message, NULL, 0);
                 if (message && strncmp(message, "Channel open failure", 20) == 0)
@@ -640,6 +647,9 @@ static void keyboard_interactive(const char *name, int name_len, const char *ins
     (void)instruction;
     (void)instruction_len;
     ssh_conn *conn = *abstract;
+    /* russh answers at most 4 info requests (session.rs authenticate); a
+     * fifth one fails the authentication, see authenticate(). */
+    conn->kbdint_rounds++;
     const char *password = conn->options.password ? conn->options.password : "";
     for (int i = 0; i < num_prompts; i++) {
         const char *answer = prompts[i].echo ? "" : password;
@@ -699,15 +709,18 @@ static int authenticate(ssh_conn *conn, int64_t deadline, ssh_err *err)
             return -1;
         }
         /* Servers that only take passwords through keyboard-interactive. */
+        conn->kbdint_rounds = 0;
         while ((rc = libssh2_userauth_keyboard_interactive_ex(conn->session, user, user_length,
                                                               keyboard_interactive)) ==
                LIBSSH2_ERROR_EAGAIN) {
+            if (conn->kbdint_rounds > SSH_KBDINT_ROUNDS)
+                break;
             if (!wait_socket(conn, deadline)) {
                 snprintf(err->text, sizeof(err->text), "timeout");
                 return -1;
             }
         }
-        if (rc == 0)
+        if (rc == 0 && conn->kbdint_rounds <= SSH_KBDINT_ROUNDS)
             return 0;
     }
     snprintf(err->text, sizeof(err->text), "auth-failed");
@@ -893,6 +906,31 @@ typedef struct poll_set {
     size_t count, capacity;
 } poll_set;
 
+/* russh's keepalive (client::Config keepalive_interval, keepalive_max: 3):
+ * the timer restarts whenever data arrives or it fires; each firing without
+ * data in between counts, the fourth one ends the session, the others send
+ * keepalive@openssh.com with want-reply. Sent through the transport directly:
+ * libssh2_keepalive_send rounds to whole seconds and passes a stack buffer, so
+ * a keepalive it left half-sent could never be resumed. Ours lives in static
+ * storage and is retried until it is out. */
+static const unsigned char KEEPALIVE_PACKET[] =
+    "\x50\x00\x00\x00\x15keepalive@openssh.com\x01";
+
+static void keepalive_flush(ssh_conn *conn)
+{
+    if (!conn->keepalive_pending)
+        return;
+    int rc = _libssh2_transport_send(conn->session, KEEPALIVE_PACKET,
+                                     sizeof(KEEPALIVE_PACKET) - 1, NULL, 0);
+    if (rc == 0) {
+        conn->keepalive_pending = false;
+    } else if (!ssh_would_block(conn, rc)) {
+        conn->keepalive_pending = false;
+        if (ssh_transport_error(rc))
+            conn->transport_failed = true;
+    }
+}
+
 static bool keepalive(ssh_conn *conn, int64_t now)
 {
     if (conn->options.keepalive_s <= 0)
@@ -903,23 +941,20 @@ static bool keepalive(ssh_conn *conn, int64_t now)
         conn->keepalive_timeouts = 0;
         conn->keepalive_at = now + interval;
     }
-    if (now < conn->keepalive_at)
-        return true;
-    conn->keepalive_timeouts++;
-    if (conn->keepalive_timeouts > 3)
-        return false;
-    int next = 0;
-    int rc = libssh2_keepalive_send(conn->session, &next);
-    if (rc < 0 && !ssh_would_block(conn, rc) && ssh_transport_error(rc))
-        conn->transport_failed = true;
-    conn->keepalive_at = now + interval;
+    if (now >= conn->keepalive_at) {
+        conn->keepalive_timeouts++;
+        if (conn->keepalive_timeouts > 3)
+            return false;
+        conn->keepalive_pending = true;
+        conn->keepalive_at = now + interval;
+    }
+    keepalive_flush(conn);
     return true;
 }
 
 static ssh_outcome supervise(ssh_conn *conn, const char **message)
 {
     poll_set set = {0};
-    libssh2_keepalive_config(conn->session, 1, 2);
     conn->keepalive_at = ssh_now_ms() + conn->options.keepalive_s * 1000;
     ssh_outcome outcome = SSH_OUTCOME_NONE;
     for (;;) {
