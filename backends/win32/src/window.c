@@ -12,18 +12,7 @@
 
 static w32_window *find_window(w32_app *app, window_id window) { return scene_window(&app->scene, window); }
 
-void window_damage(w32_window *w, const rect *region)
-{
-    if (w->dirty.kind == DAMAGE_ALL || !region) {
-        w->dirty.kind = DAMAGE_ALL;
-    } else if (w->dirty.kind == DAMAGE_CLEAN) {
-        w->dirty.kind = DAMAGE_REGION;
-        w->dirty.region = *region;
-    } else {
-        w->dirty.region = rect_union(w->dirty.region, *region);
-    }
-    InvalidateRect(w->hwnd, NULL, FALSE);
-}
+/* WindowEntry::damage: scene.c window_damage. */
 
 static DWORD window_style(bool resizable)
 {

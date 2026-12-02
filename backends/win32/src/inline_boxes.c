@@ -162,7 +162,7 @@ typedef struct edge {
 
 static HRESULT STDMETHODCALLTYPE edge_query(IDWriteInlineObject *self, REFIID riid, void **out)
 {
-    if (IsEqualGUID(riid, &IID_IUnknown) || IsEqualGUID(riid, &IID_IDWriteInlineObject)) {
+    if (IsEqualGUID(riid, &IID_IUnknown) || IsEqualGUID(riid, &PD_IID_IDWriteInlineObject)) {
         *out = self;
         IDWriteInlineObject_AddRef(self);
         return S_OK;

@@ -19,7 +19,7 @@ OUT ?= build
 
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
-	-ffp-contract=off -fno-fast-math -I../../include -Iinclude
+	-ffp-contract=off -fno-fast-math -D_USE_MATH_DEFINES -I../../include -Iinclude
 LIBS = -ld2d1 -ldwrite -ld3d11 -ldxgi -lwindowscodecs -lole32 -loleaut32 -luuid -ldwmapi \
 	-lgdi32 -luser32 -lshell32 -lshlwapi -lcomctl32 -luxtheme -lcomdlg32 -limm32
 
@@ -35,16 +35,24 @@ $(OUT)/%.o: %.c src/w32.h include/backend_assumed.h include/pam_desktop_win32.h 
 $(OUT)/libpam_desktop_win32.a: $(OBJ)
 	$(AR) rcs $@ $^
 
-$(OUT)/w32_tests.exe: tests/w32_tests.c tests/core_stub.c $(OUT)/libpam_desktop_win32.a
-	$(CC) $(CFLAGS) -DPAM_DESKTOP_NO_PIXELS -Isrc $^ -o $@ $(LIBS)
+REPLAY_CORE = replay/pdt.c replay/core_events.c
 
-$(OUT)/trace_replay.exe: replay/main.c replay/pdt.c replay/core_events.c $(OUT)/libpam_desktop_win32.a
-	$(CC) $(CFLAGS) -DPAM_DESKTOP_NO_PIXELS -Isrc -Ireplay $^ -o $@ $(LIBS)
+$(OUT)/w32_tests.exe: tests/w32_tests.c $(REPLAY_CORE) $(OUT)/libpam_desktop_win32.a
+	$(CC) $(CFLAGS) -DPAM_DESKTOP_NO_PIXELS -std=gnu11 -Wno-sign-compare -Isrc -Ireplay $^ -o $@ $(LIBS)
+
+$(OUT)/trace_replay.exe: replay/main.c replay/apply.c $(REPLAY_CORE) $(OUT)/libpam_desktop_win32.a
+	$(CC) $(CFLAGS) -DPAM_DESKTOP_NO_PIXELS -std=gnu11 -Wno-sign-compare -Isrc -Ireplay $^ -o $@ $(LIBS)
 
 test: $(OUT)/w32_tests.exe
 	$(WINE) $(OUT)/w32_tests.exe
 
-clean:
-	rm -rf $(OUT)
+# UBSan in trap mode (mingw-w64 gcc has no sanitizer runtimes, so no ASan
+# either: use llvm-mingw's -fsanitize=address on a Windows runner). Any
+# undefined behaviour stops the program with an illegal instruction.
+ubsan:
+	$(MAKE) OUT=build-ubsan CFLAGS="-O1 -g -fsanitize=undefined -fsanitize-undefined-trap-on-error -fno-sanitize-recover=all"
 
-.PHONY: all test clean
+clean:
+	rm -rf $(OUT) build-ubsan
+
+.PHONY: all test ubsan clean

@@ -1,0 +1,15 @@
+# Clicks the Increment button of counter-clicks.pdt twice, then scrolls and types.
+wait 100
+move 400 134
+down 400 134
+up 400 134
+wait 100
+move 410 136
+down 410 136
+up 410 136
+wait 100
+wheel 400 60 -120
+key 09
+char ab
+move 900 900
+wait 200

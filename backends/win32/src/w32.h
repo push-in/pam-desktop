@@ -220,7 +220,8 @@ extern const GUID PD_IID_ID2D1Factory1, PD_IID_IDWriteFactory, PD_IID_IDWriteFac
     PD_IID_IWICImagingFactory, PD_CLSID_WICImagingFactory, PD_CLSID_D2D1GaussianBlur,
     PD_CLSID_D2D1Composite, PD_CLSID_D2D1ColorMatrix, PD_CLSID_D2D1Flood, PD_CLSID_D2D1Shadow,
     PD_IID_IWICBitmapSource, PD_IID_ID2D1GeometrySink, PD_IID_IDWriteFactory3, PD_IID_IDWriteTextFormat1,
-    PD_IID_ID2D1Factory, PD_IID_ID2D1DeviceContext5, PD_GUID_WICPixelFormat32bppPBGRA;
+    PD_IID_ID2D1Factory, PD_IID_ID2D1DeviceContext5, PD_GUID_WICPixelFormat32bppPBGRA,
+    PD_IID_IDWriteFontCollection, PD_IID_IDWriteInlineObject;
 
 /* COM release helper. */
 #define RELEASE(p) do { if (p) { IUnknown_Release((IUnknown *)(p)); (p) = NULL; } } while (0)

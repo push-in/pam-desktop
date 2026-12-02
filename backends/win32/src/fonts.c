@@ -173,7 +173,7 @@ static bool load(IDWriteFactory *dwrite, const WCHAR *file, w32_asset_font *out)
         goto done;
     if (FAILED(IDWriteFactory5_CreateFontCollectionFromFontSet(factory, set, &collection1)))
         goto done;
-    if (FAILED(IDWriteFontCollection1_QueryInterface(collection1, &IID_IDWriteFontCollection, (void **)&collection)))
+    if (FAILED(IDWriteFontCollection1_QueryInterface(collection1, &PD_IID_IDWriteFontCollection, (void **)&collection)))
         goto done;
     if (IDWriteFontCollection_GetFontFamilyCount(collection) == 0)
         goto done;

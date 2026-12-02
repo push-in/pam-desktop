@@ -305,9 +305,11 @@ HRESULT surface_resize(w32_surface *surface, uint32_t width, uint32_t height)
     return S_OK;
 }
 
+/* Returns a new reference (`target.clone()`), released by the caller. */
 HRESULT surface_target(w32_surface *surface, w32_device *device, float dpi, ID2D1Bitmap1 **out)
 {
     if (surface->target) {
+        IUnknown_AddRef((IUnknown *)surface->target);
         *out = surface->target;
         return S_OK;
     }
@@ -324,6 +326,7 @@ HRESULT surface_target(w32_surface *surface, w32_device *device, float dpi, ID2D
     RELEASE(buffer);
     if (FAILED(hr))
         return hr;
+    IUnknown_AddRef((IUnknown *)surface->target);
     *out = surface->target;
     return S_OK;
 }
