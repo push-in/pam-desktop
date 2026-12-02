@@ -1,0 +1,107 @@
+// The Rust side of tests/parity.py. Not built from here: in a scratch copy of
+// the workspace (never in crates/),
+//   cp -r Cargo.toml Cargo.lock crates <scratch>/
+//   mkdir -p <scratch>/crates/ssh-parity/src
+//   cp rust_parity/Cargo.toml.in <scratch>/crates/ssh-parity/Cargo.toml
+//   cp rust_parity/lib.rs.in <scratch>/crates/ssh-parity/src/lib.rs
+//   add "crates/ssh-parity" to the members of <scratch>/Cargo.toml
+//   cat rust_parity/driver.rs.in >> <scratch>/crates/pam-desktop-host/src/modules/ssh/tests.rs
+//   cargo test --offline -p ssh-parity --no-run
+// and pass `<test binary> parity_driver --ignored --exact ssh::tests::parity_driver`
+// to parity.py. The ssh-parity crate holds only the ssh module (no GTK).
+/// Parity driver (scratch copy only): the protocol of
+/// host/modules/ssh/tests/ssh_parity_driver.c on stdin/stdout.
+#[test]
+#[ignore = "parity driver"]
+fn parity_driver() {
+    use std::io::{BufRead, Write};
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+    fn unhex(text: &str) -> Vec<u8> {
+        (0..text.len() / 2)
+            .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
+    }
+    let out = Arc::new(Mutex::new(()));
+    let print = {
+        let out = Arc::clone(&out);
+        move |line: String| {
+            let _guard = out.lock().unwrap();
+            let mut stdout = std::io::stdout().lock();
+            let _ = writeln!(stdout, "@@ {line}");
+            let _ = stdout.flush();
+        }
+    };
+    let hub = hub();
+    let mut module = Ssh::with_hub(hub);
+    let mut subscriptions = std::collections::HashMap::new();
+    let mut threads = Vec::new();
+    for line in std::io::stdin().lock().lines() {
+        let line = line.unwrap();
+        let parts: Vec<&str> = line.split(' ').collect();
+        if parts.len() < 2 {
+            continue;
+        }
+        let seq = parts[0].to_owned();
+        match parts[1] {
+            "call" => {
+                let payload = unhex(parts.get(3).copied().unwrap_or(""));
+                let (reply, receiver) = Reply::channel();
+                module.call(parts[2], &payload, reply);
+                let print = print.clone();
+                threads.push(std::thread::spawn(move || match receiver.recv() {
+                    Ok((status, bytes)) => print(format!("{seq} reply {status} {}", hex(&bytes))),
+                    Err(_) => print(format!("{seq} dropped")),
+                }));
+            }
+            "hubsub" => {
+                let channel = parts[2].to_owned();
+                let sink = print.clone();
+                let name = channel.clone();
+                match hub.subscribe(
+                    &channel,
+                    Arc::new(move |event| {
+                        if let TerminalEvent::Output(bytes) = event {
+                            sink(format!("- hubout {name} {}", hex(bytes)));
+                        }
+                    }),
+                ) {
+                    Ok(subscription) => {
+                        print(format!("{seq} hubsub 0 {}", hex(subscription.backlog())));
+                        subscriptions.insert(channel, subscription);
+                    }
+                    Err(error) => {
+                        let code = if format!("{error:?}").contains("Busy") { 2 } else { 1 };
+                        print(format!("{seq} hubsub {code} "));
+                    }
+                }
+            }
+            "hubunsub" => {
+                subscriptions.remove(parts[2]);
+                print(format!("{seq} hubunsub 1"));
+            }
+            "hubwrite" => {
+                let ok = hub.write(parts[2], &unhex(parts.get(3).copied().unwrap_or("")));
+                print(format!("{seq} hubwrite {}", i32::from(ok)));
+            }
+            "stats" => {
+                let shared = &module.shared;
+                print(format!(
+                    "{seq} stats {} {} {} {} {}",
+                    i32::from(shared.runtime.is_running()),
+                    super::lock(&shared.sessions).len(),
+                    super::lock(&shared.shells).len(),
+                    super::lock(&shared.transfers).len(),
+                    super::lock(&shared.forwards).len()
+                ));
+            }
+            _ => {}
+        }
+    }
+    subscriptions.clear();
+    drop(module);
+    for thread in threads {
+        let _ = thread.join();
+    }
+}

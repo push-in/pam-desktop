@@ -85,7 +85,10 @@ $(BUILD)/test_ssh: $(ROOT)tests/test_ssh.c $(LIB) $(STANDIN_LIB) $(VENDOR_LIB)
 $(BUILD)/ssh_parity_driver: $(ROOT)tests/ssh_parity_driver.c $(LIB) $(STANDIN_LIB) $(VENDOR_LIB)
 	$(CC) $(PAM_CFLAGS) -I$(ROOT)standin $< -o $@ $(LINK)
 
-test: $(BUILD)/test_ssh $(BUILD)/ssh_parity_driver
+$(BUILD)/argon2_helper: $(ROOT)tests/argon2_helper.c $(V)/monocypher/monocypher.c
+	$(CC) -O2 -I$(V)/monocypher $^ -o $@
+
+test: $(BUILD)/test_ssh $(BUILD)/ssh_parity_driver $(BUILD)/argon2_helper
 	$(BUILD)/test_ssh
 
 clean:
