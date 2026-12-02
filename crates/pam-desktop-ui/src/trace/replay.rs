@@ -141,14 +141,14 @@ pub fn apply<B: Backend>(backend: &mut B, line: &str) -> Result<Step> {
             let _ = backend.text_control_metrics(&r.get()?);
         }
         // Frames and wakes would only feed a runtime; a replay has none.
-        "request_frame" | "schedule_wake" => {}
+        "request_frame" | "schedule_wake" => return Ok(Step::Skipped),
         "clipboard_set_text" => {
             let text: String = r.get()?;
             backend.clipboard_set_text(&text);
         }
         // Dialogs and the clipboard read are not replayed: they would block
         // on a person (their outcome is in the trace's inputs).
-        "clipboard_text" | "show_alert" | "popup_menu" | "pick_files" => {}
+        "clipboard_text" | "show_alert" | "popup_menu" | "pick_files" => return Ok(Step::Skipped),
         "set_appearance" => backend.set_appearance(r.get()?),
         "set_menu_bar" => {
             let menu: Vec<crate::shell::MenuNode> = r.get()?;
@@ -175,7 +175,7 @@ pub fn apply<B: Backend>(backend: &mut B, line: &str) -> Result<Step> {
         }
         "begin_window_drag" => backend.begin_window_drag(r.get()?),
         // The replay decides when to quit (after its capture).
-        "quit" => {}
+        "quit" => return Ok(Step::Skipped),
         other => return Err(format!("unknown backend call {other}")),
     }
     if !r.at_end() {
