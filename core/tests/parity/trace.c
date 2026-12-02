@@ -1,10 +1,16 @@
 /* Recording backend: one line per backend call (see trace.h). */
 #include "trace.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
+/* NaN sign and payload are unspecified in Rust, so every NaN prints `nan`. */
 void pd_trace_f32(pd_string *out, float value) {
+    if (isnan(value)) {
+        pd_string_push(out, " nan", 4);
+        return;
+    }
     char buffer[16];
     int n = snprintf(buffer, sizeof buffer, " %08x", pd_f32_bits(value));
     pd_string_push(out, buffer, (size_t)n);
@@ -55,7 +61,7 @@ static void radii(pd_string *out, pam_desktop_radii r) {
     pd_trace_f32(out, r.bottom_left);
 }
 
-static void shadow(pd_string *out, const pam_desktop_shadow *s) {
+void pd_trace_shadow(pd_string *out, const pam_desktop_shadow *s) {
     pd_trace_f32(out, s->offset.x);
     pd_trace_f32(out, s->offset.y);
     pd_trace_f32(out, s->blur);
@@ -64,7 +70,7 @@ static void shadow(pd_string *out, const pam_desktop_shadow *s) {
     flag(out, s->inset);
 }
 
-static void gradient(pd_string *out, const pam_desktop_gradient *g) {
+void pd_trace_gradient(pd_string *out, const pam_desktop_gradient *g) {
     pd_trace_u64(out, (uint64_t)g->shape);
     switch (g->shape) {
     case PAM_DESKTOP_GRADIENT_LINEAR: pd_trace_f32(out, g->angle); break;
@@ -100,7 +106,7 @@ static void gradient(pd_string *out, const pam_desktop_gradient *g) {
     flag(out, g->repeating);
 }
 
-static void text_block(pd_string *out, const pam_desktop_text_block *b) {
+void pd_trace_text_block(pd_string *out, const pam_desktop_text_block *b) {
     pd_trace_u64(out, b->run_count);
     for (size_t i = 0; i < b->run_count; i++) {
         const pam_desktop_text_run *r = &b->runs[i];
@@ -226,14 +232,11 @@ static void set_frame(void *self, pam_desktop_node_id id, pam_desktop_rect frame
     end(&t->lines);
 }
 
-static void set_decoration(void *self, pam_desktop_node_id id, const pam_desktop_decoration *d) {
-    pd_trace *t = self;
-    pd_string *out = &t->lines;
-    head(t, "decoration", id);
+void pd_trace_decoration(pd_string *out, const pam_desktop_decoration *d) {
     pd_trace_color(out, d->background);
     pd_trace_u64(out, d->gradient_count);
     for (size_t i = 0; i < d->gradient_count; i++) {
-        gradient(out, &d->gradients[i]);
+        pd_trace_gradient(out, &d->gradients[i]);
     }
     radii(out, d->radii);
     for (int i = 0; i < 4; i++) {
@@ -244,13 +247,13 @@ static void set_decoration(void *self, pam_desktop_node_id id, const pam_desktop
     }
     pd_trace_u64(out, (uint64_t)d->border.style);
     if (d->border_gradient) {
-        gradient(out, d->border_gradient);
+        pd_trace_gradient(out, d->border_gradient);
     } else {
         word(out, " -");
     }
     pd_trace_u64(out, d->shadow_count);
     for (size_t i = 0; i < d->shadow_count; i++) {
-        shadow(out, &d->shadows[i]);
+        pd_trace_shadow(out, &d->shadows[i]);
     }
     flag(out, d->clip);
     pd_trace_f32(out, d->blur);
@@ -268,7 +271,7 @@ static void set_decoration(void *self, pam_desktop_node_id id, const pam_desktop
         rect(out, b->rect);
         radii(out, b->radii);
         if (b->has_shadow) {
-            shadow(out, &b->shadow);
+            pd_trace_shadow(out, &b->shadow);
         } else {
             word(out, " -");
         }
@@ -284,7 +287,13 @@ static void set_decoration(void *self, pam_desktop_node_id id, const pam_desktop
         }
     }
     flag(out, d->fill_composited);
-    end(out);
+}
+
+static void set_decoration(void *self, pam_desktop_node_id id, const pam_desktop_decoration *d) {
+    pd_trace *t = self;
+    head(t, "decoration", id);
+    pd_trace_decoration(&t->lines, d);
+    end(&t->lines);
 }
 
 static void set_layer(void *self, pam_desktop_node_id id, const pam_desktop_layer_state *layer) {
@@ -330,7 +339,7 @@ static void set_text(void *self, pam_desktop_node_id id, const pam_desktop_text_
     pd_trace *t = self;
     head(t, "text", id);
     if (text) {
-        text_block(&t->lines, &text->block);
+        pd_trace_text_block(&t->lines, &text->block);
         pd_trace_f32(&t->lines, text->insets.left);
         pd_trace_f32(&t->lines, text->insets.top);
         pd_trace_f32(&t->lines, text->insets.right);
@@ -391,13 +400,9 @@ static void tristate(pd_string *out, int8_t value) {
     }
 }
 
-static void set_accessibility(void *self, pam_desktop_node_id id, const pam_desktop_accessibility *a) {
-    pd_trace *t = self;
-    pd_string *out = &t->lines;
-    head(t, "a11y", id);
+void pd_trace_accessibility(pd_string *out, const pam_desktop_accessibility *a) {
     if (!a) {
         word(out, " -");
-        end(out);
         return;
     }
     pd_trace_u64(out, (uint64_t)a->role);
@@ -425,7 +430,13 @@ static void set_accessibility(void *self, pam_desktop_node_id id, const pam_desk
         pd_trace_str(out, a->actions[i].name.ptr, a->actions[i].name.len);
         pd_trace_str(out, a->actions[i].label.ptr, a->actions[i].label.len);
     }
-    end(out);
+}
+
+static void set_accessibility(void *self, pam_desktop_node_id id, const pam_desktop_accessibility *a) {
+    pd_trace *t = self;
+    head(t, "a11y", id);
+    pd_trace_accessibility(&t->lines, a);
+    end(&t->lines);
 }
 
 static void set_scroll_content(void *self, pam_desktop_node_id id, pam_desktop_size size) {

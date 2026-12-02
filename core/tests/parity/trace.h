@@ -37,5 +37,10 @@ void pd_trace_f32(pd_string *out, float value);
 void pd_trace_str(pd_string *out, const char *bytes, size_t len);
 void pd_trace_u64(pd_string *out, uint64_t value);
 void pd_trace_color(pd_string *out, pam_desktop_color color);
+void pd_trace_shadow(pd_string *out, const pam_desktop_shadow *shadow);
+void pd_trace_gradient(pd_string *out, const pam_desktop_gradient *gradient);
+void pd_trace_text_block(pd_string *out, const pam_desktop_text_block *block);
+void pd_trace_decoration(pd_string *out, const pam_desktop_decoration *decoration);
+void pd_trace_accessibility(pd_string *out, const pam_desktop_accessibility *accessibility);
 
 #endif
