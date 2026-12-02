@@ -53,3 +53,24 @@ void test_system_reads_the_color_scheme_whatever_its_nesting(void)
     CHECK(pgtk_scheme_is_dark(2) == 0);
     CHECK(pgtk_scheme_is_dark(0) == PAM_DESKTOP_UNSET);
 }
+
+static void check_trigger(pam_desktop_accelerator accelerator, const char *expected)
+{
+    char *trigger = pgtk_portal_trigger(&accelerator);
+    CHECK_MSG(trigger && strcmp(trigger, expected) == 0, "%s vs %s", trigger ? trigger : "(none)", expected);
+    g_free(trigger);
+}
+
+void test_hotkeys_keys_map_to_keysyms_and_portal_triggers(void)
+{
+    CHECK(pgtk_keysym("a") == 0x61);
+    CHECK(pgtk_keysym("F5") == 0xFFC2);
+    CHECK(pgtk_keysym(" ") == 0x20);
+    CHECK(pgtk_keysym("ArrowUp") == 0xFF52);
+    CHECK(pgtk_keysym("Unknown") == 0);
+    /* Accelerator::parse("Ctrl+Shift+K") and ("Super+Space") of the core. */
+    pam_desktop_accelerator control = {{.shift = true, .control = true}, pgtk_str_from("k")};
+    check_trigger(control, "CTRL+SHIFT+k");
+    pam_desktop_accelerator space = {{.meta = true}, pgtk_str_from(" ")};
+    check_trigger(space, "LOGO+space");
+}

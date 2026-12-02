@@ -423,4 +423,13 @@ bool pgtk_share_is_link(const char *text);
 pam_desktop_menu_node *pgtk_share_entries(const pam_desktop_share_request *request, bool attachments, size_t *count);
 bool pgtk_share_open(PgtkShell *shell, GtkWindow *window, PamView *host, const pam_desktop_share_request *request);
 
+/* ---- hotkeys.rs ---------------------------------------------------------- */
+
+uint32_t pgtk_keysym(const char *key);
+char *pgtk_portal_trigger(const pam_desktop_accelerator *accelerator);
+typedef struct PgtkHotkeys PgtkHotkeys;
+PgtkHotkeys *pgtk_hotkeys_new(pam_desktop_event_queue *events);
+void pgtk_hotkeys_set(PgtkHotkeys *hotkeys, const pam_desktop_shortcut *shortcuts, size_t count);
+void pgtk_hotkeys_free(PgtkHotkeys *hotkeys);
+
 #endif

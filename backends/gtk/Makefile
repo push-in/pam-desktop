@@ -8,7 +8,7 @@
 BUILD ?= build
 # The C pam_desktop_pixels of stage 2 (pixels/ at the repository root).
 PIXELS ?= ../../pixels
-PACKAGES = gtk4 gtk4-x11 pangoft2 fontconfig harfbuzz gstreamer-1.0 gstreamer-video-1.0 gio-unix-2.0
+PACKAGES = gtk4 gtk4-x11 xcb pangoft2 fontconfig harfbuzz gstreamer-1.0 gstreamer-video-1.0 gio-unix-2.0
 CC ?= cc
 CFLAGS ?= -O2 -g
 CFLAGS += -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Wno-missing-field-initializers \

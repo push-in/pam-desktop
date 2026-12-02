@@ -32,6 +32,7 @@ int pgtk_test_failures;
     X(view_translucent_fills_composite_like_skia)                  \
     X(share_the_menu_follows_what_is_shared)                       \
     X(system_reads_the_color_scheme_whatever_its_nesting)          \
+    X(hotkeys_keys_map_to_keysyms_and_portal_triggers)             \
     PGTK_MORE_TESTS(X)
 
 #define GTK_TESTS(X) PGTK_MORE_GTK_TESTS(X)
