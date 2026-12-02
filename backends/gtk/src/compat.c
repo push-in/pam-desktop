@@ -93,17 +93,17 @@ void pgtk_set_content_fit(GtkPicture *picture, pam_desktop_image_fit fit)
     gtk_picture_set_content_fit_fn set = gtk_picture_set_content_fit_get();
     if (!set) {
         G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-        gtk_picture_set_keep_aspect_ratio(picture, fit != PAM_DESKTOP_FIT_FILL);
+        gtk_picture_set_keep_aspect_ratio(picture, fit != PAM_DESKTOP_IMAGE_FIT_FILL);
         G_GNUC_END_IGNORE_DEPRECATIONS
         return;
     }
     int value;
     switch (fit) {
-    case PAM_DESKTOP_FIT_CONTAIN: value = PGTK_CONTENT_FIT_CONTAIN; break;
-    case PAM_DESKTOP_FIT_FILL: value = PGTK_CONTENT_FIT_FILL; break;
-    case PAM_DESKTOP_FIT_CENTER:
-    case PAM_DESKTOP_FIT_REPEAT: value = PGTK_CONTENT_FIT_SCALE_DOWN; break;
-    case PAM_DESKTOP_FIT_COVER:
+    case PAM_DESKTOP_IMAGE_FIT_CONTAIN: value = PGTK_CONTENT_FIT_CONTAIN; break;
+    case PAM_DESKTOP_IMAGE_FIT_FILL: value = PGTK_CONTENT_FIT_FILL; break;
+    case PAM_DESKTOP_IMAGE_FIT_CENTER:
+    case PAM_DESKTOP_IMAGE_FIT_REPEAT: value = PGTK_CONTENT_FIT_SCALE_DOWN; break;
+    case PAM_DESKTOP_IMAGE_FIT_COVER:
     default: value = PGTK_CONTENT_FIT_COVER; break;
     }
     set(picture, value);
@@ -374,7 +374,7 @@ void pgtk_show_in_folder(GtkWindow *parent, GFile *file)
 /* ---- alerts ------------------------------------------------------------- */
 
 typedef struct {
-    pam_desktop_index_done done;
+    pam_desktop_alert_done done;
     void *data;
     bool has_cancel;
     size_t cancel;
@@ -416,7 +416,7 @@ static void message_answered(GtkDialog *dialog, int response, gpointer data)
     gtk_window_destroy(GTK_WINDOW(dialog));
 }
 
-void pgtk_choose(GtkWindow *parent, const PgtkAlert *alert, pam_desktop_index_done done, void *data)
+void pgtk_choose(GtkWindow *parent, const PgtkAlert *alert, pam_desktop_alert_done done, void *data)
 {
     Choice *choice = g_new0(Choice, 1);
     choice->done = done;

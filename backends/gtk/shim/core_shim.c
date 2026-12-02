@@ -2,7 +2,8 @@
  * Stand-ins for core functions other stages own (engine font_family from
  * stage 1, i18n from stage 5h), so that the backend builds and its tests run
  * on their own. Drop this file when those land; the signatures are the ones
- * of include/backend_assumed.h. Each function mirrors its Rust original.
+ * of include/backend_assumed.h. Each function mirrors its Rust original;
+ * i18n is English only here (the core picks the language).
  */
 #include "../include/backend_assumed.h"
 
@@ -63,15 +64,15 @@ const char *pam_desktop_i18n_text(pam_desktop_text_id text)
     return (size_t)text < sizeof ENGLISH / sizeof *ENGLISH ? ENGLISH[text] : "";
 }
 
-char *pam_desktop_i18n_menu_label(const char *label, bool has_role, pam_desktop_menu_role role,
-                                  const char *app)
+char *pam_desktop_i18n_menu_label(const char *label, int8_t role_or_unset, const char *app)
 {
     bool blank = true;
     for (const char *p = label; *p; p++)
         if (!isspace((unsigned char)*p))
             blank = false;
-    if (!has_role || !blank)
+    if (role_or_unset < 0 || !blank)
         return strdup(label);
+    pam_desktop_menu_role role = (pam_desktop_menu_role)role_or_unset;
     static const pam_desktop_text_id PLAIN[] = {
         PAM_DESKTOP_TEXT_QUIT, PAM_DESKTOP_TEXT_ABOUT, PAM_DESKTOP_TEXT_SETTINGS,
         PAM_DESKTOP_TEXT_UNDO, PAM_DESKTOP_TEXT_REDO, PAM_DESKTOP_TEXT_CUT, PAM_DESKTOP_TEXT_COPY,

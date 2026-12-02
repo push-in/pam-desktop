@@ -140,7 +140,7 @@ typedef struct {
     size_t default_button;
 } PgtkAlert;
 
-void pgtk_choose(GtkWindow *parent, const PgtkAlert *alert, pam_desktop_index_done done, void *data);
+void pgtk_choose(GtkWindow *parent, const PgtkAlert *alert, pam_desktop_alert_done done, void *data);
 
 typedef enum { PGTK_PICK_OPEN, PGTK_PICK_OPEN_MULTIPLE, PGTK_PICK_SAVE, PGTK_PICK_FOLDER } PgtkPick;
 

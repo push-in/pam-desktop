@@ -2,7 +2,7 @@
 #ifndef PAM_DESKTOP_GTK_H
 #define PAM_DESKTOP_GTK_H
 
-#include "backend_assumed.h"
+#include "pam_desktop_backend.h"
 
 #ifdef __cplusplus
 extern "C" {
