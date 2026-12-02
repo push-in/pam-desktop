@@ -432,4 +432,22 @@ PgtkHotkeys *pgtk_hotkeys_new(pam_desktop_event_queue *events);
 void pgtk_hotkeys_set(PgtkHotkeys *hotkeys, const pam_desktop_shortcut *shortcuts, size_t count);
 void pgtk_hotkeys_free(PgtkHotkeys *hotkeys);
 
+/* ---- accessibility.rs ------------------------------------------------------ */
+
+void pgtk_accessibility_apply(GtkWidget *widget, const pam_desktop_accessibility *accessibility, const char *text,
+                              char **announced, bool native);
+bool pgtk_screen_reader_active(void);
+
+/* ---- printing.rs ----------------------------------------------------------- */
+
+void pgtk_print(GtkWindow *parent, const pam_desktop_print_document *document, pam_desktop_print_done done,
+                void *context);
+
+/* ---- tray.rs --------------------------------------------------------------- */
+
+typedef struct PgtkTrayHost PgtkTrayHost;
+PgtkTrayHost *pgtk_tray_new(const char *application_id, const char *title, pam_desktop_event_queue *events);
+void pgtk_tray_set(PgtkTrayHost *tray, const pam_desktop_tray_config *config);
+void pgtk_tray_free(PgtkTrayHost *tray);
+
 #endif
