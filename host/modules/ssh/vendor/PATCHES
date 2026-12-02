@@ -1,0 +1,19 @@
+Local changes to vendored libssh2 1.11.1 (everything else is upstream bytes).
+
+1. Ed25519 and Curve25519 on the mbedTLS backend (mbedTLS has neither):
+   - src/mbedtls.h: LIBSSH2_ED25519 1, libssh2_ed25519_ctx and
+     _libssh2_ed25519_free declared at the end.
+   - src/mbedtls_ed25519.c (new): ssh-ed25519 host key verification and
+     signatures, curve25519-sha256 key exchange, on Monocypher. The private
+     key file loaders refuse: the ssh module parses user keys itself and signs
+     through libssh2_userauth_publickey().
+   Why: russh (the Rust module this replaces) prefers ssh-ed25519 host keys
+   and curve25519-sha256; without it the fingerprint an application pinned
+   would change after the upgrade.
+
+2. Exit status presence:
+   - src/libssh2_priv.h: LIBSSH2_CHANNEL.exit_status_received.
+   - src/packet.c: set when an exit-status request arrives.
+   - src/channel.c, include/libssh2.h: libssh2_channel_exit_status_received().
+   Why: libssh2_channel_get_exit_status() answers 0 when no status came; the
+   module reports -1 then, as the Rust module did.

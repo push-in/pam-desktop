@@ -1794,6 +1794,15 @@ libssh2_channel_get_exit_status(LIBSSH2_CHANNEL *channel)
     return channel->exit_status;
 }
 
+/* PAM: whether the remote end sent an exit-status for this channel, so that
+ * a status of 0 can be told from none (libssh2_channel_get_exit_status
+ * answers 0 for both). */
+LIBSSH2_API int
+libssh2_channel_exit_status_received(LIBSSH2_CHANNEL *channel)
+{
+    return channel ? channel->exit_status_received : 0;
+}
+
 /*
  * libssh2_channel_get_exit_signal
  *

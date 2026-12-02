@@ -452,6 +452,8 @@ struct _LIBSSH2_CHANNEL
 
     /* channel's program exit status */
     int exit_status;
+    /* PAM: whether the remote end sent an exit-status */
+    int exit_status_received;
 
     /* channel's program exit signal (without the SIG prefix) */
     char *exit_signal;

@@ -1142,6 +1142,7 @@ libssh2_packet_add_jump_point1:
                         channelp->exit_status =
                             _libssh2_ntohu32(data + 10 +
                                              strlen("exit-status"));
+                        channelp->exit_status_received = 1;
                         _libssh2_debug((session, LIBSSH2_TRACE_CONN,
                                        "Exit status %d received for "
                                        "channel %u/%u",

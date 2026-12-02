@@ -109,7 +109,8 @@
 #else
 # define LIBSSH2_ECDSA          0
 #endif
-#define LIBSSH2_ED25519         0
+/* PAM: Ed25519 and Curve25519 come from Monocypher (mbedtls_ed25519.c). */
+#define LIBSSH2_ED25519         1
 
 #include "crypto_config.h"
 
@@ -510,5 +511,11 @@ _libssh2_dh_secret(_libssh2_dh_ctx *dhctx, _libssh2_bn *secret,
                    _libssh2_bn *f, _libssh2_bn *p);
 extern void
 _libssh2_dh_dtor(_libssh2_dh_ctx *dhctx);
+
+/* PAM: Ed25519 context of the Monocypher extension (mbedtls_ed25519.c). */
+typedef struct _libssh2_mbedtls_ed25519_ctx libssh2_ed25519_ctx;
+#define _libssh2_ed25519_free(ctx) _libssh2_mbedtls_ed25519_free(ctx)
+void
+_libssh2_mbedtls_ed25519_free(libssh2_ed25519_ctx *ctx);
 
 #endif /* LIBSSH2_MBEDTLS_H */
