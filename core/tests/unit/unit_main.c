@@ -22,6 +22,7 @@ int main(void) {
     int passed = 0, total = 0;
     total += run_all(pd_core_tests, pd_core_test_count, &passed);
     total += run_all(pd_scene_tests, pd_scene_test_count, &passed);
+    total += run_all(pd_media_tests, pd_media_test_count, &passed);
     printf("unit tests: %d/%d passed\n", passed, total);
     return passed == total ? 0 : 1;
 }
