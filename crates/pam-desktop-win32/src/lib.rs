@@ -28,6 +28,7 @@ mod scroll;
 mod share;
 mod shell;
 mod svg;
+pub mod trace;
 mod text;
 mod util;
 mod webview;

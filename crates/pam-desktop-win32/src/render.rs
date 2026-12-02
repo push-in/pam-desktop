@@ -1053,3 +1053,99 @@ pub fn snapshot_view(state: &mut State, id: NodeId) -> Option<(Vec<u8>, u32, u32
         Some((pixels, width, height))
     }
 }
+
+/// TEMPORARY (stage 9 of docs/rustless-plan.md, parity proof of the C port in
+/// backends/win32): the window as `render_window` paints it, into an
+/// offscreen bitmap instead of the swap chain, read back as premultiplied
+/// BGRA rows (top first). `backends/win32/src/render.c`
+/// `render_capture_window` does the same.
+pub fn capture_window(state: &mut State, window: WindowId) -> Option<(Vec<u8>, u32, u32)> {
+    let (width, height) = state.scene.windows.get(&window)?.pixel_size;
+    if width == 0 || height == 0 || !state.graphics.ensure_device() {
+        return None;
+    }
+    let entry = state.scene.windows.get(&window)?;
+    let dpi = entry.dpi as f32;
+    let scale = entry.scale();
+    let size = entry.size;
+    let (root, overlays) = (entry.root, entry.overlays.clone());
+    let generation = state.graphics.generation;
+    let device = state.graphics.device.as_ref()?;
+    let target = device.create_target_bitmap(width, height, dpi).ok()?;
+    let context = device.context.clone();
+    state.shadows.begin_frame(generation);
+    let theme = state.theme;
+    // SAFETY: Direct2D calls on the live device context and bitmaps.
+    unsafe {
+        context.SetTarget(&target);
+        context.SetDpi(dpi, dpi);
+        context.BeginDraw();
+        context.SetTransform(&Matrix3x2::identity());
+        context.Clear(Some(&color_f(theme.window)));
+        let mut painter = Painter {
+            scene: &mut state.scene,
+            graphics: &mut state.graphics,
+            text: &state.text,
+            images: &state.images,
+            shadows: &mut state.shadows,
+            theme,
+            scale,
+            depth: 0,
+            rects: Vec::new(),
+            wants_tick: false,
+            layers: 0,
+            blurred: false,
+            filled: None,
+            failed: None,
+        };
+        let everything = Rect::from_size(size);
+        for layer in root.iter().chain(overlays.iter()) {
+            painter.paint_view(&context, *layer, 0, Some(everything));
+        }
+        let blurred = painter.blurred;
+        let failed = painter.failed.take();
+        let drawn = context.EndDraw(None, None);
+        context.SetTarget(None::<&ID2D1Image>);
+        if blurred && let Some(device) = state.graphics.device.as_ref() {
+            device.release_backdrop();
+        }
+        if failed.is_some() || drawn.is_err() {
+            return None;
+        }
+        let properties = windows::Win32::Graphics::Direct2D::D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: windows::Win32::Graphics::Direct2D::Common::D2D1_PIXEL_FORMAT {
+                format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode:
+                    windows::Win32::Graphics::Direct2D::Common::D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: dpi,
+            dpiY: dpi,
+            bitmapOptions: windows::Win32::Graphics::Direct2D::D2D1_BITMAP_OPTIONS_CPU_READ
+                | windows::Win32::Graphics::Direct2D::D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+            colorContext: std::mem::ManuallyDrop::new(None),
+        };
+        let readable = context
+            .CreateBitmap(
+                windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U { width, height },
+                None,
+                0,
+                &properties,
+            )
+            .ok()?;
+        readable.CopyFromBitmap(None, &target, None).ok()?;
+        let mapped = readable
+            .Map(windows::Win32::Graphics::Direct2D::D2D1_MAP_OPTIONS_READ)
+            .ok()?;
+        let row = (width * 4) as usize;
+        let mut pixels = vec![0_u8; row * height as usize];
+        if !mapped.bits.is_null() && mapped.pitch as usize >= row {
+            for line in 0..height as usize {
+                let source =
+                    std::slice::from_raw_parts(mapped.bits.add(line * mapped.pitch as usize), row);
+                pixels[line * row..(line + 1) * row].copy_from_slice(source);
+            }
+        }
+        let _ = readable.Unmap();
+        Some((pixels, width, height))
+    }
+}
