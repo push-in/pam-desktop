@@ -219,7 +219,8 @@ extern const GUID PD_IID_ID2D1Factory1, PD_IID_IDWriteFactory, PD_IID_IDWriteFac
     PD_IID_IDWriteTextLayout1, PD_IID_IDWriteTextLayout4, PD_IID_IDWriteFontCollection1,
     PD_IID_IWICImagingFactory, PD_CLSID_WICImagingFactory, PD_CLSID_D2D1GaussianBlur,
     PD_CLSID_D2D1Composite, PD_CLSID_D2D1ColorMatrix, PD_CLSID_D2D1Flood, PD_CLSID_D2D1Shadow,
-    PD_IID_IWICBitmapSource, PD_IID_ID2D1GeometrySink, PD_IID_IDWriteFactory3, PD_IID_IDWriteTextFormat1;
+    PD_IID_IWICBitmapSource, PD_IID_ID2D1GeometrySink, PD_IID_IDWriteFactory3, PD_IID_IDWriteTextFormat1,
+    PD_IID_ID2D1Factory, PD_IID_ID2D1DeviceContext5, PD_GUID_WICPixelFormat32bppPBGRA;
 
 /* COM release helper. */
 #define RELEASE(p) do { if (p) { IUnknown_Release((IUnknown *)(p)); (p) = NULL; } } while (0)
@@ -741,11 +742,21 @@ typedef struct w32_pixels {
     size_t len;
 } w32_pixels;
 
+/* `Arc<[u8]>`: the core's bytes, shared by an entry and its decode jobs. */
+typedef struct w32_shared_bytes {
+    volatile LONG refs;
+    pam_desktop_bytes bytes;
+} w32_shared_bytes;
+w32_shared_bytes *shared_bytes_retain(w32_shared_bytes *shared);
+void shared_bytes_release(w32_shared_bytes *shared);
+
 typedef struct w32_image_source {
     pam_desktop_image_source_kind kind;
-    pam_desktop_bytes bytes; /* shared: see images.c (reference counted) */
-    char *path;
+    w32_shared_bytes *bytes; /* BYTES */
+    char *path;              /* FILE, UTF-8 */
 } w32_image_source;
+void image_source_copy(w32_image_source *dst, const w32_image_source *src);
+void image_source_clear(w32_image_source *source);
 
 typedef struct w32_images w32_images;
 w32_images *images_new(void);
@@ -766,6 +777,11 @@ void pixels_free(w32_pixels *pixels);
 bool svg_is_svg(const w32_image_source *source);
 bool svg_rasterize(IWICImagingFactory *factory, const uint8_t *document, size_t len, bool has_max, uint32_t max,
                    w32_pixels *out, char **error);
+/* `read`: the document bytes; `*owned` set when they were read from a file
+ * (free it). */
+bool svg_read(const w32_image_source *source, const uint8_t **data, size_t *len, uint8_t **owned, char **error);
+void svg_natural_size(const uint8_t *bytes, size_t len, float *width, float *height);
+uint32_t svg_raster_side(float longest, bool has_limit, uint32_t limit);
 
 /* ---- app.rs ------------------------------------------------------------------ */
 
