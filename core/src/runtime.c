@@ -10,7 +10,6 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <sys/stat.h>
 
 #include "pam_native_protocol.h"
 #include "pd_backend_view.h"
@@ -791,7 +790,7 @@ pd_runtime *pd_runtime_new(pam_desktop_backend backend, pd_inbox *inbox, pam_des
         char *message = NULL;
         runtime->driver = pd_driver_load(config->script, &message);
         if (runtime->driver) {
-            fprintf(stderr, "pam-desktop script: %zu steps from %s\n", pd_driver_steps(runtime->driver),
+            fprintf(stderr, "pam-desktop script: %llu steps from %s\n", (unsigned long long)pd_driver_steps(runtime->driver),
                     config->script);
             pd_timers_schedule(&runtime->timers, pd_timer_make(PD_TIMER_SCRIPT, 0), pd_runtime_now_ms(runtime) + 300);
         } else {

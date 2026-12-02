@@ -170,7 +170,7 @@ pd_driver *pd_driver_parse(pd_str json, char **error) {
             s.kind = STEP_SLEEP;
             s.ms = ms < 60000 ? ms : 60000;
         } else {
-            *error = format_error("step %zu is not one the driver knows", position + 1);
+            *error = format_error("step %llu is not one the driver knows", (unsigned long long)(position + 1));
             pd_driver_free(driver);
             pd_json_free(&value);
             return NULL;
@@ -476,7 +476,7 @@ pd_driver_action pd_driver_poll(pd_driver *driver, const pd_scene *scene, uint64
         pd_driver_fail();
         pd_string message = {0};
         char head[48];
-        snprintf(head, sizeof head, "step %zu ", driver->index + 1);
+        snprintf(head, sizeof head, "step %llu ", (unsigned long long)(driver->index + 1));
         pd_string_push(&message, head, strlen(head));
         debug_step(&message, s);
         pd_string_push(&message, ": ", 2);

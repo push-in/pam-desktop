@@ -4,18 +4,16 @@
  * `Reply`) and the persisted settings. */
 #include <errno.h>
 #include <inttypes.h>
-#include <fcntl.h>
 #include <float.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "pd_frame_dump.h"
 #include "pd_json.h"
 #include "pd_keys.h"
+#include "pd_platform.h"
 #include "runtime_internal.h"
 
 #define APPEARANCE_SYSTEM 1
@@ -106,28 +104,23 @@ static char *join_path(const char *directory, const char *name) {
     return path;
 }
 
-static bool create_dirs(const char *path) {
-    char *copy = pd_xstrndup(path, strlen(path));
-    for (char *p = copy + 1; *p; p++) {
-        if (*p == '/') {
-            *p = 0;
-            if (mkdir(copy, 0777) != 0 && errno != EEXIST) {
-                free(copy);
-                return false;
-            }
-            *p = '/';
-        }
+/* The last path separator (`/`, and `\\` on Windows), NULL when none. */
+static const char *last_separator(const char *path) {
+    const char *slash = strrchr(path, '/');
+#ifdef _WIN32
+    const char *backslash = strrchr(path, '\\');
+    if (backslash && (!slash || backslash > slash)) {
+        slash = backslash;
     }
-    bool ok = mkdir(copy, 0777) == 0 || errno == EEXIST;
-    free(copy);
-    return ok;
+#endif
+    return slash;
 }
 
 bool pd_write_atomically(const char *path, const uint8_t *bytes, size_t len) {
-    const char *slash = strrchr(path, '/');
+    const char *slash = last_separator(path);
     if (slash && slash != path) {
         char *parent = pd_xstrndup(path, (size_t)(slash - path));
-        bool ok = create_dirs(parent);
+        bool ok = pd_make_dirs(parent);
         free(parent);
         if (!ok) {
             return false;
@@ -138,40 +131,13 @@ bool pd_write_atomically(const char *path, const uint8_t *bytes, size_t len) {
     const char *dot = strrchr(base, '.');
     size_t stem = dot && dot != base ? (size_t)(dot - path) : strlen(path);
     char suffix[48];
-    snprintf(suffix, sizeof suffix, ".tmp-%ld", (long)getpid());
+    snprintf(suffix, sizeof suffix, ".tmp-%ld", pd_process_id());
     char *temporary = pd_xmalloc(stem + strlen(suffix) + 1);
     memcpy(temporary, path, stem);
     memcpy(temporary + stem, suffix, strlen(suffix) + 1);
-    int fd = open(temporary, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
-    if (fd < 0) {
-        free(temporary);
-        return false;
-    }
-    size_t written = 0;
-    while (written < len) {
-        ssize_t n = write(fd, bytes + written, len - written);
-        if (n < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            close(fd);
-            unlink(temporary);
-            free(temporary);
-            return false;
-        }
-        written += (size_t)n;
-    }
-    bool synced = fsync(fd) == 0;
-    close(fd);
-    if (!synced || rename(temporary, path) != 0) {
-        int saved = errno;
-        unlink(temporary);
-        free(temporary);
-        errno = saved;
-        return false;
-    }
+    bool ok = pd_replace_file(temporary, path, bytes, len);
     free(temporary);
-    return true;
+    return ok;
 }
 
 static char *read_file(const char *path, size_t *len) {

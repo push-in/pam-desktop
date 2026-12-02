@@ -1,6 +1,6 @@
-/* The PHP worker process and its binary channel (worker.rs). POSIX
- * implementation (Linux, macOS); the Windows one (CreateProcessW with
- * CREATE_NO_WINDOW, anonymous pipes, CreateThread) is stage 9's. */
+/* The PHP worker process and its binary channel (worker.rs). The process
+ * and its pipes go through pd_platform.h (POSIX or Windows); the reader and
+ * writer threads are pthreads (winpthreads on Windows). */
 #if !defined(_WIN32) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE 1
 #endif
@@ -244,20 +244,10 @@ void pd_worker_command_free(pd_worker_command *command) {
     memset(command, 0, sizeof *command);
 }
 
-#if defined(_WIN32)
-#error "pd_worker: the Windows implementation belongs to stage 9 (CreateProcessW, pipes, threads)"
-#else
-
 #include <errno.h>
-#include <fcntl.h>
 #include <pthread.h>
-#include <signal.h>
-#include <spawn.h>
-#include <sys/wait.h>
-#include <time.h>
-#include <unistd.h>
 
-extern char **environ;
+#include "pd_platform.h"
 
 /* ---- writer: a queue drained by its own thread (Rust's mpsc + BufWriter) ---- */
 
@@ -274,7 +264,7 @@ typedef struct pd_writer_state {
     bool closed;  /* the sender was dropped */
     bool failed;  /* a write failed: later sends are dropped */
     int refs;     /* owner + thread */
-    int fd;
+    pd_pipe fd;
 } pd_writer_state;
 
 static void writer_release(pd_writer_state *state) {
@@ -293,21 +283,6 @@ static void writer_release(pd_writer_state *state) {
     pthread_mutex_destroy(&state->lock);
     pthread_cond_destroy(&state->ready);
     free(state);
-}
-
-static bool write_all(int fd, const uint8_t *bytes, size_t len) {
-    while (len > 0) {
-        ssize_t written = write(fd, bytes, len);
-        if (written < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            return false;
-        }
-        bytes += written;
-        len -= (size_t)written;
-    }
-    return true;
 }
 
 static void *writer_main(void *argument) {
@@ -334,7 +309,7 @@ static void *writer_main(void *argument) {
             free(items);
             items = next;
         }
-        if (!write_all(state->fd, (const uint8_t *)buffer.ptr, buffer.len)) {
+        if (!pd_pipe_write_all(state->fd, buffer.ptr, buffer.len)) {
             pthread_mutex_lock(&state->lock);
             state->failed = true;
             pthread_mutex_unlock(&state->lock);
@@ -342,7 +317,7 @@ static void *writer_main(void *argument) {
         }
     }
     pd_string_free(&buffer);
-    close(state->fd);
+    pd_pipe_close(state->fd);
     writer_release(state);
     return NULL;
 }
@@ -350,22 +325,16 @@ static void *writer_main(void *argument) {
 /* ---- reader --------------------------------------------------------------------- */
 
 typedef struct pd_reader_state {
-    int fd;
+    pd_pipe fd;
     pd_worker_sink sink;
     void *context;
 } pd_reader_state;
 
 /* Fills `out` entirely: 1 done, 0 end of input or error. */
-static int read_exact(int fd, uint8_t *out, size_t len) {
+static int read_exact(pd_pipe fd, uint8_t *out, size_t len) {
     while (len > 0) {
-        ssize_t got = read(fd, out, len);
-        if (got < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            return 0;
-        }
-        if (got == 0) {
+        long got = pd_pipe_read(fd, out, len);
+        if (got <= 0) {
             return 0;
         }
         out += got;
@@ -400,7 +369,7 @@ static void *reader_main(void *argument) {
     exited.kind = PD_MESSAGE_EXITED;
     state->sink(state->context, &exited);
     /* The last call: the sink releases its context on EXITED. */
-    close(state->fd);
+    pd_pipe_close(state->fd);
     free(state);
     return NULL;
 }
@@ -408,17 +377,10 @@ static void *reader_main(void *argument) {
 /* ---- the worker ------------------------------------------------------------------ */
 
 struct pd_worker {
-    pid_t pid; /* 0: detached */
-    bool reaped;
+    pd_child *child; /* NULL: detached */
     pd_writer_state *writer; /* NULL once dropped */
     bool events_since_flush;
 };
-
-static pthread_once_t ignore_sigpipe_once = PTHREAD_ONCE_INIT;
-
-/* Rust ignores SIGPIPE at startup: a worker that died must surface as a
- * failed write, not kill the host. */
-static void ignore_sigpipe(void) { signal(SIGPIPE, SIG_IGN); }
 
 static void set_error(char *error, size_t capacity, const char *what, int code) {
     if (error && capacity) {
@@ -426,109 +388,37 @@ static void set_error(char *error, size_t capacity, const char *what, int code) 
     }
 }
 
-/* The environment of the child: the parent's, with the command's pairs
- * applied in order (`Command::env`). */
-static char **child_environment(const pd_worker_command *command) {
-    size_t base = 0;
-    while (environ && environ[base]) {
-        base++;
-    }
-    char **env = pd_xcalloc(base + command->env_count + 1, sizeof(char *));
-    size_t count = 0;
-    for (size_t i = 0; i < base; i++) {
-        env[count++] = pd_xstrndup(environ[i], strlen(environ[i]));
-    }
-    for (size_t i = 0; i < command->env_count; i++) {
-        const char *key = command->env_keys[i];
-        size_t key_len = strlen(key);
-        size_t value_len = strlen(command->env_values[i]);
-        char *pair = pd_xmalloc(key_len + value_len + 2);
-        memcpy(pair, key, key_len);
-        pair[key_len] = '=';
-        memcpy(pair + key_len + 1, command->env_values[i], value_len + 1);
-        size_t slot = count;
-        for (size_t j = 0; j < count; j++) {
-            if (strncmp(env[j], key, key_len) == 0 && env[j][key_len] == '=') {
-                slot = j;
-                break;
-            }
-        }
-        if (slot == count) {
-            env[count++] = pair;
-        } else {
-            free(env[slot]);
-            env[slot] = pair;
-        }
-    }
-    env[count] = NULL;
-    return env;
-}
-
-static void free_strings(char **strings) {
-    for (size_t i = 0; strings && strings[i]; i++) {
-        free(strings[i]);
-    }
-    free(strings);
-}
-
 pd_worker *pd_worker_spawn(const pd_worker_command *command, pd_worker_sink sink, void *context, char *error,
                            size_t error_capacity) {
-    pthread_once(&ignore_sigpipe_once, ignore_sigpipe);
-    int input[2], output[2];
-    if (pipe(input) != 0) {
-        set_error(error, error_capacity, "worker stdin", errno);
-        return NULL;
-    }
-    if (pipe(output) != 0) {
-        int code = errno;
-        close(input[0]);
-        close(input[1]);
-        set_error(error, error_capacity, "worker stdout", code);
-        return NULL;
-    }
-    fcntl(input[1], F_SETFD, FD_CLOEXEC);
-    fcntl(output[0], F_SETFD, FD_CLOEXEC);
-
-    posix_spawn_file_actions_t actions;
-    posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_adddup2(&actions, input[0], 0);
-    posix_spawn_file_actions_adddup2(&actions, output[1], 1);
-    posix_spawn_file_actions_addclose(&actions, input[0]);
-    posix_spawn_file_actions_addclose(&actions, output[1]);
-    if (command->working_directory) {
-        posix_spawn_file_actions_addchdir_np(&actions, command->working_directory);
-    }
-    char **argv = pd_xcalloc(command->argument_count + 3, sizeof(char *));
-    argv[0] = command->program;
+    const char **arguments = pd_xcalloc(command->argument_count + 1, sizeof(char *));
     for (size_t i = 0; i < command->argument_count; i++) {
-        argv[i + 1] = command->arguments[i];
+        arguments[i] = command->arguments[i];
     }
-    argv[command->argument_count + 1] = command->entry;
-    char **env = child_environment(command);
-    pid_t pid = 0;
-    /* PATH lookup with the parent's PATH, as std::process::Command. */
-    int status = strchr(command->program, '/') ? posix_spawn(&pid, command->program, &actions, NULL, argv, env)
-                                                : posix_spawnp(&pid, command->program, &actions, NULL, argv, env);
-    posix_spawn_file_actions_destroy(&actions);
-    free(argv);
-    free_strings(env);
-    close(input[0]);
-    close(output[1]);
-    if (status != 0) {
-        close(input[1]);
-        close(output[0]);
-        set_error(error, error_capacity, command->program, status);
+    arguments[command->argument_count] = command->entry;
+    pd_spawn_options options = {
+        .program = command->program,
+        .arguments = arguments,
+        .argument_count = command->argument_count + 1,
+        .env_keys = (const char *const *)command->env_keys,
+        .env_values = (const char *const *)command->env_values,
+        .env_count = command->env_count,
+        .working_directory = command->working_directory,
+    };
+    pd_pipe input = PD_PIPE_NONE, output = PD_PIPE_NONE;
+    pd_child *child = pd_child_spawn(&options, &input, &output, error, error_capacity);
+    free(arguments);
+    if (!child) {
         return NULL;
     }
 
     pd_reader_state *reader = pd_xmalloc(sizeof *reader);
-    reader->fd = output[0];
+    reader->fd = output;
     reader->sink = sink;
     reader->context = context;
     pd_writer_state *writer = pd_xcalloc(1, sizeof *writer);
     pthread_mutex_init(&writer->lock, NULL);
     pthread_cond_init(&writer->ready, NULL);
-    writer->fd = input[1];
+    writer->fd = input;
     writer->refs = 2;
 
     pthread_attr_t attributes;
@@ -543,13 +433,13 @@ pd_worker *pd_worker_spawn(const pd_worker_command *command, pd_worker_sink sink
         }
     } else {
         free(reader);
-        close(output[0]);
+        pd_pipe_close(output);
         writer->refs = 1;
     }
     pthread_attr_destroy(&attributes);
 
     pd_worker *worker = pd_xcalloc(1, sizeof *worker);
-    worker->pid = pid;
+    worker->child = child;
     worker->writer = writer;
     if (failed != 0) {
         set_error(error, error_capacity, "worker thread", failed);
@@ -574,18 +464,7 @@ static void drop_sender(pd_worker *worker) {
     writer_release(writer);
 }
 
-static bool try_wait(pd_worker *worker) {
-    if (worker->reaped) {
-        return true;
-    }
-    int status = 0;
-    pid_t done = waitpid(worker->pid, &status, WNOHANG);
-    if (done == worker->pid || (done < 0 && errno != EINTR)) {
-        worker->reaped = true;
-        return true;
-    }
-    return false;
-}
+static bool try_wait(pd_worker *worker) { return pd_child_try_wait(worker->child); }
 
 void pd_worker_free(pd_worker *worker) {
     if (!worker) {
@@ -593,21 +472,18 @@ void pd_worker_free(pd_worker *worker) {
     }
     /* Closing stdin ends the worker loop; do not leave an orphan behind. */
     drop_sender(worker);
-    if (worker->pid > 0) {
+    if (worker->child) {
         bool gone = false;
         for (int i = 0; i < 50 && !gone; i++) {
             gone = try_wait(worker);
             if (!gone) {
-                struct timespec pause = {0, 10 * 1000 * 1000};
-                nanosleep(&pause, NULL);
+                pd_sleep_ms(10);
             }
         }
         if (!gone) {
-            kill(worker->pid, SIGKILL);
-            int status = 0;
-            while (waitpid(worker->pid, &status, 0) < 0 && errno == EINTR) {
-            }
+            pd_child_kill(worker->child);
         }
+        pd_child_free(worker->child);
     }
     free(worker);
 }
@@ -642,9 +518,8 @@ static void send_message(pd_worker *worker, uint8_t *message, size_t len) {
     }
 }
 
-bool pd_worker_is_alive(pd_worker *worker) { return worker->pid <= 0 || !try_wait(worker); }
+bool pd_worker_is_alive(pd_worker *worker) { return !worker->child || !try_wait(worker); }
 
-#endif /* !_WIN32 */
 
 static void put64(uint8_t out[8], uint64_t value) {
     for (int i = 0; i < 8; i++) {
