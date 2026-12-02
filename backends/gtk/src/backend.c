@@ -2776,6 +2776,25 @@ static const char STYLESHEET[] = "\n"
                                  "    outline-offset: 2px;\n"
                                  "}\n";
 
+/* The display-wide setup of `run` (and of the trace replay). */
+void pgtk_prepare_display(void)
+{
+    GdkDisplay *display = gdk_display_get_default();
+    if (display) {
+        /* Without a settings daemon GTK's X11 fallback is full hinting; the
+           fontconfig default (what Chromium and Qt use) is kept instead. */
+        const char *style = pgtk_x11_xsettings_managed(display) == 0 ? pgtk_default_hint_style() : NULL;
+        GtkSettings *settings = gtk_settings_get_for_display(display);
+        if (style && settings)
+            g_object_set(settings, "gtk-xft-hintstyle", style, NULL);
+        GtkCssProvider *provider = gtk_css_provider_new();
+        pgtk_load_css(provider, STYLESHEET);
+        gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(provider),
+                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_unref(provider);
+    }
+}
+
 typedef struct {
     pam_desktop_runtime_config *config; /* NULL once taken */
     pam_desktop_event_queue *events;
@@ -2827,20 +2846,7 @@ static void application_activate(GApplication *application, gpointer data)
         return;
     }
     run->config = NULL;
-    GdkDisplay *display = gdk_display_get_default();
-    if (display) {
-        /* Without a settings daemon GTK's X11 fallback is full hinting; the
-           fontconfig default (what Chromium and Qt use) is kept instead. */
-        const char *style = pgtk_x11_xsettings_managed(display) == 0 ? pgtk_default_hint_style() : NULL;
-        GtkSettings *settings = gtk_settings_get_for_display(display);
-        if (style && settings)
-            g_object_set(settings, "gtk-xft-hintstyle", style, NULL);
-        GtkCssProvider *provider = gtk_css_provider_new();
-        pgtk_load_css(provider, STYLESHEET);
-        gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(provider),
-                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-        g_object_unref(provider);
-    }
+    pgtk_prepare_display();
     run->events = pam_desktop_event_queue_new();
     run->backend = pam_desktop_gtk_backend_new(GTK_APPLICATION(application), run->events);
     char error[512] = {0};
@@ -2885,4 +2891,45 @@ int pam_desktop_gtk_run(const char *application_id, pam_desktop_runtime_config *
         pam_desktop_event_queue_free(run.events);
     g_object_unref(application);
     return run.failed || status != 0 ? 1 : 0;
+}
+
+/* Renders the content of `window` (without decorations) to a PNG file, as
+   the trace harness's `GtkBackend::capture_window` does. */
+bool pam_desktop_gtk_capture_window(PgtkBackend *self, pam_desktop_window_id window, const char *path, char **error)
+{
+    WindowEntry *entry = window_of(self, window);
+    if (!entry) {
+        *error = g_strdup_printf("no window %u", window);
+        return false;
+    }
+    GtkWidget *widget = GTK_WIDGET(entry->host);
+    int width = gtk_widget_get_width(widget), height = gtk_widget_get_height(widget);
+    if (width <= 0 || height <= 0) {
+        *error = g_strdup("the window is not laid out");
+        return false;
+    }
+    GdkPaintable *paintable = gtk_widget_paintable_new(widget);
+    GtkSnapshot *snapshot = gtk_snapshot_new();
+    gdk_paintable_snapshot(paintable, GDK_SNAPSHOT(snapshot), (double)width, (double)height);
+    GskRenderNode *node = gtk_snapshot_free_to_node(snapshot);
+    g_object_unref(paintable);
+    if (!node) {
+        *error = g_strdup("the window painted nothing");
+        return false;
+    }
+    GtkNative *native = gtk_widget_get_native(widget);
+    GskRenderer *renderer = native ? gtk_native_get_renderer(native) : NULL;
+    if (!renderer) {
+        gsk_render_node_unref(node);
+        *error = g_strdup("the window has no renderer");
+        return false;
+    }
+    graphene_rect_t bounds = GRAPHENE_RECT_INIT(0.0f, 0.0f, (float)width, (float)height);
+    GdkTexture *texture = gsk_renderer_render_texture(renderer, node, &bounds);
+    gsk_render_node_unref(node);
+    bool saved = gdk_texture_save_to_png(texture, path);
+    g_object_unref(texture);
+    if (!saved)
+        *error = g_strdup_printf("could not write %s", path);
+    return saved;
 }

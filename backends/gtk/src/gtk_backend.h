@@ -479,5 +479,6 @@ float pgtk_pickable_opacity(float opacity);
 int pgtk_decode_side(int longest, int limit, bool vector);
 void pgtk_style_scrollbar(GtkScrolledWindow *scrolled, const pam_desktop_scroll_config *config);
 void pgtk_style_gutter(GtkScrolledWindow *scrolled, const pam_desktop_decoration *decoration);
+void pgtk_prepare_display(void);
 
 #endif

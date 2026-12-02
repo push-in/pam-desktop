@@ -2,6 +2,7 @@
 #   make            libpam_desktop_gtk.a
 #   make test       builds and runs the ported tests (run under xvfb-run -a,
 #                   WAYLAND_DISPLAY unset)
+#   make replay     the trace replay of the parity proof
 #   make SAN=1 ...  with ASan + UBSan
 # PKG_CONFIG_PATH may point at a sysroot of the GTK 4 -dev packages.
 
@@ -26,10 +27,12 @@ TEST_SOURCES = $(wildcard tests/*.c)
 OBJECTS = $(SOURCES:%.c=$(BUILD)/%.o)
 SHIM_OBJECTS = $(SHIM:%.c=$(BUILD)/%.o)
 TEST_OBJECTS = $(TEST_SOURCES:%.c=$(BUILD)/%.o)
+REPLAY_SOURCES = $(wildcard replay/*.c)
+REPLAY_OBJECTS = $(REPLAY_SOURCES:%.c=$(BUILD)/%.o)
 
 all: $(BUILD)/libpam_desktop_gtk.a
 
-$(BUILD)/%.o: %.c $(wildcard src/*.h include/*.h tests/*.h)
+$(BUILD)/%.o: %.c $(wildcard src/*.h include/*.h tests/*.h replay/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -43,10 +46,16 @@ $(BUILD)/pixels.o: $(PIXELS)/src/pixels.c
 $(BUILD)/pam-desktop-gtk-tests: $(TEST_OBJECTS) $(OBJECTS) $(SHIM_OBJECTS) $(BUILD)/pixels.o
 	$(CC) $(LDFLAGS) $^ -o $@ $(LDLIBS)
 
+# The C side of the trace parity proof (docs/trace-format.md).
+$(BUILD)/pam-desktop-gtk-replay: $(REPLAY_OBJECTS) $(OBJECTS) $(SHIM_OBJECTS) $(BUILD)/pixels.o
+	$(CC) $(LDFLAGS) $^ -o $@ $(LDLIBS)
+
+replay: $(BUILD)/pam-desktop-gtk-replay
+
 test: $(BUILD)/pam-desktop-gtk-tests
 	$(BUILD)/pam-desktop-gtk-tests
 
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all test clean
+.PHONY: all test replay clean
