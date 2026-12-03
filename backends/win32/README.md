@@ -123,6 +123,26 @@ python3 tools/compare_events.py c.events rust.events    # time_ms masked
    `w32_tests.exe` and the replays on Windows. The ASan runtime for mingw
    is clang only; it is not in the Wine image.
 
+## Results under Wine (2026-12-02)
+
+| Check | Result |
+|---|---|
+| `w32_tests.exe` | 85/85 checks passed |
+| `w32_tests.exe`, UBSan trap build | 85/85 checks passed |
+| Trace replays | 27/27 run without crashes, in the normal and the UBSan builds |
+| PNGs, C vs Rust | 26/27 byte-identical |
+| Event streams, C vs Rust | 22/27 identical |
+| `counter-clicks` with its input script | PNG and 21/21 events identical, in 3/3 runs |
+| Direct2D objects | all released at exit (`WINEDEBUG=trace+d2d`, factory refcount reaches 0) |
+
+The traces are the 27 that stage 3 recorded on GTK. The differences all
+come from modules that are still stubs in C:
+
+- `shell`: Rust's menu bar takes 19 px off the client area.
+- `media`: Rust reports a Media Foundation failure under Wine.
+- `webview`: Rust reports that the WebView2 runtime is missing.
+- `slack` and `vscode`: native edit controls (`input.rs`).
+
 ## What Wine does not support (measured in this image: wine-10.7, alpine 3.22)
 
 We collected these with `WINEDEBUG=fixme+all,err+all` while running the

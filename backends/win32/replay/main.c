@@ -252,7 +252,7 @@ int pam_desktop_win32_replay(const char *application_id, const char *trace, cons
     SetCursorPos(GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) - 1,
                  GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN) - 1);
     pam_desktop_event_queue *events = pam_desktop_event_queue_new();
-    if (events_out && !(events->log = fopen(events_out, "w"))) {
+    if (events_out && !(events->log = fopen(events_out, "wb"))) {
         fprintf(stderr, "pam-desktop replay: cannot write %s\n", events_out);
         return 1;
     }
