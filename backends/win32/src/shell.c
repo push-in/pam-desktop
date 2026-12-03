@@ -644,7 +644,6 @@ static void popup_task(w32_app *app, void *data)
     }
     if (!hwnd) {
         request->done(request->context, NULL);
-        popup_request_free(request);
         return;
     }
     POINT p = {sat_i32(roundf(request->position.x * scale)), sat_i32(roundf(request->position.y * scale))};
@@ -662,7 +661,6 @@ static void popup_task(w32_app *app, void *data)
     } else {
         request->done(request->context, NULL);
     }
-    popup_request_free(request);
     app_pump(app);
 }
 
@@ -948,7 +946,6 @@ static void tray_menu_task(w32_app *app, void *data)
             run_role(app, PAM_DESKTOP_MAIN_WINDOW, chosen.role);
         free(chosen.id);
     }
-    tray_menu_request_free(request);
     app_pump(app);
 }
 
@@ -1454,7 +1451,6 @@ static void notify_task(w32_app *app, void *data)
     notify_request *request = data;
     if (FAILED(show_toast(app, &request->config)))
         show_balloon(app, &request->config);
-    notify_request_free(request);
 }
 
 /* Backend::notify. */
@@ -1646,7 +1642,6 @@ static void files_task(w32_app *app, void *data)
         free(paths.data[i]);
     VEC_FREE(paths);
     free(values);
-    files_request_free(request);
     app_pump(app);
 }
 
@@ -1811,7 +1806,6 @@ static void alert_task(w32_app *app, void *data)
     }
     ptrdiff_t answer = run_alert(owner, &request->config);
     request->done(request->context, answer >= 0, answer >= 0 ? (size_t)answer : 0);
-    alert_request_free(request);
     app_pump(app);
 }
 
