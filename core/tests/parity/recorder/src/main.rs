@@ -2,6 +2,8 @@
 //! the Rust render core and prints one serialized result per case. The C
 //! driver (driver.c) prints the same format; the outputs must be identical.
 
+mod controllers;
+
 use std::fmt::Write as _;
 use std::io::{Read, Write as _};
 use std::str::SplitWhitespace;
@@ -1734,7 +1736,25 @@ fn main() {
         let line = lines[i];
         i += 1;
         let mut w = W::default();
-        if line == "scene" {
+        if line == "session" {
+            let start = i;
+            while lines[i] != "endsession" {
+                i += 1;
+            }
+            let script = &lines[start..i];
+            i += 1;
+            w.0.push_str("session\n");
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut inner = W::default();
+                controllers::session(script, &mut inner);
+                inner.0
+            }));
+            match result {
+                Ok(text) => w.0.push_str(&text),
+                Err(_) => w.0.push_str("PANIC\n"),
+            }
+            w.0.push_str("endsession\n");
+        } else if line == "scene" {
             let start = i;
             while lines[i] != "endscene" {
                 i += 1;
