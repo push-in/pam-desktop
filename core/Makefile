@@ -193,6 +193,7 @@ asan: $(BUILD)/unit_tests_san $(BUILD)/runtime_tests_san $(BUILD)/parity_driver_
 	$(RUN_SAN) $(BUILD)/unit_tests_san
 	$(RUN_SAN) $(BUILD)/text_unit_san
 	$(RUN_SAN) $(BUILD)/terminal_unit_san
+	python3 tests/terminal/tools/gen_streams.py
 	$(RUN_SAN) $(BUILD)/terminal_driver_san tests/terminal/cases/*.case tests/terminal/deviations/*.case > /dev/null
 	$(RUN_SAN) $(BUILD)/terminal_fuzz_san 1 20000
 	@for script in $(TERMINAL_SCRIPTS); do \
