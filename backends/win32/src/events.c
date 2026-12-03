@@ -1,5 +1,6 @@
 /* events.rs: keyboard state and key names (W3C `KeyboardEvent.key`). */
 #include "w32.h"
+#include "upper_table.h"
 
 static bool is_down(int key) { return GetKeyState(key) < 0; }
 
@@ -166,6 +167,81 @@ bool events_virtual_key(const char *name, uint16_t *out)
     return true;
 }
 
+
+/* The first code point of UTF-8 text (U+FFFD when malformed). */
+static uint32_t utf8_decode(const char *text, size_t len)
+{
+    const unsigned char *s = (const unsigned char *)text;
+    if (!len)
+        return 0xFFFD;
+    size_t n = s[0] < 0x80 ? 1 : s[0] >= 0xF0 ? 4 : s[0] >= 0xE0 ? 3 : s[0] >= 0xC0 ? 2 : 0;
+    if (!n || n > len)
+        return 0xFFFD;
+    uint32_t cp = n == 1 ? s[0] : (uint32_t)(s[0] & (0x7F >> n));
+    for (size_t i = 1; i < n; i++)
+        cp = (cp << 6) | (s[i] & 0x3F);
+    return cp;
+}
+
+static size_t utf8_encode(uint32_t cp, char *out)
+{
+    if (cp < 0x80) {
+        out[0] = (char)cp;
+        return 1;
+    }
+    if (cp < 0x800) {
+        out[0] = (char)(0xC0 | (cp >> 6));
+        out[1] = (char)(0x80 | (cp & 0x3F));
+        return 2;
+    }
+    if (cp < 0x10000) {
+        out[0] = (char)(0xE0 | (cp >> 12));
+        out[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[2] = (char)(0x80 | (cp & 0x3F));
+        return 3;
+    }
+    out[0] = (char)(0xF0 | (cp >> 18));
+    out[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+    out[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+    out[3] = (char)(0x80 | (cp & 0x3F));
+    return 4;
+}
+
+/* `char::to_uppercase`: up to three code points in `out`, their count returned. */
+size_t upper_char(uint32_t cp, uint32_t out[3])
+{
+    size_t lo = 0, hi = sizeof UPPER_MULTI / sizeof *UPPER_MULTI;
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        if (UPPER_MULTI[mid].from == cp) {
+            size_t n = 0;
+            while (n < 3 && UPPER_MULTI[mid].to[n])
+                out[n] = UPPER_MULTI[mid].to[n], n++;
+            return n;
+        }
+        if (UPPER_MULTI[mid].from < cp)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    lo = 0;
+    hi = sizeof UPPER_RUNS / sizeof *UPPER_RUNS;
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        const upper_run *run = &UPPER_RUNS[mid];
+        if (cp < run->first)
+            hi = mid;
+        else if (cp > run->last)
+            lo = mid + 1;
+        else {
+            out[0] = (cp - run->first) % run->stride ? cp : (uint32_t)((int64_t)cp + run->delta);
+            return 1;
+        }
+    }
+    out[0] = cp;
+    return 1;
+}
+
 char *events_accelerator_label(const pam_desktop_accelerator *accelerator)
 {
     w32_str label = {0};
@@ -195,15 +271,14 @@ char *events_accelerator_label(const pam_desktop_accelerator *accelerator)
         str_cat(&label, "Del");
     else if (utf16_len(key, accelerator->key.len) == 1 ||
              (utf16_len(key, accelerator->key.len) == 2 && (unsigned char)key[0] >= 0xF0)) {
-        /* One character: upper-cased. ASCII exactly as Rust; other letters
-           through CharUpperBuffW (simple mappings only: no "ß" → "SS"). */
-        WCHAR *w = wide_n(key, accelerator->key.len);
-        DWORD n = (DWORD)wcslen(w);
-        CharUpperBuffW(w, n);
-        char *upper = from_wide(w, (ptrdiff_t)n);
-        str_cat(&label, upper);
-        free(upper);
-        free(w);
+        /* One character: upper-cased as Rust's `char::to_uppercase`
+           (full mappings: "ß" → "SS"). */
+        uint32_t mapped[3];
+        size_t count = upper_char(utf8_decode(key, accelerator->key.len), mapped);
+        for (size_t i = 0; i < count; i++) {
+            char bytes[4];
+            str_push(&label, bytes, utf8_encode(mapped[i], bytes));
+        }
     } else {
         str_push(&label, key, accelerator->key.len);
     }

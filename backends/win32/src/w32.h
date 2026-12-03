@@ -917,6 +917,8 @@ char *events_key_name(uint32_t key, uint32_t scan_code);
 /* 0 for None. */
 bool events_virtual_key(const char *name, uint16_t *out);
 char *events_accelerator_label(const pam_desktop_accelerator *accelerator);
+/* `char::to_uppercase`: up to three code points in `out`, their count returned. */
+size_t upper_char(uint32_t cp, uint32_t out[3]);
 
 /* ---- window.rs -------------------------------------------------------------- */
 

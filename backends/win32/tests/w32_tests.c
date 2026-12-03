@@ -217,6 +217,22 @@ static bool svg_file(const char *path)
     return svg_is_svg(&source);
 }
 
+static void test_accelerator_labels_upper_case_like_rust(void)
+{
+    const char *cases[][2] = {{"k", "Ctrl+K"}, {"\xC3\x9F", "Ctrl+SS"}, {"\xEF\xAC\x80", "Ctrl+FF"},
+                              {"\xC7\x85", "Ctrl+\xC7\x84"}, {"\xC3\xA9", "Ctrl+\xC3\x89"},
+                              {"ArrowUp", "Ctrl+Up"}, {"F5", "Ctrl+F5"}};
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        pam_desktop_accelerator accelerator;
+        memset(&accelerator, 0, sizeof accelerator);
+        accelerator.modifiers.control = true;
+        accelerator.key = str_from(cases[i][0]);
+        char *label = events_accelerator_label(&accelerator);
+        CHECK(label && !strcmp(label, cases[i][1]));
+        free(label);
+    }
+}
+
 static void test_recognizes_svg_documents(void)
 {
     CHECK(svg_bytes("<svg xmlns='http://www.w3.org/2000/svg'/>"));
@@ -508,6 +524,7 @@ int main(void)
     if (dwrite)
         test_boxes_take_their_width_in_the_line(dwrite);
     test_layout_unit_width();
+    test_accelerator_labels_upper_case_like_rust();
     test_recognizes_svg_documents();
     test_natural_size();
     test_raster_side();
