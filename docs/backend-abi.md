@@ -79,8 +79,33 @@ pam_desktop_runtime_free(runtime);
 
 `pam_desktop_runtime_config` is opaque here (it is the host's
 `RuntimeConfig`, stage 7); `run` reads only `launch_url` and
-`single_instance` from it. This lifecycle part is provisional: stage 5b may
-reshape it, the vtable and the event union are the stable part.
+`single_instance` from it.
+
+Stage 5b finalized these services without changing a declaration of the
+header (`core/src/runtime.c`). What they guarantee:
+
+- `pam_desktop_event_queue_push` and `_push_deferred` deep-copy the event
+  (strings and lists included): the backend may free or reuse its own
+  event as soon as the call returns. Both are UI-thread only.
+- `pam_desktop_event_queue_push` drains the installed runtime's backend
+  events at once (the inbox, i.e. worker frames and module results, waits
+  for the pump the waker scheduled), exactly like `EventQueue::push`.
+- `pam_desktop_pump()` drains the runtime installed on the calling thread
+  and does nothing when none is (or while that runtime is draining: the
+  drain in progress picks the new work up).
+- `pam_desktop_runtime_start` takes `config` in every case (also on
+  failure), creates the inbox around `waker`, which may be called from any
+  thread and must never pump in place, and installs the pump on the
+  calling thread. On failure it returns NULL after the backend already saw
+  `set_asset_root`, `open_window`, `window_metrics`, `set_appearance` and
+  `composites_backdrop_boxes`, as the Rust `Runtime::new` does.
+- `pam_desktop_runtime_free` uninstalls the pump, stops the worker (closes
+  its stdin, waits up to 500 ms, then kills it) and frees everything.
+- The configuration is built with `pd_runtime_config_new` /
+  `pd_runtime_config_free` of `core/include/pd_runtime.h` (the host's side,
+  stage 7).
+
+Header changes by stage 5b: none.
 
 Helpers that backends call on core values today
 (`Gradient::line/radii/color_at`, `TextBlock::spacers/spacer_map`,

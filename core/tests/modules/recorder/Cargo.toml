@@ -1,0 +1,20 @@
+# Rust side of the stage 5h parity check: replays core/tests/modules cases
+# (module requests and responses, i18n catalogs, support helpers) against
+# crates/pam-desktop-ui and prints the same serialization as driver.c.
+# Standalone (not a workspace member); Cargo.lock is a copy of the root lock.
+[package]
+name = "pam-desktop-modules-recorder"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+pam-desktop-ui = { path = "../../../../crates/pam-desktop-ui" }
+
+[workspace]
+
+[profile.release]
+opt-level = 2
+overflow-checks = false
+debug-assertions = false
+panic = "unwind"

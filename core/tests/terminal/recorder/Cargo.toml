@@ -1,0 +1,23 @@
+# Rust side of the terminal parity check (stage 5g): feeds the cases of
+# core/tests/terminal to alacritty_terminal (the emulator crates/pam-desktop-ui
+# uses) and to the paint code of crates/pam-desktop-ui/src/terminal.rs, and
+# prints the normalized snapshots that core/tests/terminal/driver.c prints.
+# Standalone (not a workspace member); Cargo.lock is a copy of the root lock.
+[package]
+name = "pam-desktop-terminal-recorder"
+version = "0.0.0"
+edition = "2024"
+publish = false
+build = "build.rs"
+
+[dependencies]
+pam-desktop-ui = { path = "../../../../crates/pam-desktop-ui" }
+alacritty_terminal = { version = "=0.26.0", default-features = false }
+unicode-width = "0.2"
+
+[workspace]
+
+[profile.release]
+opt-level = 2
+debug-assertions = false
+overflow-checks = false

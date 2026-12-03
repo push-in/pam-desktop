@@ -1,0 +1,21 @@
+# Rust side of the stage 5h chrome parity check (core/tests/chrome): replays
+# the cases against the Rust toasts, marquees, error overlay, inspector and
+# observers and prints what driver.c prints for the C ones.
+# Standalone (not a workspace member); Cargo.lock is a copy of the root lock.
+[package]
+name = "pam-desktop-chrome-recorder"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+pam-desktop-ui = { path = "../../../../crates/pam-desktop-ui" }
+serde_json = "1"
+
+[workspace]
+
+[profile.release]
+opt-level = 2
+overflow-checks = false
+debug-assertions = false
+panic = "unwind"

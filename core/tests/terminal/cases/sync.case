@@ -1,0 +1,36 @@
+# Synchronized updates (vte Processor): buffered until ESU, split escapes,
+# nested BSU, BSU without ESU (pam-desktop never times out), 2 MiB overflow.
+term 12 4 10
+feed a\e[?2026hb\e[?2026lc
+snap
+feed \e[?2026hhidden
+snap
+feed  more\e[?20
+snap
+feed 26l!
+snap
+feed \e[?2026h1\e[?2026h2\e[?2026l3
+snap
+feed \e[?2026h\e[?2026lx\e[?2026hy\e[?2026lz\e[?2026h\e[2J
+snap
+feed \e[?2026l\e[?2026;25h\e[?2026l\e[?1;2026h\e[?2026lq
+snap
+feed \e[?2026hA\e[?2026lB\e[?2026hC
+snap
+feed D\e[?2026l
+snap
+term 12 4 10
+feedfile ../streams/generated/sync_overflow.bin 65536
+snap
+term 12 4 10
+feedfile ../streams/generated/sync_overflow.bin 1000000
+snap
+term 12 4 10
+feedfile ../streams/generated/sync_overflow.bin
+snap
+term 12 3 10
+feedfile ../streams/sync_mixed.bin 7
+snap
+term 12 3 10
+feedfile ../streams/sync_mixed.bin 1
+snap

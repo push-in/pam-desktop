@@ -1,0 +1,28 @@
+# Alternate screen (1049 only), saved cursor, scrollback, reset.
+term 10 4 20
+feed one\r\ntwo\r\nthree\r\nfour\r\nfive\r\n\e[32mgreen
+snap
+feed \e[?1049h\e[44m\e[2Jalt\r\nscreen
+snap
+feed \e[?47h\e[?1047hstill
+snap
+feed \e[?1049l
+snap
+feed \e[?1049h\e[3;3Hx\e[?1049h\e[?1049l\e[?1049l
+snap
+feed \e[?1049h
+resize 6 3
+snap
+feed \e[?1049l
+snap
+scroll pageup
+snap
+scroll delta 2
+snap
+scroll pagedown
+snap
+scroll top
+snap
+scroll bottom
+feed \e[3J
+snap

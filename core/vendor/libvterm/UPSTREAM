@@ -1,0 +1,7 @@
+libvterm 0.3.3 (2023-01-15), the latest stable release.
+Source: https://www.leonerd.org.uk/code/libvterm/libvterm-0.3.3.tar.gz
+sha256: 09156f43dd2128bd347cbeebe50d9a571d32c64e0cf18d211197946aff7226e0
+License: MIT (LICENSE).
+Vendored: include/, src/ (with the generated src/encoding/*.inc), LICENSE.
+Left out: the Makefile, the tests, the bin/ tools and the .tbl sources.
+Local changes: PATCHES.md.

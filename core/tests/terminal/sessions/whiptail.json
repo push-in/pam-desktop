@@ -1,0 +1,3 @@
+{"argv": ["whiptail", "--title", "PAM \u2500 test", "--checklist", "Pick some:", "15", "50", "4", "a", "Alpha", "ON", "b", "Beta \u4e2d", "OFF", "c", "Gamma", "OFF", "d", "Delta", "ON"],
+ "timeout": 10,
+ "steps": [[0.8, "\u001b[B"], [0.3, " "], [0.3, "\t"], [0.3, "\r"]]}
