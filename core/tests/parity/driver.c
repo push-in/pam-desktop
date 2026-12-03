@@ -1569,6 +1569,8 @@ static void scene_script(char **lines, size_t count) {
     pd_trace_free(&trace);
 }
 
+#include "controllers.inc.c"
+
 int main(void) {
     pd_string input = {NULL, 0, 0};
     char chunk[65536];
@@ -1591,7 +1593,16 @@ int main(void) {
     for (size_t i = 0; i < line_count;) {
         char *line = lines[i++];
         OUT.len = 0;
-        if (strcmp(line, "scene") == 0) {
+        if (strcmp(line, "session") == 0) {
+            size_t start = i;
+            while (strcmp(lines[i], "endsession") != 0) {
+                i++;
+            }
+            w_raw("session\n");
+            session_script(&lines[start], i - start);
+            w_raw("endsession\n");
+            i++;
+        } else if (strcmp(line, "scene") == 0) {
             size_t start = i;
             while (strcmp(lines[i], "endscene") != 0) {
                 i++;
