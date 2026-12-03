@@ -698,7 +698,9 @@ pd_controller *pd_images_new(const pd_controller_env *env) {
     environment.cache_root = cache;
     environment.files_root = pd_mu_join_c(d ? d->data : "", "pam-files");
     environment.assets = pd_xstrndup(d && d->assets ? d->assets : "", strlen(d && d->assets ? d->assets : ""));
-    environment.client = env->http_client;
+    if (env->http) {
+        environment.http = *env->http;
+    }
     environment.inbox = env->inbox ? pd_inbox_retain(env->inbox) : NULL;
     environment.allow_insecure = env->development;
     return pd_images_new_with(environment);
@@ -893,11 +895,12 @@ void pd_images_purge_idle(pd_controller *self, pd_ctx *ctx) {
 
 typedef struct fetch_job {
     pd_inbox *inbox;
-    struct pd_http_client *client;
+    pd_http http;
     char *root;
     char *url;
     cache_policy policy;
-    pd_http_headers headers;
+    pd_header_pair *headers;
+    size_t header_count;
     bool wants_progress;
     pd_cancel *cancel;
     uint64_t key;
@@ -934,9 +937,9 @@ static void set_text(pd_inbound *item, const char *text) {
     item->text = pd_xstrndup(text, item->text_len);
 }
 
-static void fetch_run(void *data) {
+static void fetch_run(void *data, bool cancelled) {
     fetch_job *job = data;
-    if (pd_cancel_is_set(job->cancel)) {
+    if (cancelled || pd_cancel_is_set(job->cancel)) {
         goto done;
     }
     pd_inbound *item = pd_inbound_new(PD_INBOUND_IMAGE_FETCHED);
@@ -961,8 +964,9 @@ static void fetch_run(void *data) {
         char id[37], name[64];
         pd_uuid(id);
         snprintf(name, sizeof name, "pam-uncached-%s", id);
-        if (pd_image_fetch_to_cache_reporting(job->client, job->root, url, pd_str_c(name), &job->headers,
-                                              &job->cancel->flag, report_progress, job, &path, &error)) {
+        path = pd_fetch_to_cache_reporting(&job->http, job->root, url, pd_str_c(name), job->headers,
+                                           job->header_count, &job->cancel->flag, report_progress, job, &error);
+        if (path) {
             FILE *file = fopen(path, "rb");
             if (!file) {
                 pd_string message = {NULL, 0, 0};
@@ -992,8 +996,9 @@ static void fetch_run(void *data) {
     }
     case POLICY_RELOAD: remove(cached); /* fall through */
     default:
-        if (pd_image_fetch_to_cache_reporting(job->client, job->root, url, pd_str_make("", 0), &job->headers,
-                                              &job->cancel->flag, report_progress, job, &path, &error)) {
+        path = pd_fetch_to_cache_reporting(&job->http, job->root, url, pd_str_make("", 0), job->headers,
+                                           job->header_count, &job->cancel->flag, report_progress, job, &error);
+        if (path) {
             item->ok = true;
             item->source_kind = PAM_DESKTOP_IMAGE_SOURCE_FILE;
             item->text = path;
@@ -1013,7 +1018,7 @@ static void fetch_run(void *data) {
 done:
     pd_inbox_release(job->inbox);
     pd_cancel_release(job->cancel);
-    pd_http_headers_free(&job->headers);
+    pd_header_pairs_free(job->headers, job->header_count);
     free(job->root);
     free(job->url);
     free(job);
@@ -1022,7 +1027,7 @@ done:
 /* Downloads a remote image on the pool and reports through the inbox. */
 static void fetch(images *im, uint64_t key, pd_str url, cache_policy policy, pd_str headers, bool wants_progress,
                   pd_cancel *cancel) {
-    if (!im->environment.client) {
+    if (!im->environment.http.client) {
         if (im->environment.inbox) {
             pd_inbound *item = pd_inbound_new(PD_INBOUND_IMAGE_FETCHED);
             item->key = key;
@@ -1033,11 +1038,11 @@ static void fetch(images *im, uint64_t key, pd_str url, cache_policy policy, pd_
     }
     fetch_job *job = pd_xcalloc(1, sizeof *job);
     job->inbox = pd_inbox_retain(im->environment.inbox);
-    job->client = im->environment.client;
+    job->http = im->environment.http;
     job->root = pd_xstrndup(im->environment.cache_root, strlen(im->environment.cache_root));
     job->url = pd_mu_dup(url);
     job->policy = policy;
-    job->headers = pd_image_parse_request_headers(headers);
+    job->headers = pd_parse_image_request_headers(headers, &job->header_count);
     job->wants_progress = wants_progress;
     job->cancel = pd_cancel_retain(cancel);
     job->key = key;
@@ -1215,8 +1220,8 @@ static void shown(images *im, pd_ctx *ctx, uint64_t id, uint64_t key, pd_size si
     /* Only images that arrived from the network fade in, over nothing. */
     if (fresh_remote && fade_ms > 0 && !ctx->reduced_motion && !had_picture) {
         n->fade = 0.0f;
-        pd_animator_start(ctx->animator, pd_owner_make(PD_OWNER_IMAGE, id), 0.0f, 1.0f,
-                          pd_curve_timing((uint32_t)fade_ms, PD_EASING_OUT_CUBIC), 0, ctx->now_ms);
+        pd_animator_start(ctx->animator, pd_owner_make(PD_OWNER_IMAGE, id, 0), 0.0f, 1.0f,
+                          pd_curve_timing((uint32_t)fade_ms, pd_easing_simple(PD_EASING_OUT_CUBIC)), 0, ctx->now_ms);
     } else {
         n->fade = 1.0f;
     }
@@ -1355,7 +1360,7 @@ static void sync(images *im, pd_ctx *ctx, uint64_t id) {
         n->bucket = bucket;
         n->fade = 1.0f;
         float ignored;
-        pd_animator_cancel(ctx->animator, pd_owner_make(PD_OWNER_IMAGE, id), ctx->now_ms, &ignored);
+        pd_animator_cancel(ctx->animator, pd_owner_make(PD_OWNER_IMAGE, id, 0), ctx->now_ms, &ignored);
         /* The picture on screen stays until the new one is decoded. */
         uint64_t keep = old_main && is_ready(im, old_main) ? old_main : 0;
         if (old_previous) {

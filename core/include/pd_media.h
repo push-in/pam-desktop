@@ -7,7 +7,12 @@
 
 #include "pam_desktop_backend.h"
 #include "pd_base.h"
-#include "pd_media_assumed.h"
+#include "pd_animator.h"
+#include "pd_context.h"
+#include "pd_controller.h"
+#include "pd_module_support.h"
+#include "pd_net_modules.h"
+#include "pd_runtime.h"
 #include "pd_scene.h"
 
 #ifdef __cplusplus
@@ -19,7 +24,7 @@ typedef struct pd_media_environment {
     char *cache_root; /* <cache dir>/pam-media-v1 */
     char *files_root; /* the sandbox `pam-file:///` and relative sources resolve in */
     char *assets;     /* the application bundle */
-    struct pd_http_client *client;
+    pd_http http; /* http.client NULL: network media fail */
     pd_inbox *inbox; /* retained */
 } pd_media_environment;
 

@@ -99,7 +99,7 @@ char *pd_str_replace(pd_str text, const char *from, const char *to) {
     return pd_string_finish(&out);
 }
 
-void pd_utf8_lossy(pd_string *out, const uint8_t *bytes, size_t len) {
+void pd_string_push_utf8_lossy(pd_string *out, const uint8_t *bytes, size_t len) {
     size_t i = 0;
     while (i < len) {
         uint8_t b = bytes[i];

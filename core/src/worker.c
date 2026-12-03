@@ -49,60 +49,7 @@ static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); 
 
 char *pd_utf8_lossy(const uint8_t *bytes, size_t len, size_t *out_len) {
     pd_string out = {0};
-    size_t i = 0;
-    while (i < len) {
-        /* Rust's validation: the maximal invalid prefix becomes one U+FFFD. */
-        uint8_t first = bytes[i];
-        size_t width = 0, bad = 0;
-        if (first < 0x80) {
-            pd_string_push(&out, (const char *)&bytes[i], 1);
-            i++;
-            continue;
-        }
-        if (first >= 0xC2 && first <= 0xDF) {
-            width = 2;
-        } else if (first >= 0xE0 && first <= 0xEF) {
-            width = 3;
-        } else if (first >= 0xF0 && first <= 0xF4) {
-            width = 4;
-        }
-        if (width == 0) {
-            bad = 1;
-        } else {
-            size_t k = 1;
-            for (; k < width; k++) {
-                if (i + k >= len) {
-                    break;
-                }
-                uint8_t b = bytes[i + k];
-                uint8_t lo = 0x80, hi = 0xBF;
-                if (k == 1) {
-                    if (first == 0xE0) {
-                        lo = 0xA0;
-                    } else if (first == 0xED) {
-                        hi = 0x9F;
-                    } else if (first == 0xF0) {
-                        lo = 0x90;
-                    } else if (first == 0xF4) {
-                        hi = 0x8F;
-                    }
-                }
-                if (b < lo || b > hi) {
-                    break;
-                }
-            }
-            if (k < width) {
-                bad = k;
-            }
-        }
-        if (bad) {
-            pd_string_push(&out, "\xEF\xBF\xBD", 3);
-            i += bad;
-        } else {
-            pd_string_push(&out, (const char *)&bytes[i], width);
-            i += width;
-        }
-    }
+    pd_string_push_utf8_lossy(&out, bytes, len);
     if (out_len) {
         *out_len = out.len;
     }

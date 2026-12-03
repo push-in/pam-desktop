@@ -13,7 +13,8 @@
 #include <stdatomic.h>
 
 #include "pd_base.h"
-#include "pd_modules_assumed.h"
+#include "pd_input_format.h"
+#include "pd_runtime.h"
 #include "pd_wiremap.h"
 
 #ifdef __cplusplus

@@ -566,7 +566,7 @@ static bool response_map(const pd_http *http, pam_http_response *response, const
         return false;
     }
     pd_string text = {0};
-    pd_utf8_lossy(&text, (const uint8_t *)(body.ptr ? body.ptr : ""), body.len);
+    pd_string_push_utf8_lossy(&text, (const uint8_t *)(body.ptr ? body.ptr : ""), body.len);
     pd_string_free(&body);
     pd_wiremap_insert_integer(out, "statusCode", status);
     pd_wiremap_insert_text(out, "body", pd_string_view(&text));
@@ -895,7 +895,7 @@ static bool multipart_build(part *parts, size_t count, const char *files_root, c
                 pd_string lossy = {0};
                 const char *leaf = pd_path_file_name(file);
                 if (leaf) {
-                    pd_utf8_lossy(&lossy, (const uint8_t *)leaf, strlen(leaf));
+                    pd_string_push_utf8_lossy(&lossy, (const uint8_t *)leaf, strlen(leaf));
                 }
                 filename = pd_string_finish(&lossy);
             } else {

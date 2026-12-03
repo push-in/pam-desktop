@@ -11,9 +11,9 @@
 
 #include "pd_hash.h"
 #include "pam_desktop_engine.h"
-#include "pd_animator_assumed.h"
+#include "pd_animator.h"
 #include "pd_context.h"
-#include "pd_presenter_assumed.h"
+#include "pd_i18n.h"
 #include "pd_scene.h"
 
 #ifdef __cplusplus

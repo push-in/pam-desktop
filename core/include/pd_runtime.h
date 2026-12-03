@@ -12,6 +12,7 @@
 #define PD_RUNTIME_H
 
 #include "pam_desktop_backend.h"
+#include "pam_http.h"
 #include "pd_base.h"
 #include "pd_worker.h"
 
@@ -117,8 +118,17 @@ typedef struct pd_directories {
     char *assets; /* where `asset://` paths resolve */
 } pd_directories;
 
-/* The HTTP stack of the host binary (stage 5h/7); opaque here. */
-struct pd_http_client;
+/* The HTTP stack of the host binary (stage 7's pam_http.h). Rust shares an
+ * `Arc<dyn HttpClient>` whose response bodies are `Box<dyn Read>`; here the
+ * client travels with the two body functions, so the core does not link
+ * against the host and tests can serve bodies of their own. The host fills
+ * them with `pam_http_body_read` and `pam_http_response_free`. The client
+ * must outlive the runtime and every job it started. */
+typedef struct pd_http {
+    pam_http_client *client; /* NULL: network features fail */
+    long (*body_read)(pam_http_body *body, void *buffer, size_t capacity, char **error);
+    void (*response_free)(pam_http_response *response);
+} pd_http;
 
 struct pam_desktop_runtime_config {
     pd_worker_command worker;
@@ -135,7 +145,7 @@ struct pam_desktop_runtime_config {
     char **module_names; /* registered after the core's own */
     pd_host_module **modules;
     size_t module_count;
-    struct pd_http_client *http_client; /* NULL: network features fail */
+    pd_http http; /* http.client NULL: network features fail */
     char *script;                       /* PAM_DESKTOP_SCRIPT, NULL: none */
 };
 

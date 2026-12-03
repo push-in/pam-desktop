@@ -198,14 +198,49 @@ static wchar_t *environment_block(const pd_spawn_options *options) {
     return block.ptr;
 }
 
-/* `resolve_exe`: a bare name is looked up in the search path with `.exe`. */
+/* `resolve_exe`: a bare name is looked up with `.exe` the way Rust's
+ * `Command` does since 1.58: the application's directory, the system
+ * directories, then PATH; never the current directory. */
+static void wpush_dir(wbuffer *out, const wchar_t *dir, size_t len) {
+    if (len == 0) {
+        return;
+    }
+    if (out->len > 0) {
+        wpush_char(out, L';');
+    }
+    wpush(out, dir, len);
+}
+
 static wchar_t *resolve_program(const char *program) {
     wchar_t *name = wide(program);
     if (strchr(program, '/') || strchr(program, '\\')) {
         return name;
     }
+    wbuffer path = {0};
+    wchar_t dir[MAX_PATH * 4];
+    DWORD n = GetModuleFileNameW(NULL, dir, MAX_PATH * 4);
+    if (n > 0 && n < MAX_PATH * 4) {
+        while (n > 0 && dir[n - 1] != L'\\' && dir[n - 1] != L'/') {
+            n--;
+        }
+        wpush_dir(&path, dir, n > 0 ? n - 1 : 0);
+    }
+    n = GetSystemDirectoryW(dir, MAX_PATH * 4);
+    if (n < MAX_PATH * 4) {
+        wpush_dir(&path, dir, n);
+    }
+    n = GetWindowsDirectoryW(dir, MAX_PATH * 4);
+    if (n < MAX_PATH * 4) {
+        wpush_dir(&path, dir, n);
+    }
+    const wchar_t *env = _wgetenv(L"PATH");
+    if (env) {
+        wpush_dir(&path, env, wcslen(env));
+    }
     wchar_t found[MAX_PATH * 4];
-    DWORD len = SearchPathW(NULL, name, L".exe", MAX_PATH * 4, found, NULL);
+    /* A NULL path would search the current directory too. */
+    DWORD len = SearchPathW(path.ptr ? path.ptr : L"", name, L".exe", MAX_PATH * 4, found, NULL);
+    free(path.ptr);
     if (len == 0 || len >= MAX_PATH * 4) {
         return name;
     }

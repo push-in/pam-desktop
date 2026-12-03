@@ -214,7 +214,7 @@ static void sync(pd_headers *self, pd_ctx *ctx, pd_node_id id, bool dark) {
     bool search = pd_props_flag_or(props, PD_KEY_NAVIGATION_HEADER_SEARCH_ENABLED, false);
     pd_str placeholder;
     if (!pd_props_text(props, PD_KEY_NAVIGATION_HEADER_SEARCH_PLACEHOLDER, &placeholder)) {
-        placeholder = pd_i18n_search_text();
+        placeholder = pd_str_c(pd_i18n_text(PAM_DESKTOP_TEXT_SEARCH));
     }
     /* PHP disables the gesture on the first route: nothing to go back to. */
     bool back = false;
@@ -306,7 +306,7 @@ static void sync(pd_headers *self, pd_ctx *ctx, pd_node_id id, bool dark) {
     props = pd_scene_node_props(node);
     if (search) {
         if (!pd_props_text(props, PD_KEY_NAVIGATION_HEADER_SEARCH_PLACEHOLDER, &placeholder)) {
-            placeholder = pd_i18n_search_text();
+            placeholder = pd_str_c(pd_i18n_text(PAM_DESKTOP_TEXT_SEARCH));
         }
         pd_propmap input = {NULL, 0, 0};
         put_str(&input, PD_KEY_PLACEHOLDER, placeholder);

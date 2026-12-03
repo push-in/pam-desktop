@@ -5,6 +5,7 @@
 #include <stdlib.h>
 
 #include "ctl_util.h"
+#include "pd_media.h"
 #include "pd_rust_fmt.h"
 #include "str_ops.h"
 
@@ -1502,11 +1503,11 @@ static void write_drag(pd_gestures *self, pd_ctx *ctx, pd_node_id id) {
         case PD_DRIVEN_TEXT: {
             pd_string text = {NULL, 0, 0};
             if (driver->driven.format == 2) {
-                pd_media_format_clock(&text, (double)value);
+                pd_media_format_clock((double)value, &text);
             } else if (driver->driven.format == 3) {
-                pd_media_format_clock(&text, (double)value);
+                pd_media_format_clock((double)value, &text);
                 pd_string_push(&text, " / ", 3);
-                pd_media_format_clock(&text, (double)(driver->output_len ? output[driver->output_len - 1] : 0.0f));
+                pd_media_format_clock((double)(driver->output_len ? output[driver->output_len - 1] : 0.0f), &text);
             } else {
                 pd_rust_fmt_f32_precision(&text, value, driver->driven.decimals);
             }

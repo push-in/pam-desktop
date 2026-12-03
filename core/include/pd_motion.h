@@ -4,7 +4,7 @@
 #ifndef PD_MOTION_H
 #define PD_MOTION_H
 
-#include "pd_context_assumed.h"
+#include "pd_context.h"
 #include "pd_scene.h"
 
 #ifdef __cplusplus

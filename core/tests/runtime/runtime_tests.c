@@ -508,6 +508,10 @@ static void test_accelerators_parse_like_rust(void) {
     CHECK(accelerator("Shift+Left", "ArrowLeft", NULL));
     CHECK(accelerator(" Ctrl + Digit1 ", "1", NULL));
     CHECK(accelerator("F", "f", NULL));
+    /* char::to_lowercase beyond ASCII (shell.rs:111), one char to two included. */
+    CHECK(accelerator("Ctrl+\xC3\x89", "\xC3\xA9", NULL));
+    CHECK(accelerator("Ctrl+\xCE\xA3", "\xCF\x83", NULL));
+    CHECK(accelerator("Ctrl+\xC4\xB0", "i\xCC\x87", NULL));
     pam_desktop_modifiers portable;
     CHECK(accelerator("CmdOrCtrl+N", "n", &portable));
 #ifdef __APPLE__

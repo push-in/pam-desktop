@@ -5,7 +5,6 @@
 #include <sys/time.h>
 #include <unistd.h>
 
-#include "media/stubs.h"
 #include "pd_backdrop.h"
 #include "pd_backend_helpers.h"
 #include "pd_drawing.h"

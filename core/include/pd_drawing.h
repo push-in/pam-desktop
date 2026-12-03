@@ -9,7 +9,12 @@
 #include "pam_desktop_backend.h"
 #include "pd_base.h"
 #include "pd_geometry.h"
-#include "pd_media_assumed.h"
+#include "pd_animator.h"
+#include "pd_context.h"
+#include "pd_controller.h"
+#include "pd_module_support.h"
+#include "pd_net_modules.h"
+#include "pd_runtime.h"
 #include "pd_scene.h"
 
 #ifdef __cplusplus

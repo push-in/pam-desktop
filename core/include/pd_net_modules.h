@@ -16,21 +16,15 @@
 
 #include <stdatomic.h>
 
-#include "pam_http_assumed.h"
+#include "pam_http.h"
 #include "pd_base.h"
 #include "pd_module_support.h"
-#include "pd_modules_assumed.h"
+#include "pd_runtime.h"
 #include "pd_wiremap.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-typedef struct pd_http {
-    pam_http_client *client;
-    long (*body_read)(pam_http_body *body, void *buffer, size_t capacity, char **error);
-    void (*response_free)(pam_http_response *response);
-} pd_http;
 
 /* `HttpRequest::get`: GET, no headers or body, 10 s to connect, 30 s per
  * read, no total deadline, redirects returned to the caller. */
@@ -166,8 +160,7 @@ void pd_base64_encode(pd_string *out, const uint8_t *bytes, size_t len);
 bool pd_base64_decode(pd_str text, uint8_t **bytes, size_t *len);
 /* `fs::remove_dir_all` (links are removed, never followed). */
 bool pd_remove_dir_all(const char *path);
-/* `String::from_utf8_lossy`, appended to `out`. */
-void pd_utf8_lossy(pd_string *out, const uint8_t *bytes, size_t len);
+/* `String::from_utf8_lossy`: pd_string_push_utf8_lossy (pd_worker.h). */
 
 #ifdef __cplusplus
 }

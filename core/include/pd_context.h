@@ -7,7 +7,7 @@
 #define PD_CONTEXT_H
 
 #include "pam_desktop_backend.h"
-#include "pd_animator_assumed.h"
+#include "pd_animator.h"
 #include "pd_base.h"
 
 #ifdef __cplusplus

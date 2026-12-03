@@ -663,11 +663,15 @@ static pd_worker *spawn_worker(const pd_worker_command *base, const pam_desktop_
 static pd_controller_env controller_env(const pd_runtime *runtime, const pam_desktop_runtime_config *config) {
     pd_controller_env env;
     env.directories = &runtime->directories;
-    env.http_client = config->http_client;
+    env.http = &config->http;
     env.inbox = runtime->inbox;
     env.development = config->development;
     env.dark = runtime->metrics.dark;
     return env;
+}
+
+static void add_module(void *context, const char *name, pd_host_module *module) {
+    pd_runtime_register_module(context, name, module);
 }
 
 static char *dup_or_null(const char *text) { return text ? pd_xstrndup(text, strlen(text)) : NULL; }
@@ -723,11 +727,18 @@ pd_runtime *pd_runtime_new(pam_desktop_backend backend, pd_inbox *inbox, pam_des
     runtime->directories.state = dup_or_null(config->directories.state);
     runtime->directories.assets = dup_or_null(config->directories.assets);
 
-    /* Modules: the core's own, `linking`, then the host's. */
-    pd_core_modules_register(runtime, config);
-    runtime->linking = pd_linking_new(config->launch_url);
-    if (runtime->linking) {
-        pd_runtime_register_module(runtime, "linking", runtime->linking);
+    /* Modules: the core's own (`linking` among them), the network ones when
+     * there is an HTTP client, then the host's. */
+    const char *data = config->directories.data ? config->directories.data : "";
+    const char *cache = config->directories.cache ? config->directories.cache : "";
+    pd_core_modules_create(data, cache, config->launch_url, add_module, runtime, &runtime->linking);
+    if (config->http.client) {
+        char *files_root = pd_sandbox_root(data);
+        const char *assets_root = config->directories.assets ? config->directories.assets : "";
+        pd_runtime_register_module(runtime, "files", pd_files_module_new(data, assets_root, config->http));
+        pd_runtime_register_module(runtime, "http", pd_http_module_new(files_root, config->http, config->development));
+        pd_runtime_register_module(runtime, "image", pd_image_prefetch_new(cache, config->http));
+        free(files_root);
     }
     runtime->controller_env = controller_env(runtime, config);
     runtime->images = pd_images_new(&runtime->controller_env);
@@ -768,11 +779,11 @@ pd_runtime *pd_runtime_new(pam_desktop_backend backend, pd_inbox *inbox, pam_des
     NEW_CONTROLLER(tabs, pd_tabs_init);
     NEW_CONTROLLER(modals, pd_modals_init);
     NEW_CONTROLLER(coverage, pd_coverage_init);
-    runtime->interaction = pd_interaction_new(&runtime->controller_env);
+    runtime->interaction = pd_interaction_new(runtime->metrics.dark);
     NEW_CONTROLLER(inputs, pd_inputs_init);
-    runtime->motion = pd_motion_new(&runtime->controller_env);
+    runtime->motion = pd_motion_new();
     runtime->controls = pd_controls_new(&runtime->controller_env);
-    runtime->scrolling = pd_scrolling_new(&runtime->controller_env);
+    runtime->scrolling = pd_scrolling_new();
     runtime->drawings = pd_drawings_new(&runtime->controller_env);
     runtime->terminals = pd_terminals_new(&runtime->controller_env);
     runtime->web_views = pd_web_views_new(&runtime->controller_env);
@@ -782,7 +793,7 @@ pd_runtime *pd_runtime_new(pam_desktop_backend backend, pd_inbox *inbox, pam_des
     runtime->inspector = pd_inspector_new(&runtime->controller_env);
     runtime->toasts = pd_toasts_new(&runtime->controller_env);
     runtime->observers = pd_observers_new(&runtime->controller_env);
-    runtime->gestures = pd_gestures_new(&runtime->controller_env);
+    runtime->gestures = pd_gestures_new();
     NEW_CONTROLLER(headers, pd_headers_init);
     runtime->windows = pd_windows_new(&runtime->controller_env);
     NEW_CONTROLLER(text_layouts, pd_text_layouts_init);
@@ -1084,9 +1095,9 @@ static void settle(pd_runtime *runtime) {
         pd_images_after_commit(runtime->images, &ctx);
         pd_drawings_after_commit(runtime->drawings, &ctx);
         size_t sizes_count = 0;
-        pd_natural_size *sizes = pd_images_take_natural_sizes(runtime->images, &sizes_count);
+        pd_image_natural_size *sizes = pd_images_take_natural_sizes(runtime->images, &sizes_count);
         for (size_t i = 0; i < sizes_count; i++) {
-            pd_drawings_set_natural_size(runtime->drawings, &ctx, sizes[i].id, sizes[i].size);
+            pd_drawings_set_natural_size(runtime->drawings, &ctx, sizes[i].id, sizes[i].has_size, sizes[i].size);
         }
         free(sizes);
         pd_gestures_after_commit(runtime->gestures, &ctx);
@@ -1774,7 +1785,7 @@ static void handle_backend_event(pd_runtime *runtime, const pam_desktop_backend_
     case PAM_DESKTOP_EVENT_SCROLL_CHANGED: {
         pd_ctx ctx = pd_runtime_ctx(runtime);
         uint64_t id = event->u.scroll_changed.id;
-        pd_scrolling_on_scroll(runtime->scrolling, &ctx, id, event->u.scroll_changed.offset);
+        pd_scrolling_on_scroll(runtime->scrolling, &ctx, id, pd_point_from_abi(event->u.scroll_changed.offset));
         pd_modals_on_scroll(runtime->modals, &ctx, id);
         pam_desktop_window_id window;
         if (pd_drag_drop_window(runtime->drag_drop, &window)) {
@@ -1797,23 +1808,25 @@ static void handle_backend_event(pd_runtime *runtime, const pam_desktop_backend_
         }
         pd_ctx ctx = pd_runtime_ctx(runtime);
         if (event->u.wheel.modifiers.control) {
-            pd_gestures_on_wheel_zoom(runtime->gestures, &ctx, event->u.wheel.position, event->u.wheel.delta.y);
+            pd_gestures_on_wheel_zoom(runtime->gestures, &ctx, pd_point_from_abi(event->u.wheel.position),
+                                      event->u.wheel.delta.y);
         } else if (!pd_terminals_on_wheel(runtime->terminals, &ctx, event->u.wheel.position, event->u.wheel.delta)) {
-            pd_scrolling_on_wheel(runtime->scrolling, &ctx, event->u.wheel.position, event->u.wheel.delta);
+            pd_scrolling_on_wheel(runtime->scrolling, &ctx, pd_point_from_abi(event->u.wheel.position),
+                                  pd_point_from_abi(event->u.wheel.delta));
         }
         return;
     }
     case PAM_DESKTOP_EVENT_MAGNIFY:
         if (event->u.magnify.window == PAM_DESKTOP_MAIN_WINDOW) {
             pd_ctx ctx = pd_runtime_ctx(runtime);
-            pd_gestures_on_magnify(runtime->gestures, &ctx, event->u.magnify.position, event->u.magnify.phase,
+            pd_gestures_on_magnify(runtime->gestures, &ctx, pd_point_from_abi(event->u.magnify.position), event->u.magnify.phase,
                                    event->u.magnify.value);
         }
         return;
     case PAM_DESKTOP_EVENT_ROTATE:
         if (event->u.rotate.window == PAM_DESKTOP_MAIN_WINDOW) {
             pd_ctx ctx = pd_runtime_ctx(runtime);
-            pd_gestures_on_rotate(runtime->gestures, &ctx, event->u.rotate.position, event->u.rotate.phase,
+            pd_gestures_on_rotate(runtime->gestures, &ctx, pd_point_from_abi(event->u.rotate.position), event->u.rotate.phase,
                                   event->u.rotate.value);
         }
         return;
@@ -1891,9 +1904,9 @@ static void handle_backend_event(pd_runtime *runtime, const pam_desktop_backend_
             pd_images_failed(runtime->images, &ctx, event->u.image_failed.key, event->u.image_failed.message);
         }
         size_t sizes_count = 0;
-        pd_natural_size *sizes = pd_images_take_natural_sizes(runtime->images, &sizes_count);
+        pd_image_natural_size *sizes = pd_images_take_natural_sizes(runtime->images, &sizes_count);
         for (size_t i = 0; i < sizes_count; i++) {
-            pd_drawings_set_natural_size(runtime->drawings, &ctx, sizes[i].id, sizes[i].size);
+            pd_drawings_set_natural_size(runtime->drawings, &ctx, sizes[i].id, sizes[i].has_size, sizes[i].size);
         }
         free(sizes);
         return;
@@ -1981,7 +1994,7 @@ static void run_action(pd_runtime *runtime, const pd_action *action) {
         pd_controls_toggle(runtime->controls, &ctx, action->node);
         return;
     case PD_ACTION_CHROME: {
-        if (action->command == PD_TOAST_DISMISS_COMMAND) {
+        if (action->command == PD_TOAST_DISMISS) {
             if (pd_toasts_dismiss(runtime->toasts, &ctx)) {
                 pd_runtime_update_host_overlays(runtime);
             }

@@ -3,7 +3,8 @@
  * controllers, and the `m*` function cases against their helpers, printing
  * what recorder/src/media.rs prints. #included by driver.c (it uses its
  * output and token helpers). */
-#include "media/stubs.h"
+#include "pd_animator.h"
+#include "pd_runtime.h"
 #include "pd_backdrop.h"
 #include "pd_drawing.h"
 #include "pd_images.h"
@@ -306,7 +307,7 @@ static void m_output(world *wd) {
     }
     wd->commands.len = 0;
     /* Nobody reads the Rust inbox either. */
-    for (pd_inbound *item = pd_test_inbox_take(wd->inbox); item;) {
+    for (pd_inbound *item = pd_inbox_take(wd->inbox); item;) {
         pd_inbound *next = item->next;
         pd_inbound_free(item);
         item = next;
@@ -410,16 +411,18 @@ static char *m_join(const char *root, const char *name) {
     return out;
 }
 
+static void media_no_waker(void *context) { (void)context; }
+
 static void media_script(char **lines, size_t count) {
     const char *root = getenv("PD_MEDIA_SANDBOX");
     root = root ? root : "/nonexistent";
     world wd;
     memset(&wd, 0, sizeof wd);
     pd_scene_init(&wd.scene);
-    wd.animator = pd_test_animator_new();
+    wd.animator = pd_animator_new();
     wd.viewport.width = 800.0f;
     wd.viewport.height = 600.0f;
-    wd.inbox = pd_test_inbox_new();
+    wd.inbox = pd_inbox_new(media_no_waker, NULL);
     pd_image_environment images;
     memset(&images, 0, sizeof images);
     images.cache_root = m_join(root, "cache/pam-images-v1");
@@ -485,9 +488,9 @@ static void media_script(char **lines, size_t count) {
             pd_media_after_commit(wd.media, &ctx);
         } else if (strcmp(op, "tick") == 0) {
             size_t n;
-            pd_test_sample *samples = pd_test_animator_tick(wd.animator, wd.now_ms, &n);
+            pd_sample *samples = pd_animator_tick(wd.animator, wd.now_ms, &n);
             for (size_t k = 0; k < n; k++) {
-                const pd_test_sample *s = &samples[k];
+                const pd_sample *s = &samples[k];
                 if (s->owner.kind == PD_OWNER_IMAGE) {
                     w_raw("> sample image");
                     w_u(s->owner.node);
@@ -689,7 +692,7 @@ static void media_script(char **lines, size_t count) {
     pd_media_free(wd.media);
     pd_web_views_free(wd.web_views);
     pd_inbox_release(wd.inbox);
-    pd_test_animator_free(wd.animator);
+    pd_animator_free(wd.animator);
     pd_timers_free(&wd.timers);
     pd_out_events_free(&wd.events);
     pd_host_commands_free(&wd.commands);

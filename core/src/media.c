@@ -372,23 +372,22 @@ typedef void (*progress_fn)(void *context, uint64_t loaded, uint64_t total);
 
 /* `download(client, root, url, target, limit, cancel, progress)`: true with
  * the stored size, else false with a static message. */
-static bool download(struct pd_http_client *client, const char *root, const char *url, const char *target,
+static bool download(const pd_http *http, const char *root, const char *url, const char *target,
                      uint64_t limit, const atomic_bool *cancel, progress_fn progress, void *context,
                      uint64_t *written_out, const char **error) {
-    static pd_http_header accept = {"Accept", "video/*,audio/*,application/octet-stream"};
-    pd_http_request request;
-    memset(&request, 0, sizeof request);
-    request.method = "GET";
-    request.url = pd_str_c(url);
+    static const pam_http_header accept = {"Accept", "video/*,audio/*,application/octet-stream"};
+    pam_http_request request = pd_http_get(url);
     request.headers = &accept;
     request.header_count = 1;
     request.connect_timeout_ms = 10000;
     request.read_timeout_ms = 30000;
     request.follow_redirects = true;
-    pd_http_response response;
+    pam_http_response response;
     memset(&response, 0, sizeof response);
     *error = "Media cache failed.";
-    if (!pd_http_send(client, &request, cancel, &response)) {
+    char *send_error = NULL;
+    if (http->client->send(http->client, &request, NULL, NULL, cancel, &response, &send_error) != 0) {
+        free(send_error);
         return false;
     }
     bool ok = false;
@@ -425,8 +424,10 @@ static bool download(struct pd_http_client *client, const char *root, const char
         if (atomic_load_explicit(cancel, memory_order_relaxed)) {
             break;
         }
-        long count = response.read(response.body, buffer, 64 * 1024);
+        char *read_error = NULL;
+        long count = http->body_read(response.body, buffer, 64 * 1024, &read_error);
         if (count < 0) {
+            free(read_error);
             break;
         }
         if (count == 0) {
@@ -469,9 +470,7 @@ done:
         unlink(partial);
     }
     free(partial);
-    if (response.close) {
-        response.close(response.body);
-    }
+    http->response_free(&response);
     return ok;
 }
 
@@ -635,7 +634,9 @@ pd_controller *pd_media_new(const pd_controller_env *env) {
     environment.files_root = pd_mu_join_c(d ? d->data : "", "pam-files");
     const char *assets = d && d->assets ? d->assets : "";
     environment.assets = pd_xstrndup(assets, strlen(assets));
-    environment.client = env->http_client;
+    if (env->http) {
+        environment.http = *env->http;
+    }
     environment.inbox = env->inbox ? pd_inbox_retain(env->inbox) : NULL;
     return pd_media_new_with(environment);
 }
@@ -937,7 +938,7 @@ static void local(pd_ctx *ctx, uint64_t id, player *p, char *path, bool nul, con
 }
 
 typedef struct cache_job {
-    struct pd_http_client *client;
+    pd_http http;
     pd_inbox *inbox;
     char *root;
     char *source;
@@ -964,11 +965,14 @@ static void job_progress(void *context, uint64_t loaded, uint64_t total) {
     }
 }
 
-static void cache_run(void *data) {
+static void cache_run(void *data, bool cancelled) {
     cache_job *job = data;
     uint64_t written = 0;
-    const char *error = NULL;
-    bool ok = download(job->client, job->root, job->source, job->file, job->limit, &job->cancel->flag, job_progress,
+    const char *error = "Media cache failed.";
+    if (cancelled) {
+        pd_cancel_set(job->cancel); /* the pool was dropped: nobody waits for it */
+    }
+    bool ok = !cancelled && download(&job->http, job->root, job->source, job->file, job->limit, &job->cancel->flag, job_progress,
                        job, &written, &error);
     /* A file that is not the one the application expects is not kept. */
     if (ok && job->checksum[0]) {
@@ -1095,7 +1099,7 @@ static void resolve(media *m, pd_ctx *ctx, uint64_t id) {
             fail(ctx, id, p, "Media is not available in the local cache.");
             goto remote_done;
         }
-        if (!m->environment.client) {
+        if (!m->environment.http.client) {
             fail(ctx, id, p, "Media cache failed.");
             goto remote_done;
         }
@@ -1109,7 +1113,7 @@ static void resolve(media *m, pd_ctx *ctx, uint64_t id) {
             }
         }
         cache_job *job = pd_xcalloc(1, sizeof *job);
-        job->client = m->environment.client;
+        job->http = m->environment.http;
         job->inbox = pd_inbox_retain(m->environment.inbox);
         job->root = pd_xstrndup(m->environment.cache_root, strlen(m->environment.cache_root));
         job->source = pd_mu_dup(source);
@@ -1448,11 +1452,11 @@ static void update_bindings(media *m, pd_ctx *ctx, uint64_t id, double position,
             pd_propmap_free(&overlay);
             float step = fraction - b->fraction;
             if (step > 0.0f && step < 0.25f && !ctx->reduced_motion) {
-                pd_animator_start(ctx->animator, pd_owner_make(PD_OWNER_MEDIA_BAR, bound), b->fraction, fraction,
-                                  pd_curve_timing(PROGRESS_INTERVAL_MS, PD_EASING_LINEAR), 0, ctx->now_ms);
+                pd_animator_start(ctx->animator, pd_owner_make(PD_OWNER_MEDIA_BAR, bound, 0), b->fraction, fraction,
+                                  pd_curve_timing(PROGRESS_INTERVAL_MS, pd_easing_simple(PD_EASING_LINEAR)), 0, ctx->now_ms);
             } else {
                 float ignored;
-                pd_animator_cancel(ctx->animator, pd_owner_make(PD_OWNER_MEDIA_BAR, bound), ctx->now_ms, &ignored);
+                pd_animator_cancel(ctx->animator, pd_owner_make(PD_OWNER_MEDIA_BAR, bound, 0), ctx->now_ms, &ignored);
                 pd_motion_values values = pd_scene_motion(ctx->scene, bound);
                 pd_motion_values_set(&values, PD_MOTION_SCALE_X, true, fraction);
                 pd_scene_set_motion(ctx->scene, bound, values);

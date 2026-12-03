@@ -459,7 +459,7 @@ void pd_file_reference_free(pd_file_reference *reference) {
     memset(reference, 0, sizeof *reference);
 }
 
-static void lossy_c(pd_string *out, const char *text) { pd_utf8_lossy(out, (const uint8_t *)text, strlen(text)); }
+static void lossy_c(pd_string *out, const char *text) { pd_string_push_utf8_lossy(out, (const uint8_t *)text, strlen(text)); }
 
 /* `FileReference::of`: `mime_type` taken (NULL: by the name). */
 static bool reference_of(const char *root, const char *file, char *mime_type, pd_file_reference *out,

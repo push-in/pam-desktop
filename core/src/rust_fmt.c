@@ -171,21 +171,3 @@ void pd_rust_fmt_f32_precision(pd_string *out, float value, unsigned precision) 
         free(text);
     }
 }
-
-void pd_media_format_clock(pd_string *out, double seconds) {
-    uint64_t total = 0;
-    if (isfinite(seconds)) {
-        double clamped = pd_max(seconds, 0.0);
-        total = clamped >= 18446744073709551616.0 ? UINT64_MAX : (uint64_t)clamped;
-    }
-    uint64_t hours = total / 3600, minutes = total / 60 % 60, rest = total % 60;
-    char buffer[64];
-    int n;
-    if (hours > 0) {
-        n = snprintf(buffer, sizeof buffer, "%llu:%02llu:%02llu", (unsigned long long)hours,
-                     (unsigned long long)minutes, (unsigned long long)rest);
-    } else {
-        n = snprintf(buffer, sizeof buffer, "%llu:%02llu", (unsigned long long)minutes, (unsigned long long)rest);
-    }
-    pd_string_push(out, buffer, (size_t)n);
-}

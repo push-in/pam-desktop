@@ -1,7 +1,5 @@
-/* ASSUMED (stage 5h): verbatim copy of pam-desktop-s7-host host/include/pam_http.h
- * (commit 407830f), the HTTP client stage 7 provides. The core modules use only
- * the types and the client vtable; they read bodies through `pd_http` (see
- * pd_net_modules.h), so the core links without the host. Delete at merge. */
+/* The HTTP client interface the host fills (pd_http in pd_runtime.h): a copy
+ * of stage 7's host/include/pam_http.h, kept identical below this comment. */
 /* PAM Desktop host: the HTTP client the runtime and the host modules use
  * (the C form of `pam_desktop_ui::modules::fetch::HttpClient`).
  *

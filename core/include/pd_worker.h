@@ -66,7 +66,9 @@ void pd_worker_message_clone(const pd_worker_message *src, pd_worker_message *ds
 /* Decodes one message (`decode` in Rust); false for an unknown type or a
  * malformed call. `payload` is copied. */
 bool pd_worker_decode(uint8_t kind, const uint8_t *payload, size_t len, pd_worker_message *out);
-/* `String::from_utf8_lossy` into a malloc'd NUL-terminated string. */
+/* `String::from_utf8_lossy` appended to `out` (net_support.c)... */
+void pd_string_push_utf8_lossy(pd_string *out, const uint8_t *bytes, size_t len);
+/* ...and into a malloc'd NUL-terminated string. */
 char *pd_utf8_lossy(const uint8_t *bytes, size_t len, size_t *out_len);
 
 /* `WorkerCommand`. Everything owned (malloc). */

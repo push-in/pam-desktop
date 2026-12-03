@@ -163,6 +163,19 @@ $(BUILD)/terminals_driver: tests/terminal/controller/driver.c $(CORE_LIB) $(ENGI
 $(BUILD)/terminals_driver_san: tests/terminal/controller/driver.c $(SAN_OBJECTS) $(ENGINE_SAN_LIB)
 	$(CC) $(CFLAGS_BASE) -O1 -g $(SAN) -o $@ $< $(SAN_OBJECTS) $(ENGINE_SAN_LIB) $(LIBS)
 
+# stage 5h: the modules and the chrome controllers (tests/modules, tests/chrome, fixtures.sh)
+$(BUILD)/modules_driver: tests/modules/driver.c tests/modules/net_commands.inc $(CORE_LIB) $(ENGINE_LIB)
+	$(CC) $(CFLAGS_BASE) $(CFLAGS) -o $@ $< $(CORE_LIB) $(ENGINE_LIB) $(LIBS)
+
+$(BUILD)/modules_driver_san: tests/modules/driver.c tests/modules/net_commands.inc $(SAN_OBJECTS) $(ENGINE_SAN_LIB)
+	$(CC) $(CFLAGS_BASE) -O1 -g $(SAN) -o $@ $< $(SAN_OBJECTS) $(ENGINE_SAN_LIB) $(LIBS)
+
+$(BUILD)/chrome_driver: tests/chrome/driver.c tests/parity/trace.c $(CORE_LIB) $(ENGINE_LIB)
+	$(CC) $(CFLAGS_BASE) $(CFLAGS) -o $@ tests/chrome/driver.c tests/parity/trace.c $(CORE_LIB) $(ENGINE_LIB) $(LIBS)
+
+$(BUILD)/chrome_driver_san: tests/chrome/driver.c tests/parity/trace.c $(SAN_OBJECTS) $(ENGINE_SAN_LIB)
+	$(CC) $(CFLAGS_BASE) -O1 -g $(SAN) -o $@ tests/chrome/driver.c tests/parity/trace.c $(SAN_OBJECTS) $(ENGINE_SAN_LIB) $(LIBS)
+
 # ---- targets ---------------------------------------------------------------------------
 
 test: $(BUILD)/unit_tests $(BUILD)/runtime_tests$(EXE) $(BUILD)/text_unit $(BUILD)/terminal_unit
@@ -176,7 +189,7 @@ runtime-test: $(BUILD)/trace_driver$(EXE) $(BUILD)/runtime_tests$(EXE)
 
 asan: $(BUILD)/unit_tests_san $(BUILD)/runtime_tests_san $(BUILD)/parity_driver_san $(BUILD)/trace_driver_san \
 		$(BUILD)/text_unit_san $(BUILD)/text_driver_san $(BUILD)/terminal_unit_san $(BUILD)/terminal_driver_san \
-		$(BUILD)/terminal_fuzz_san $(BUILD)/terminals_driver_san
+		$(BUILD)/terminal_fuzz_san $(BUILD)/terminals_driver_san $(BUILD)/modules_driver_san $(BUILD)/chrome_driver_san
 	$(RUN_SAN) $(BUILD)/unit_tests_san
 	$(RUN_SAN) $(BUILD)/text_unit_san
 	$(RUN_SAN) $(BUILD)/terminal_unit_san
@@ -197,10 +210,13 @@ asan: $(BUILD)/unit_tests_san $(BUILD)/runtime_tests_san $(BUILD)/parity_driver_
 	PD_MEDIA_SANDBOX=$(abspath $(BUILD))/asan_sandbox $(RUN_SAN) $(BUILD)/parity_driver_san < $(BUILD)/asan_media_cases.txt > $(BUILD)/asan_media_out.txt
 	python3 tests/parity/gen_controllers.py include/pd_keys.h 7 120 > $(BUILD)/asan_sessions.txt
 	$(RUN_SAN) $(BUILD)/parity_driver_san < $(BUILD)/asan_sessions.txt > $(BUILD)/asan_sessions_out.txt
+	tests/fixtures.sh check modules $(BUILD)/modules_driver_san $(BUILD)/asan_modules
+	tests/fixtures.sh check chrome $(BUILD)/chrome_driver_san $(BUILD)/asan_chrome
 	@echo "parity driver under ASan/UBSan: clean"
 
 parity: $(BUILD)/parity_driver $(BUILD)/parity_driver_san $(BUILD)/text_driver $(BUILD)/text_driver_san \
-		$(BUILD)/terminal_driver $(BUILD)/terminal_driver_san $(BUILD)/terminals_driver $(BUILD)/terminals_driver_san
+		$(BUILD)/terminal_driver $(BUILD)/terminal_driver_san $(BUILD)/terminals_driver $(BUILD)/terminals_driver_san \
+		$(BUILD)/modules_driver $(BUILD)/modules_driver_san $(BUILD)/chrome_driver $(BUILD)/chrome_driver_san
 
 clean:
 	rm -rf $(BUILD)

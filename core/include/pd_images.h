@@ -11,7 +11,12 @@
 #include "pam_desktop_backend.h"
 #include "pd_base.h"
 #include "pd_geometry.h"
-#include "pd_media_assumed.h"
+#include "pd_animator.h"
+#include "pd_context.h"
+#include "pd_controller.h"
+#include "pd_module_support.h"
+#include "pd_net_modules.h"
+#include "pd_runtime.h"
 #include "pd_scene.h"
 
 #ifdef __cplusplus
@@ -23,7 +28,7 @@ typedef struct pd_image_environment {
     char *cache_root; /* <cache dir>/pam-images-v1 */
     char *files_root; /* the sandbox `pam-file:///` URIs resolve in */
     char *assets;     /* the application bundle */
-    struct pd_http_client *client; /* NULL: network images fail */
+    pd_http http;      /* http.client NULL: network images fail */
     pd_inbox *inbox;               /* retained */
     bool allow_insecure;           /* development: plain http:// allowed */
 } pd_image_environment;

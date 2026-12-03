@@ -21,6 +21,8 @@
 #define PD_CONTROLLERS_ASSUMED_H
 
 #include "pd_context.h"
+#include "pd_controller.h"
+#include "pd_scrolling.h"
 #include "pd_terminals.h"
 #include "pd_runtime.h"
 #include "pd_shell.h"
@@ -31,92 +33,17 @@
 extern "C" {
 #endif
 
-/* ---- shared shapes ---------------------------------------------------------------- */
-
-#ifndef PD_CONTROLLER_TYPEDEF
-#define PD_CONTROLLER_TYPEDEF
-typedef struct pd_controller pd_controller; /* every controller is opaque */
-#endif
-
-typedef struct pd_natural_size {
-    uint64_t id;
-    pd_size size;
-} pd_natural_size;
-
-typedef struct pd_poster_change {
-    uint64_t id;
-    bool hidden;
-} pd_poster_change;
-
-typedef struct pd_surface_size {
-    uint64_t surface;
-    bool has_size;
-    pd_size size;
-} pd_surface_size;
-
-typedef enum pd_gesture_outcome {
-    PD_GESTURE_IGNORED = 0,
-    PD_GESTURE_RECOGNISED,
-    PD_GESTURE_CONSUMED
-} pd_gesture_outcome;
-
-typedef enum pd_overlay_effect_kind {
-    PD_OVERLAY_EFFECT_NONE = 0,
-    PD_OVERLAY_EFFECT_RELOAD,
-    PD_OVERLAY_EFFECT_COPY /* text */
-} pd_overlay_effect_kind;
-
-typedef struct pd_overlay_effect {
-    pd_overlay_effect_kind kind;
-    char *text; /* owned */
-    size_t text_len;
-} pd_overlay_effect;
-
-/* What the controllers that reach other threads need (images, media,
- * terminals). */
-typedef struct pd_controller_env {
-    const pd_directories *directories;
-    struct pd_http_client *http_client;
-    pd_inbox *inbox;
-    bool development;
-    bool dark;
-} pd_controller_env;
+/* ---- shared shapes: pd_controller.h ----------------------------------------------- */
 
 /* The Terminals controller on the shared hub (terminal_controller_runtime.c);
  * the rest of its interface is pd_terminals.h. */
 pd_controller *pd_terminals_new(const pd_controller_env *env);
-
-/* `toast::DISMISS_COMMAND` */
-#define PD_TOAST_DISMISS_COMMAND 0xFFFF
 
 /* ---- per controller ------------------------------------------------------------- */
 
 #define PD_CONTROLLER(name)                                                             \
     pd_controller *pd_##name##_new(const pd_controller_env *env);                       \
     void pd_##name##_free(pd_controller *self)
-
-PD_CONTROLLER(interaction);
-void pd_interaction_set_dark(pd_controller *self, bool dark);
-void pd_interaction_refresh_defaults(pd_controller *self, pd_ctx *ctx);
-void pd_interaction_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
-void pd_interaction_flush(pd_controller *self, pd_ctx *ctx);
-bool pd_interaction_on_pointer(pd_controller *self, pd_ctx *ctx, const pam_desktop_pointer_event *pointer,
-                               pd_action *action);
-void pd_interaction_on_focus(pd_controller *self, pd_ctx *ctx, uint64_t id, bool focused);
-bool pd_interaction_focused(const pd_controller *self, uint64_t *id);
-void pd_interaction_on_timer(pd_controller *self, pd_ctx *ctx, pd_timer timer);
-void pd_interaction_on_press_sample(pd_controller *self, pd_ctx *ctx, uint64_t id, float value);
-void pd_interaction_set_keyboard_modality(pd_controller *self, pd_ctx *ctx, bool keyboard);
-bool pd_interaction_capture_key(pd_controller *self, pd_ctx *ctx, const pam_desktop_key_event *key);
-void pd_interaction_report_key(pd_controller *self, pd_ctx *ctx, const pam_desktop_key_event *key);
-bool pd_interaction_on_key(pd_controller *self, pd_ctx *ctx, const pam_desktop_key_event *key, pd_action *action);
-/* `Interaction::activate` (an associated function). */
-bool pd_interaction_activate(pd_ctx *ctx, uint64_t id, pd_action *action);
-
-PD_CONTROLLER(motion);
-void pd_motion_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
-void pd_motion_after_commit(pd_controller *self, pd_ctx *ctx);
-void pd_motion_on_sample(pd_controller *self, pd_ctx *ctx, pd_owner owner, float value, bool finished);
 
 PD_CONTROLLER(controls);
 void pd_controls_set_dark(pd_controller *self, bool dark);
@@ -126,58 +53,11 @@ void pd_controls_after_commit(pd_controller *self, pd_ctx *ctx);
 void pd_controls_toggle(pd_controller *self, pd_ctx *ctx, uint64_t id);
 void pd_controls_on_sample(pd_controller *self, pd_ctx *ctx, uint64_t id, float value, bool finished);
 
-PD_CONTROLLER(scrolling);
-void pd_scrolling_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
-void pd_scrolling_after_commit(pd_controller *self, pd_ctx *ctx);
-void pd_scrolling_flush(pd_controller *self, pd_ctx *ctx);
-void pd_scrolling_on_timer(pd_controller *self, pd_ctx *ctx, pd_timer timer);
-void pd_scrolling_on_scroll(pd_controller *self, pd_ctx *ctx, uint64_t id, pam_desktop_point offset);
-void pd_scrolling_on_wheel(pd_controller *self, pd_ctx *ctx, pam_desktop_point position, pam_desktop_point delta);
-bool pd_scrolling_on_key(pd_controller *self, pd_ctx *ctx, const pam_desktop_key_event *key);
-void pd_scrolling_on_sample(pd_controller *self, pd_ctx *ctx, uint64_t id, float value);
-
-PD_CONTROLLER(images);
-void pd_images_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
-void pd_images_after_commit(pd_controller *self, pd_ctx *ctx);
-/* malloc'd */
-pd_natural_size *pd_images_take_natural_sizes(pd_controller *self, size_t *count);
-void pd_images_set_suppressed(pd_controller *self, pd_ctx *ctx, uint64_t id, bool hidden);
-void pd_images_on_inbound(pd_controller *self, pd_ctx *ctx, pd_inbound *item);
-void pd_images_loaded(pd_controller *self, pd_ctx *ctx, uint64_t key, pam_desktop_size size);
-void pd_images_failed(pd_controller *self, pd_ctx *ctx, uint64_t key, pam_desktop_str message);
-void pd_images_on_sample(pd_controller *self, pd_ctx *ctx, uint64_t id, float value);
-
-PD_CONTROLLER(drawings);
-void pd_drawings_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
-void pd_drawings_after_commit(pd_controller *self, pd_ctx *ctx);
-void pd_drawings_flush(pd_controller *self, pd_ctx *ctx);
-void pd_drawings_set_natural_size(pd_controller *self, pd_ctx *ctx, uint64_t id, pd_size size);
-bool pd_drawings_on_pointer(pd_controller *self, pd_ctx *ctx, const pam_desktop_pointer_event *pointer);
-bool pd_drawings_cancel(pd_controller *self, pd_ctx *ctx);
-
-PD_CONTROLLER(media);
-void pd_media_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
-void pd_media_after_commit(pd_controller *self, pd_ctx *ctx);
-pd_poster_change *pd_media_take_poster_changes(pd_controller *self, size_t *count);
-void pd_media_on_inbound(pd_controller *self, pd_ctx *ctx, pd_inbound *item);
-void pd_media_on_timer(pd_controller *self, pd_ctx *ctx, pd_timer timer, bool has_position, double position,
-                       double duration);
-void pd_media_on_scroll(pd_controller *self);
-void pd_media_evaluate(pd_controller *self, pd_ctx *ctx);
-void pd_media_on_event(pd_controller *self, pd_ctx *ctx, uint64_t id, const pam_desktop_media_event *event);
-void pd_media_on_bar_sample(pd_controller *self, pd_ctx *ctx, uint64_t id, float value);
-
-PD_CONTROLLER(web_views);
-void pd_web_views_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
-void pd_web_views_after_commit(pd_controller *self, pd_ctx *ctx);
-void pd_web_views_on_timer(pd_controller *self, pd_ctx *ctx, uint64_t id);
-void pd_web_views_on_event(pd_controller *self, pd_ctx *ctx, uint64_t id, const pam_desktop_web_view_event *event);
-
 PD_CONTROLLER(drag_drop);
 void pd_drag_drop_reset(pd_controller *self);
 bool pd_drag_drop_on_pointer(pd_controller *self, pd_ctx *ctx, const pam_desktop_pointer_event *pointer);
 bool pd_drag_drop_window(const pd_controller *self, pam_desktop_window_id *window);
-void pd_drag_drop_scroll_tick(pd_controller *self, pd_ctx *ctx, pd_controller *scrolling);
+void pd_drag_drop_scroll_tick(pd_controller *self, pd_ctx *ctx, pd_scrolling *scrolling);
 void pd_drag_drop_scrolled(pd_controller *self, pd_ctx *ctx);
 void pd_drag_drop_on_text_dropped(pd_controller *self, pd_ctx *ctx, pam_desktop_window_id window,
                                   pam_desktop_point position, pam_desktop_str text);
@@ -185,53 +65,6 @@ void pd_drag_drop_on_motion(pd_controller *self, pd_ctx *ctx, pam_desktop_window
                             pam_desktop_point position);
 void pd_drag_drop_on_drag_finished(pd_controller *self, pd_ctx *ctx, uint64_t source);
 void pd_drag_drop_cancel(pd_controller *self, pd_ctx *ctx);
-
-PD_CONTROLLER(error_overlay);
-/* Some(delay): production schedules a recovery. */
-bool pd_error_overlay_report(pd_controller *self, const char *message, size_t len, uint32_t *delay);
-void pd_error_overlay_worker_stopped(pd_controller *self);
-bool pd_error_overlay_is_visible(const pd_controller *self);
-bool pd_error_overlay_frame_committed(pd_controller *self);
-void pd_error_overlay_rebuild(pd_controller *self, pd_ctx *ctx, pd_measure *measure, bool dark);
-const uint64_t *pd_error_overlay_roots(const pd_controller *self, size_t *count);
-pd_overlay_effect pd_error_overlay_run(pd_controller *self, uint16_t command);
-bool pd_error_overlay_is_blocking(const pd_controller *self);
-bool pd_error_overlay_escape(pd_controller *self);
-void pd_error_overlay_reset(pd_controller *self);
-
-PD_CONTROLLER(inspector);
-bool pd_inspector_enabled(const pd_controller *self);
-bool pd_inspector_pointer(pd_controller *self, const pd_scene *scene, const pam_desktop_pointer_event *pointer);
-void pd_inspector_rebuild(pd_controller *self, pd_ctx *ctx, pd_measure *measure);
-const uint64_t *pd_inspector_roots(const pd_controller *self, size_t *count);
-void pd_inspector_toggle(pd_controller *self);
-
-PD_CONTROLLER(toasts);
-void pd_toasts_show(pd_controller *self, pd_ctx *ctx, pd_measure *measure, const struct pd_wiremap *request);
-bool pd_toasts_dismiss(pd_controller *self, pd_ctx *ctx);
-void pd_toasts_remove(pd_controller *self, pd_ctx *ctx);
-const uint64_t *pd_toasts_roots(const pd_controller *self, size_t *count);
-bool pd_toasts_on_sample(pd_controller *self, pd_ctx *ctx, float value, bool finished);
-
-PD_CONTROLLER(observers);
-void pd_observers_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
-void pd_observers_invalidate(pd_controller *self);
-void pd_observers_evaluate(pd_controller *self, pd_ctx *ctx);
-
-PD_CONTROLLER(gestures);
-void pd_gestures_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
-void pd_gestures_after_commit(pd_controller *self, pd_ctx *ctx);
-void pd_gestures_flush(pd_controller *self, pd_ctx *ctx);
-pd_gesture_outcome pd_gestures_on_pointer(pd_controller *self, pd_ctx *ctx, const pam_desktop_pointer_event *pointer);
-void pd_gestures_on_wheel_zoom(pd_controller *self, pd_ctx *ctx, pam_desktop_point position, float delta);
-void pd_gestures_on_magnify(pd_controller *self, pd_ctx *ctx, pam_desktop_point position,
-                            pam_desktop_gesture_phase phase, float scale);
-void pd_gestures_on_rotate(pd_controller *self, pd_ctx *ctx, pam_desktop_point position,
-                           pam_desktop_gesture_phase phase, float radians);
-void pd_gestures_on_idle(pd_controller *self, pd_ctx *ctx);
-bool pd_gestures_on_hold(pd_controller *self, pd_ctx *ctx);
-void pd_gestures_on_sample(pd_controller *self, pd_ctx *ctx, uint64_t id, float value, bool finished);
-void pd_gestures_on_pose_sample(pd_controller *self, pd_ctx *ctx, uint64_t id, float value, bool finished);
 
 PD_CONTROLLER(windows);
 void pd_windows_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
@@ -242,36 +75,14 @@ bool pd_windows_root_of(const pd_controller *self, pam_desktop_window_id window,
 void pd_windows_on_resized(pd_controller *self, pam_desktop_window_id window, pam_desktop_size size);
 void pd_windows_on_close_requested(pd_controller *self, pd_ctx *ctx, pam_desktop_window_id window);
 
-PD_CONTROLLER(marquees);
-void pd_marquees_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
-void pd_marquees_evaluate(pd_controller *self, pd_ctx *ctx, pd_measure *measure);
-void pd_marquees_on_timer(pd_controller *self, pd_ctx *ctx, uint64_t id);
-void pd_marquees_on_sample(pd_controller *self, pd_ctx *ctx, uint64_t id, float value, bool finished);
-
 /* ---- shell: ported by stage 5b, see pd_shell.h ---------------------------------------- */
 
-/* ---- modules (modules/, printing.rs, i18n.rs; stage 5h) ------------------------------- */
+/* ---- printing.rs (not ported yet) -------------------------------------------------- */
 
-/* Registers the core's own modules in Rust's order (timers, storage, device,
- * permissions, cache, background, toast; files, http and image when the
- * configuration has an HTTP client) through pd_runtime_register_module. */
-void pd_core_modules_register(pd_runtime *runtime, const pam_desktop_runtime_config *config);
-/* `modules::system::Linking`: the `linking` module, which also delivers
- * URLs opened while the application runs. */
-pd_host_module *pd_linking_new(const char *launch_url);
-void pd_linking_deliver(pd_host_module *linking, pd_str url);
 /* `printing::Document::decode`; `error` malloc'd on failure. */
 bool pd_print_document_decode(pd_str text, pam_desktop_print_document *out, char **error);
 void pd_print_document_free(pam_desktop_print_document *document);
-/* `crate::i18n::set_locale` */
-void pd_i18n_set_locale(pd_str tag);
-/* modules::system: `time_zone`, `locale_tag` (malloc'd), `low_power_hint`,
- * `open_url` (NULL or a malloc'd message), `can_open_url`. */
-char *pd_time_zone(void);
-char *pd_locale_tag(void);
-bool pd_low_power_hint(void);
-char *pd_open_url(pd_str url);
-bool pd_can_open_url(pd_str url);
+
 /* runtime_modules.rs `save_file`, `pick_files`, `share_files`: the native
  * dialogs and the sandbox of the files module. */
 void pd_runtime_save_file(pd_runtime *runtime, const uint8_t *payload, size_t len, pd_reply reply);

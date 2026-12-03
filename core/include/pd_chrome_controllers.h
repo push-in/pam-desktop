@@ -13,38 +13,14 @@
 
 #include "pam_desktop_backend.h"
 #include "pd_chrome.h"
-#include "pd_modules_assumed.h"
+#include "pd_context.h"
+#include "pd_controller.h"
 #include "pd_wiremap.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#ifndef PD_CONTROLLERS_ASSUMED_H
-typedef struct pd_controller pd_controller; /* every controller is opaque */
-
-typedef enum pd_overlay_effect_kind {
-    PD_OVERLAY_EFFECT_NONE = 0,
-    PD_OVERLAY_EFFECT_RELOAD,
-    PD_OVERLAY_EFFECT_COPY /* text */
-} pd_overlay_effect_kind;
-
-typedef struct pd_overlay_effect {
-    pd_overlay_effect_kind kind;
-    char *text; /* owned */
-    size_t text_len;
-} pd_overlay_effect;
-
-struct pd_directories;
-struct pd_http_client;
-typedef struct pd_controller_env {
-    const struct pd_directories *directories;
-    struct pd_http_client *http_client;
-    pd_inbox *inbox;
-    bool development;
-    bool dark;
-} pd_controller_env;
-#endif
 
 /* `toast::DISMISS_COMMAND` */
 #define PD_TOAST_DISMISS 100

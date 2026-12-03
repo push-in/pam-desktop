@@ -1,5 +1,6 @@
 /* Host chrome builder (chrome.rs) and Rust's Display of floats. */
 #include "pd_chrome.h"
+#include "pd_rust_fmt.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -96,7 +97,8 @@ static void display(pd_string *out, double value, bool single) {
     }
 }
 
-void pd_display_f32(pd_string *out, float value) { display(out, (double)value, true); }
+/* One Display of f32 in the core: rust_fmt.c. */
+void pd_display_f32(pd_string *out, float value) { pd_rust_fmt_f32(out, value); }
 void pd_display_f64(pd_string *out, double value) { display(out, value, false); }
 
 /* ---- Builder ------------------------------------------------------------------------- */

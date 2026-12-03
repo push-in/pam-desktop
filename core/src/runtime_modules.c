@@ -116,29 +116,7 @@ static const char *last_separator(const char *path) {
     return slash;
 }
 
-bool pd_write_atomically(const char *path, const uint8_t *bytes, size_t len) {
-    const char *slash = last_separator(path);
-    if (slash && slash != path) {
-        char *parent = pd_xstrndup(path, (size_t)(slash - path));
-        bool ok = pd_make_dirs(parent);
-        free(parent);
-        if (!ok) {
-            return false;
-        }
-    }
-    /* `path.with_extension(format!("tmp-{pid}"))` */
-    const char *base = slash ? slash + 1 : path;
-    const char *dot = strrchr(base, '.');
-    size_t stem = dot && dot != base ? (size_t)(dot - path) : strlen(path);
-    char suffix[48];
-    snprintf(suffix, sizeof suffix, ".tmp-%ld", pd_process_id());
-    char *temporary = pd_xmalloc(stem + strlen(suffix) + 1);
-    memcpy(temporary, path, stem);
-    memcpy(temporary + stem, suffix, strlen(suffix) + 1);
-    bool ok = pd_replace_file(temporary, path, bytes, len);
-    free(temporary);
-    return ok;
-}
+/* `modules::storage::write_atomically`: pd_write_atomically (module_support.c). */
 
 static char *read_file(const char *path, size_t *len) {
     FILE *file = fopen(path, "rb");

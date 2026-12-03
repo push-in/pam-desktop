@@ -6,7 +6,21 @@
 
 #include "pam_desktop_engine.h"
 #include "pd_context.h"
+#include "pd_chrome_controllers.h"
+#include "pd_controller.h"
 #include "pd_controllers_assumed.h"
+#include "pd_core_modules.h"
+#include "pd_drawing.h"
+#include "pd_gestures.h"
+#include "pd_i18n.h"
+#include "pd_images.h"
+#include "pd_interaction.h"
+#include "pd_media.h"
+#include "pd_motion.h"
+#include "pd_net_modules.h"
+#include "pd_scrolling.h"
+#include "pd_terminals.h"
+#include "pd_webview.h"
 #include "pd_driver.h"
 #include "pd_inputs.h"
 #include "pd_presenter.h"
@@ -49,8 +63,6 @@ void pd_window_memory_state_changed(pd_window_memory *memory, pam_desktop_window
 /* false with errno set when the file could not be written. */
 bool pd_window_memory_save(pd_window_memory *memory);
 
-/* `modules::storage::write_atomically` */
-bool pd_write_atomically(const char *path, const uint8_t *bytes, size_t len);
 /* serde_json's formatting of an f32 (shortest round trip). */
 void pd_json_write_f32(pd_string *out, float value);
 
@@ -85,13 +97,18 @@ struct pam_desktop_runtime {
     pd_modals *modals;
     pd_coverage *coverage;
     pd_shared_elements *shared_elements;
+    pd_interaction *interaction;
+    pd_gestures *gestures;
+    pd_scrolling *scrolling;
+    pd_motion *motion;
     pd_inputs *inputs;
     pd_text_selection *selection;
     pd_text_layouts *text_layouts;
-    /* ...and the stand-ins of the ones still to come (pd_controllers_assumed.h). */
-    pd_controller *interaction, *motion, *controls, *scrolling, *images, *drawings, *terminals, *media,
-        *web_views, *drag_drop, *error_overlay, *inspector, *toasts, *observers, *gestures, *windows, *marquees,
-        *shell;
+    /* ...the ones behind an opaque pointer of their own header... */
+    pd_controller *images, *drawings, *terminals, *media, *web_views, *error_overlay, *inspector, *toasts,
+        *observers, *marquees, *shell;
+    /* ...and the stand-ins of the ones still to port (pd_controllers_assumed.h). */
+    pd_controller *controls, *drag_drop, *windows;
     pd_controller_env controller_env;
     pd_module_entry *modules;
     size_t module_count, module_cap;
@@ -154,6 +171,10 @@ void pd_runtime_context_menu_chosen(pd_runtime *runtime, uint64_t node, pd_str i
 
 /* Small helpers. */
 static inline pd_str pd_str_from_abi(pam_desktop_str s) { return pd_str_make(s.ptr, s.len); }
+static inline pd_point pd_point_from_abi(pam_desktop_point p) {
+    pd_point out = {p.x, p.y};
+    return out;
+}
 static inline pam_desktop_str pd_abi_str(pd_str s) {
     pam_desktop_str out = {s.ptr, s.len};
     return out;

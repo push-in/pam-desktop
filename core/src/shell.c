@@ -9,6 +9,7 @@
 #include "pd_frame_dump.h"
 #include "pd_json.h"
 #include "pd_shell.h"
+#include "pd_unicode.h"
 #include "pd_trace.h"
 #include "runtime_internal.h"
 
@@ -156,12 +157,14 @@ static char *key_name(pd_str token) {
     if (token.len == 0 || offset != token.len || c <= 0x1F || (c >= 0x7F && c <= 0x9F)) {
         return NULL;
     }
-    /* `char::to_lowercase`: ASCII here; other letters keep their case. */
-    char *key = pd_xstrndup(token.ptr, token.len);
-    if (key[0] >= 'A' && key[0] <= 'Z') {
-        key[0] = (char)(key[0] - 'A' + 'a');
+    /* `char::to_lowercase` (one char may become several). */
+    uint32_t lowered[3];
+    size_t count = pd_char_to_lowercase(c, lowered);
+    pd_string key = {0};
+    for (size_t i = 0; i < count; i++) {
+        pd_string_push_char(&key, lowered[i]);
     }
-    return key;
+    return pd_string_finish(&key);
 }
 
 bool pd_accelerator_parse(pd_str combo, char **key_out, pam_desktop_modifiers *modifiers_out) {
