@@ -3,7 +3,6 @@
  * the Rust code does when the platform feature is missing (no control, no
  * player, no dialog): the core sees "unsupported", never a crash.
  *
- *   webview.rs      WebView2                       -> no web view
  *   menu_theme.rs   dark menu bar painting         -> system menus
  *   instance.rs     single instance pipe           -> always first instance
  *   share.rs        DataTransferManager            -> false
@@ -12,28 +11,6 @@
  *                                                     ported; no provider
  *   dragdrop.rs     OLE drag and drop              -> no drop target */
 #include "w32.h"
-
-/* ---- webview.rs ------------------------------------------------------------------ */
-
-struct w32_web {
-    node_id id;
-};
-
-w32_web *web_host_new(node_id id)
-{
-    w32_web *web = calloc(1, sizeof *web);
-    web->id = id;
-    return web;
-}
-void web_release(w32_app *app, w32_web *web) { free(web); }
-void web_apply(w32_app *app, node_id id, const pam_desktop_web_view_state *state) {}
-bool web_focus(w32_app *app, node_id id) { return false; }
-void web_place(w32_app *app, node_id id, const w32_placement *placement) {}
-void web_detach(w32_app *app, node_id id, HWND parent) {}
-void web_parent_destroyed(w32_web *web, HWND parent) {}
-void web_window_moved(w32_app *app, window_id window) {}
-void web_close_retired(void) {}
-void web_shutdown(void) {}
 
 /* ---- menu_theme.rs ------------------------------------------------------------ */
 
