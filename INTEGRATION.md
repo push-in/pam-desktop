@@ -1,16 +1,15 @@
 # C render core: integration notes
 
 What the final pam-desktop assembly (host binary + GTK/AppKit/Win32 backends)
-links against. The core is the C port of `crates/pam-desktop-ui` (stages
-5a-5h merged on `norust/core-integration`); behaviour and trace output are
-byte-identical to the Rust crate on the 54-trace corpus.
+links against. The core is the C port of the former Rust UI crate (stages
+5a-5h); behaviour and trace output are byte-identical to the pinned Rust
+reference on the 56-trace corpus (see [docs/parity.md](docs/parity.md)).
 
 ## Build
 
 ```sh
-make -C core -j4 BUILD=<dir> \
-    ENGINE_DIR=<pam-native>/engine        # desktop profile of the shared C engine
-    PIXELS_DIR=<pam-desktop>/pixels       # stage 2 (include/ + src/pixels.c)
+make -C core -j4 BUILD=<dir>            # engine/ (vendored, engine/UPSTREAM) and pixels/ by default
+# ENGINE_DIR=<dir> and PIXELS_DIR=<dir> point at other copies
 ```
 
 Outputs:
@@ -27,9 +26,9 @@ Compile flags that matter for parity: `-std=c11 -ffp-contract=off
 (for `pam_desktop_backend.h`), `ENGINE_DIR/include`, `PIXELS_DIR/include`,
 `core/vendor/libvterm/include`.
 
-Release build (what the Rust-vs-C numbers were measured with; Rust ships
-with `opt-level=3`, fat LTO): `make CFLAGS="-O3 -flto=4" OPT="-O3 -flto=4"
-LDFLAGS="-flto=4 -O3" AR=gcc-ar`. The 56-trace corpus is byte-identical at
+Release build: the top-level `make` (`-O3`, LTO, stripped; the Rust host
+shipped with `opt-level=3` and fat LTO) builds this core with the release
+flags; `make DEBUG=1` is the debug build. The 56-trace corpus is byte-identical at
 `-O2` and at `-O3 -flto`; never add `-ffast-math` or allow FP contraction.
 
 Windows (mingw-w64): `make CC=x86_64-w64-mingw32-gcc AR=x86_64-w64-mingw32-ar
@@ -38,7 +37,8 @@ EXE=.exe LDFLAGS=-static`; `src/platform_win32.c` replaces
 
 Tests: `make test` (unit, runtime, text, terminal), `make asan` (all of them
 plus the parity drivers under ASan + UBSan + LSan), `make parity` (C side of
-the Rust parity harnesses under `core/tests/*/`).
+the parity harnesses under `core/tests/*/`, whose Rust side is the pinned
+reference set).
 
 ## Backend side (`include/pam_desktop_backend.h`)
 
