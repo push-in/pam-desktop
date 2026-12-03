@@ -13,7 +13,6 @@
 
 #include "windows_php.h"
 
-#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -287,12 +286,11 @@ static int candidate_order(const runtime_candidate *a, const runtime_candidate *
 }
 
 char *pam_php_installed_in(const char *root) {
-    DIR *listing = opendir(root);
-    if (!listing) return NULL;
+    char **names = pam_list_dir(root);
+    if (!names) return NULL;
     runtime_candidate best = {0};
-    struct dirent *entry;
-    while ((entry = readdir(listing))) {
-        const char *name = entry->d_name;
+    for (char **each = names; *each; each++) {
+        const char *name = *each;
         if (!pam_utf8_valid((const uint8_t *)name, strlen(name)) || !pam_php_valid_version(name, PAM_PHP_BRANCH))
             continue;
         char *directory = pam_path_join(root, name);
@@ -316,7 +314,7 @@ char *pam_php_installed_in(const char *root) {
             free(found.php);
         }
     }
-    closedir(listing);
+    pam_string_list_free(names);
     free(best.order);
     return best.php;
 }
@@ -420,7 +418,7 @@ char *pam_php_runtime_ini(const char *directory) {
 }
 
 char *pam_php_verify(const char *archive, const char *expected) {
-    FILE *file = fopen(archive, "rb");
+    FILE *file = pam_fopen(archive, "rb");
     if (!file) {
         char *reason = pam_os_error(errno);
         char *message = pam_format("cannot read %s: %s", archive, reason);
@@ -535,11 +533,6 @@ static size_t system_roots(pam_der **roots) {
     CertCloseStore(store, 0);
     return count;
 }
-
-/* fs::rename: replaces an existing file. */
-static bool replace_file(const char *from, const char *to) {
-    return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) != 0;
-}
 #endif
 
 char *pam_php_ca_bundle(const char *directory) {
@@ -578,13 +571,9 @@ char *pam_php_ca_bundle(const char *directory) {
 #endif
             written = pam_write_file(partial, pem, strlen(pem)) == 0;
         }
-#ifdef _WIN32
-        bool renamed = written && replace_file(partial, path);
-#else
-        bool renamed = written && rename(partial, path) == 0;
-#endif
+        bool renamed = written && pam_rename(partial, path) == 0;
         if (!written || !renamed) {
-            if (partial) remove(partial);
+            if (partial) pam_remove_file(partial);
             free(partial);
             free(pem);
             /* Another instance wrote it first. */

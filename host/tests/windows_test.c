@@ -1,4 +1,5 @@
-/* Tests of windows_php.c and pe.c, ported from windows_php.rs and pe.rs.
+/* Tests of windows_php.c and pe.c, ported from windows_php.rs and pe.rs
+ * (the temporary folders have non-ASCII names, for the wide API on Windows).
  * They need no Windows: they build and run on Linux and, through the
  * mingw build, under Wine. */
 #include <stdint.h>
@@ -11,7 +12,6 @@
 #include <unistd.h>
 #endif
 
-#include "manifest.h"
 #include "pe.h"
 #include "test.h"
 #include "util.h"
@@ -145,7 +145,7 @@ static void archives_must_match_the_pinned_digest_or_fall_back_to_a_pinned_build
 }
 
 static void verifies_the_archive_digest(void) {
-    char *directory = temp_directory("pam-windows-php");
+    char *directory = temp_directory("pam-windows-php-\xe6\x97\xa5\xe6\x9c\xac");
     CHECK(pam_mkdir_all(directory, 0777) == 0);
     char *archive = pam_path_join(directory, "php.zip");
     write_text(archive, "abc", 3);
@@ -164,7 +164,7 @@ static void verifies_the_archive_digest(void) {
 }
 
 static void finds_the_newest_verified_runtime_and_the_listed_extensions(void) {
-    char *root = temp_directory("pam-windows-php-root");
+    char *root = temp_directory("pam-windows-php-root-Jos\xc3\xa9 A\xc3\xa7\xc3\xa3o");
     static const struct {
         const char *version;
         bool verified;
@@ -322,7 +322,7 @@ static bool file_names_are(const pam_names *paths, const char *const *expected, 
 }
 
 static void follows_only_the_libraries_that_are_loaded(void) {
-    char *directory = temp_directory("pam-pe-imports");
+    char *directory = temp_directory("pam-pe-imports-\xc3\xa7");
     char *ext = pam_path_join(directory, "ext");
     CHECK(pam_mkdir_all(ext, 0777) == 0);
     const char *php_imports[] = {"php8.dll", "kernel32.dll"};

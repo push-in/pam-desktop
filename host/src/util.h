@@ -8,7 +8,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(_WIN32) && defined(__GNUC__)
+/* mingw: built with __USE_MINGW_ANSI_STDIO, whose printf is C99's. */
+#define PAM_PRINTF(f, a) __attribute__((format(gnu_printf, f, a)))
+#elif defined(__GNUC__) || defined(__clang__)
 #define PAM_PRINTF(f, a) __attribute__((format(printf, f, a)))
 #else
 #define PAM_PRINTF(f, a)
@@ -52,8 +55,10 @@ bool pam_utf8_valid(const uint8_t *text, size_t length);
 size_t pam_utf8_count(const char *text, size_t length);
 /* std::process::Command's child setup: SIGPIPE back to its default (the
  * host ignores it, as every Rust program does). For posix_spawn. */
+#ifndef _WIN32
 #include <spawn.h>
 const posix_spawnattr_t *pam_spawn_attributes(void);
+#endif
 
 /* char::is_whitespace (the Unicode White_Space property). */
 bool pam_unicode_whitespace(uint32_t c);
@@ -150,6 +155,19 @@ char *pam_canonicalize(const char *path);
 int pam_copy_file(const char *from, const char *to);
 /* The running executable (`std::env::current_exe`). */
 char *pam_current_exe(void);
+/* The names in a directory (without . and ..), NULL-terminated, in the
+ * order the system lists them; NULL when it cannot be read. On Windows a
+ * name that is not Unicode is left out. Free with pam_string_list_free. */
+char **pam_list_dir(const char *path);
+/* Frees a NULL-terminated list of strings (NULL is fine). */
+void pam_string_list_free(char **list);
+/* fopen with a UTF-8 path (_wfopen on Windows). */
+#include <stdio.h>
+FILE *pam_fopen(const char *path, const char *mode);
+/* `fs::rename` (replaces `to`); 0 or an errno. */
+int pam_rename(const char *from, const char *to);
+/* `fs::remove_file`; 0 or an errno. */
+int pam_remove_file(const char *path);
 
 /* ---- environment ------------------------------------------------------- */
 

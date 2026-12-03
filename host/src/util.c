@@ -775,7 +775,352 @@ char *pam_current_exe(void) {
     return pam_strndup(buffer, (size_t)length);
 #endif
 }
+
+char **pam_list_dir(const char *path) {
+    DIR *listing = opendir(path);
+    if (!listing) return NULL;
+    size_t count = 0, capacity = 16;
+    char **names = pam_xcalloc(capacity + 1, sizeof *names);
+    struct dirent *entry;
+    while ((entry = readdir(listing))) {
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
+        if (count == capacity) {
+            capacity *= 2;
+            names = pam_xrealloc(names, (capacity + 1) * sizeof *names);
+        }
+        names[count++] = pam_strdup(entry->d_name);
+        names[count] = NULL;
+    }
+    closedir(listing);
+    return names;
+}
+
+FILE *pam_fopen(const char *path, const char *mode) { return fopen(path, mode); }
+
+int pam_rename(const char *from, const char *to) { return rename(from, to) == 0 ? 0 : errno; }
+
+int pam_remove_file(const char *path) { return unlink(path) == 0 ? 0 : errno; }
+#else
+/* Windows: the wide-character API with paths converted from UTF-8, so
+ * names outside the ANSI code page work, as they do in Rust's std. Errors
+ * are mapped to errno values (Rust shows the Windows text instead). */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+static wchar_t *wide_path(const char *path) {
+    int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    if (size <= 0) return NULL;
+    wchar_t *result = pam_xcalloc((size_t)size, sizeof *result);
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, result, size);
+    return result;
+}
+
+static char *utf8_path(const wchar_t *path) {
+    int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1, NULL, 0, NULL, NULL);
+    if (size <= 0) return NULL;
+    char *result = pam_xmalloc((size_t)size);
+    WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1, result, size, NULL, NULL);
+    return result;
+}
+
+static int errno_of(DWORD code) {
+    switch (code) {
+    case ERROR_FILE_NOT_FOUND:
+    case ERROR_PATH_NOT_FOUND:
+    case ERROR_INVALID_NAME:
+        return ENOENT;
+    case ERROR_ACCESS_DENIED:
+    case ERROR_SHARING_VIOLATION:
+        return EACCES;
+    case ERROR_ALREADY_EXISTS:
+    case ERROR_FILE_EXISTS:
+        return EEXIST;
+    case ERROR_DIR_NOT_EMPTY:
+        return ENOTEMPTY;
+    case ERROR_NOT_ENOUGH_MEMORY:
+    case ERROR_OUTOFMEMORY:
+        return ENOMEM;
+    case ERROR_DISK_FULL:
+    case ERROR_HANDLE_DISK_FULL:
+        return ENOSPC;
+    default:
+        return EIO;
+    }
+}
+
+static DWORD attributes(const char *path) {
+    wchar_t *name = wide_path(path);
+    DWORD result = name ? GetFileAttributesW(name) : INVALID_FILE_ATTRIBUTES;
+    free(name);
+    return result;
+}
+
+/* Follows a reparse point the way stat does: opens the target. */
+static bool followed(const char *path, BY_HANDLE_FILE_INFORMATION *information) {
+    wchar_t *name = wide_path(path);
+    if (!name) return false;
+    HANDLE file = CreateFileW(name, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    free(name);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    bool ok = GetFileInformationByHandle(file, information) != 0;
+    CloseHandle(file);
+    return ok;
+}
+
+bool pam_exists(const char *path) {
+    BY_HANDLE_FILE_INFORMATION information;
+    return followed(path, &information);
+}
+
+bool pam_is_dir(const char *path) {
+    BY_HANDLE_FILE_INFORMATION information;
+    return followed(path, &information) && (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+bool pam_is_file(const char *path) {
+    BY_HANDLE_FILE_INFORMATION information;
+    return followed(path, &information) && !(information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+bool pam_is_symlink(const char *path) {
+    DWORD found = attributes(path);
+    return found != INVALID_FILE_ATTRIBUTES && (found & FILE_ATTRIBUTE_REPARSE_POINT);
+}
+
+int pam_mkdir_all(const char *path, unsigned mode) {
+    if (!path[0]) return 0;
+    if (pam_is_dir(path)) return 0;
+    char *parent = pam_path_parent(path);
+    if (parent && parent[0]) {
+        int error = pam_mkdir_all(parent, mode);
+        if (error) {
+            free(parent);
+            return error;
+        }
+    }
+    free(parent);
+    wchar_t *name = wide_path(path);
+    if (!name) return EINVAL;
+    BOOL made = CreateDirectoryW(name, NULL);
+    DWORD code = GetLastError();
+    free(name);
+    if (!made) {
+        if (code == ERROR_ALREADY_EXISTS && pam_is_dir(path)) return 0;
+        return errno_of(code);
+    }
+    return 0;
+}
+
+static int remove_tree(const wchar_t *directory) {
+    size_t length = wcslen(directory);
+    wchar_t *pattern = pam_xcalloc(length + 3, sizeof *pattern);
+    memcpy(pattern, directory, length * sizeof *pattern);
+    wcscpy(pattern + length, L"\\*");
+    WIN32_FIND_DATAW found;
+    HANDLE search = FindFirstFileW(pattern, &found);
+    free(pattern);
+    if (search == INVALID_HANDLE_VALUE) return errno_of(GetLastError());
+    int result = 0;
+    do {
+        if (!wcscmp(found.cFileName, L".") || !wcscmp(found.cFileName, L"..")) continue;
+        size_t name_length = wcslen(found.cFileName);
+        wchar_t *child = pam_xcalloc(length + name_length + 2, sizeof *child);
+        memcpy(child, directory, length * sizeof *child);
+        child[length] = L'\\';
+        memcpy(child + length + 1, found.cFileName, name_length * sizeof *child);
+        bool is_directory = found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY;
+        /* A link (junction or symlink) is removed, never followed. */
+        bool link = found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT;
+        if (found.dwFileAttributes & FILE_ATTRIBUTE_READONLY)
+            SetFileAttributesW(child, found.dwFileAttributes & ~(DWORD)FILE_ATTRIBUTE_READONLY);
+        if (is_directory && !link) {
+            result = remove_tree(child);
+            if (!result && !RemoveDirectoryW(child)) result = errno_of(GetLastError());
+        } else if (is_directory) {
+            if (!RemoveDirectoryW(child)) result = errno_of(GetLastError());
+        } else if (!DeleteFileW(child)) {
+            result = errno_of(GetLastError());
+        }
+        free(child);
+    } while (!result && FindNextFileW(search, &found));
+    FindClose(search);
+    return result;
+}
+
+int pam_remove_dir_all(const char *path) {
+    wchar_t *name = wide_path(path);
+    if (!name) return EINVAL;
+    DWORD found = GetFileAttributesW(name);
+    int result = 0;
+    if (found == INVALID_FILE_ATTRIBUTES) result = errno_of(GetLastError());
+    else if (!(found & FILE_ATTRIBUTE_DIRECTORY)) result = DeleteFileW(name) ? 0 : errno_of(GetLastError());
+    else if (found & FILE_ATTRIBUTE_REPARSE_POINT) result = RemoveDirectoryW(name) ? 0 : errno_of(GetLastError());
+    else {
+        result = remove_tree(name);
+        if (!result && !RemoveDirectoryW(name)) result = errno_of(GetLastError());
+    }
+    free(name);
+    return result;
+}
+
+static HANDLE open_file(const char *path, bool write, DWORD *error) {
+    wchar_t *name = wide_path(path);
+    if (!name) {
+        *error = ERROR_INVALID_NAME;
+        return INVALID_HANDLE_VALUE;
+    }
+    HANDLE file = write ? CreateFileW(name, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                                      CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL)
+                        : CreateFileW(name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    *error = GetLastError();
+    free(name);
+    return file;
+}
+
+int pam_read_file(const char *path, size_t limit, pam_buf *output) {
+    DWORD code;
+    HANDLE file = open_file(path, false, &code);
+    if (file == INVALID_HANDLE_VALUE) return errno_of(code);
+    uint8_t chunk[65536];
+    for (;;) {
+        DWORD count = 0;
+        if (!ReadFile(file, chunk, sizeof chunk, &count, NULL)) {
+            code = GetLastError();
+            CloseHandle(file);
+            return errno_of(code);
+        }
+        if (count == 0) break;
+        if (output->length + count > limit) {
+            CloseHandle(file);
+            return EFBIG;
+        }
+        pam_buf_append(output, chunk, count);
+    }
+    CloseHandle(file);
+    return 0;
+}
+
+static int write_all(HANDLE file, const void *bytes, size_t length) {
+    const uint8_t *data = bytes;
+    while (length) {
+        DWORD count = 0, step = length > 0x40000000u ? 0x40000000u : (DWORD)length;
+        if (!WriteFile(file, data, step, &count, NULL)) return errno_of(GetLastError());
+        data += count, length -= count;
+    }
+    return 0;
+}
+
+int pam_write_file(const char *path, const void *bytes, size_t length) {
+    DWORD code;
+    HANDLE file = open_file(path, true, &code);
+    if (file == INVALID_HANDLE_VALUE) return errno_of(code);
+    int error = write_all(file, bytes, length);
+    if (!CloseHandle(file) && !error) error = errno_of(GetLastError());
+    return error;
+}
+
+char *pam_canonicalize(const char *path) {
+    wchar_t *name = wide_path(path);
+    if (!name) {
+        errno = EINVAL;
+        return NULL;
+    }
+    HANDLE file = CreateFileW(name, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                              FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    free(name);
+    if (file == INVALID_HANDLE_VALUE) {
+        errno = errno_of(GetLastError());
+        return NULL;
+    }
+    wchar_t buffer[32768];
+    DWORD length = GetFinalPathNameByHandleW(file, buffer, 32768, 0);
+    CloseHandle(file);
+    if (length == 0 || length >= 32768) {
+        errno = EIO;
+        return NULL;
+    }
+    /* Like Rust: the verbatim form (\\?\C:\…). */
+    return utf8_path(buffer);
+}
+
+int pam_copy_file(const char *from, const char *to) {
+    wchar_t *source = wide_path(from), *target = wide_path(to);
+    int error = source && target ? (CopyFileW(source, target, FALSE) ? 0 : errno_of(GetLastError())) : EINVAL;
+    free(source);
+    free(target);
+    return error;
+}
+
+char *pam_current_exe(void) {
+    wchar_t buffer[32768];
+    DWORD length = GetModuleFileNameW(NULL, buffer, 32768);
+    if (length == 0 || length >= 32768) return NULL;
+    return utf8_path(buffer);
+}
+
+char **pam_list_dir(const char *path) {
+    wchar_t *name = wide_path(path);
+    if (!name) return NULL;
+    size_t length = wcslen(name);
+    wchar_t *pattern = pam_xcalloc(length + 3, sizeof *pattern);
+    memcpy(pattern, name, length * sizeof *pattern);
+    wcscpy(pattern + length, L"\\*");
+    free(name);
+    WIN32_FIND_DATAW found;
+    HANDLE search = FindFirstFileW(pattern, &found);
+    free(pattern);
+    if (search == INVALID_HANDLE_VALUE) return NULL;
+    size_t count = 0, capacity = 16;
+    char **names = pam_xcalloc(capacity + 1, sizeof *names);
+    do {
+        if (!wcscmp(found.cFileName, L".") || !wcscmp(found.cFileName, L"..")) continue;
+        char *entry = utf8_path(found.cFileName);
+        if (!entry) continue; /* not Unicode (unpaired surrogates): to_str fails */
+        if (count == capacity) {
+            capacity *= 2;
+            names = pam_xrealloc(names, (capacity + 1) * sizeof *names);
+        }
+        names[count++] = entry;
+        names[count] = NULL;
+    } while (FindNextFileW(search, &found));
+    FindClose(search);
+    return names;
+}
+
+FILE *pam_fopen(const char *path, const char *mode) {
+    wchar_t *name = wide_path(path), *wide_mode = wide_path(mode);
+    FILE *file = name && wide_mode ? _wfopen(name, wide_mode) : NULL;
+    if (!name || !wide_mode) errno = EINVAL;
+    free(name);
+    free(wide_mode);
+    return file;
+}
+
+int pam_rename(const char *from, const char *to) {
+    wchar_t *source = wide_path(from), *target = wide_path(to);
+    int error = source && target
+                    ? (MoveFileExW(source, target, MOVEFILE_REPLACE_EXISTING) ? 0 : errno_of(GetLastError()))
+                    : EINVAL;
+    free(source);
+    free(target);
+    return error;
+}
+
+int pam_remove_file(const char *path) {
+    wchar_t *name = wide_path(path);
+    int error = name ? (DeleteFileW(name) ? 0 : errno_of(GetLastError())) : EINVAL;
+    free(name);
+    return error;
+}
 #endif
+
+void pam_string_list_free(char **list) {
+    if (!list) return;
+    for (char **item = list; *item; item++) free(*item);
+    free(list);
+}
 
 const char *pam_env(const char *name) { return getenv(name); }
 
@@ -857,6 +1202,7 @@ void pam_trim(const char *text, size_t length, size_t *start, size_t *end) {
     *end = to;
 }
 
+#ifndef _WIN32
 static posix_spawnattr_t spawn_attributes;
 static pthread_once_t spawn_once = PTHREAD_ONCE_INIT;
 
@@ -873,3 +1219,4 @@ const posix_spawnattr_t *pam_spawn_attributes(void) {
     pthread_once(&spawn_once, init_spawn_attributes);
     return &spawn_attributes;
 }
+#endif

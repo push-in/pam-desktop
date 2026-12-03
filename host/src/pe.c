@@ -2,7 +2,6 @@
  * directory that a set of images loads. */
 #include "pe.h"
 
-#include <dirent.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -196,15 +195,13 @@ static const char *map_get(const library_map *map, const char *name) {
 
 static bool list_libraries(const char *directory, library_map *map) {
     memset(map, 0, sizeof *map);
-    DIR *listing = opendir(directory);
-    if (!listing) return false;
-    struct dirent *entry;
-    while ((entry = readdir(listing))) {
-        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
-        if (!pam_utf8_valid((const uint8_t *)entry->d_name, strlen(entry->d_name))) continue;
-        char *name = pam_strdup(entry->d_name);
+    char **entries = pam_list_dir(directory);
+    if (!entries) return false;
+    for (char **each = entries; *each; each++) {
+        if (!pam_utf8_valid((const uint8_t *)*each, strlen(*each))) continue;
+        char *name = pam_strdup(*each);
         lower_ascii(name);
-        char *path = pam_path_join(directory, entry->d_name);
+        char *path = pam_path_join(directory, *each);
         if (pam_ends_with(name, ".dll") && pam_is_file(path)) {
             bool found;
             size_t at = names_find(&map->names, name, &found);
@@ -223,7 +220,7 @@ static bool list_libraries(const char *directory, library_map *map) {
         free(path);
         free(name);
     }
-    closedir(listing);
+    pam_string_list_free(entries);
     return true;
 }
 

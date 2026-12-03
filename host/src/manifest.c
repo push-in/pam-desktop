@@ -1,7 +1,12 @@
 #define _GNU_SOURCE
 #include "manifest.h"
 
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
+#endif
 #include <errno.h>
 #include <math.h>
 #include <stdio.h>
@@ -422,11 +427,6 @@ char *pam_manifest_entry(const pam_manifest *manifest) {
     return pam_strdup(PAM_DEFAULT_ENTRY);
 }
 
-void pam_string_list_free(char **list) {
-    if (!list) return;
-    for (char **item = list; *item; item++) free(*item);
-    free(list);
-}
 
 /* Manifest::string_list: NULL error and the list (NULL when absent). */
 static char *string_list(const pam_manifest *manifest, const char *key, size_t limit, char ***out) {

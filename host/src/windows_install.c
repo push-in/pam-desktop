@@ -31,13 +31,6 @@ static unsigned long process_id(void) {
 #endif
 }
 
-static bool move_directory(const char *from, const char *to) {
-#ifdef _WIN32
-    return MoveFileExA(from, to, 0) != 0;
-#else
-    return rename(from, to) == 0;
-#endif
-}
 
 /* The steps inside the staging directory: the installed php.exe or the error. */
 static char *install_staged(pam_http_client *client, const pam_php_source *source, const char *stage,
@@ -52,7 +45,7 @@ static char *install_staged(pam_http_client *client, const pam_php_source *sourc
         if (code) error = pam_os_error(code);
     }
     if (!error) error = pam_php_extract(archive, extracted);
-    if (!error) remove(archive);
+    if (!error) pam_remove_file(archive);
     char *candidate = pam_path_join(extracted, "php.exe");
     if (!error && !pam_is_file(candidate)) error = pam_strdup("the PHP archive has no php.exe");
     free(candidate);
@@ -78,8 +71,9 @@ static char *install_staged(pam_http_client *client, const pam_php_source *sourc
     }
     if (!error) {
         pam_remove_dir_all(target);
-        if (!move_directory(extracted, target)) {
-            char *reason = pam_os_error(errno);
+        int code = pam_rename(extracted, target);
+        if (code) {
+            char *reason = pam_os_error(code);
             error = pam_format("cannot install PHP into %s: %s", target, reason);
             free(reason);
         }

@@ -10,6 +10,7 @@
 
 #include "backend_assumed.h"
 #include "json.h"
+#include "util.h"
 
 #define PAM_MANIFEST_FILE "pam-desktop.json"
 #define PAM_DEFAULT_ENTRY "index.php"
@@ -49,7 +50,7 @@ pam_window_config pam_manifest_window(const pam_manifest *manifest);
 /* updates: NULL with `*config` NULL (none) or set, or the error. */
 char *pam_manifest_updates(const pam_manifest *manifest, pam_update_config **config);
 void pam_update_config_free(pam_update_config *config);
-void pam_string_list_free(char **list);
+/* pam_string_list_free is in util.h. */
 
 /* The shared validators: NULL when valid, else the message. */
 char *pam_validate_identifier(const char *identifier);
