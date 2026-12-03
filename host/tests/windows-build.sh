@@ -15,7 +15,7 @@ export WINEDEBUG=-all
 [ -n "${WINEPREFIX:-}" ] || export WINEPREFIX="$work/wine"
 wineboot -i >/dev/null 2>&1 || true
 status=0
-for t in json_test windows_test; do
+for t in json_test windows_test core_adapter_test host_test net_test; do
     echo "== $t.exe (wine)"
     xvfb-run -a wine "build-windows/$t.exe" || status=1
 done

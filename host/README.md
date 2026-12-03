@@ -63,26 +63,49 @@ After the merge `SSH_DIR` defaults to `modules/ssh` and `CORE_DIR` to `../core`.
 | Check | Result |
 |---|---|
 | unit tests (`make test`, and `make asan`) | host 116, json 45, net 174, windows 212, core adapter 68 checks; 0 failures, ASan/UBSan clean |
-| Rust × C fixtures (`compare.py`, all commands) | 36 613 / 36 613 identical |
+| Rust × C fixtures (`compare.py`, all commands) | 37 108 / 37 108 identical |
 | Rust × C through the core adapter (sqlite, secure, secure-interop) | 370 / 370 identical |
 | ssh module through the adapter × through 7b's stand-ins (`make ssh-test`, `make ssh-asan`) | 92 / 92 lines identical, ASan/UBSan clean |
 | host + ssh modules through the real core's `pd_reply`, inbox and terminal hub (`make core-test`) | 25 / 25 checks |
 | newest glibc symbol of `pam-desktop-host` (`make glibc`) | GLIBC_2.34 (limit 2.35) |
 | secure-storage interop with a real Secret Service | Rust → C and C → Rust |
 
+## The host binary, Rust × C
+
+`pam-desktop --version` (process start to exit), same machine, 3 rounds, median. Linux: 900 runs each, peak RSS from `/usr/bin/time`. Windows: under Wine 10.7 (no Windows machine here), 3 × 20 runs, the time includes Wine's process start; RSS is the Wine process. Rust: `cargo build --release` (Linux, glibc); `x86_64-pc-windows-gnu` release with its `WebView2Loader.dll` (161 kB) beside it. C: `-O2 -flto`, stripped; `make windows`.
+
+| Platform | Size Rust → C | Startup Rust → C | Peak RSS Rust → C |
+|---|---|---|---|
+| Linux x86_64 | 15.2 MB → 1.79 MB | 5.10 ms → 0.52 ms | 11.8 MiB → 2.1 MiB |
+| Windows x64 (Wine) | 10.1 MB (+0.16 MB DLL) → 1.95 MB | 55–56 ms → 37–42 ms | 48 MiB → 28 MiB |
+
+The C host links no render backend yet (a separate stage), the Rust one carries GTK/WebKitGTK (Linux) and WebView2 (Windows): part of the difference will go when the backend links.
+
 ## Windows
 
-What exists for Windows today, precisely:
+The whole host builds for Windows x64 with mingw-w64 (`make windows`, all of `src/` but `dev_links.c`, which is Linux only in Rust too) into `build-windows/`: `pam-desktop-host.exe` (windowed subsystem, stripped, static, no DLL beyond the system's and the UCRT), the tests and `recorder.exe`. What each Rust dependency became:
 
-- **Builds and is tested with mingw-w64** (`make windows`; tests `make windows-test` under Wine, or `tests/windows-build.sh` in a container): `util.c` (UTF-8 paths through the wide Win32 API), `json.c`, `json_struct.c`, `ryu_d2d.c`, `manifest.c`, `pe.c` (PE imports and delay loads), `windows_php.c` (picking, verifying and configuring the official PHP 8.5 build of windows.php.net), `console.c` (attach to the parent console). Under Wine: `json_test.exe` 45/45 checks, `windows_test.exe` 210/210.
-- **Passes a mingw-w64 syntax check (`-fsyntax-only`) but is not linked into any Windows program or test**: `windows_install.c` (download, verify, extract and move PHP into `%LOCALAPPDATA%\PAM Desktop\php\<version>`, run it once to check it, read the system certificate store), `host.c`, `main.c`, `paths.c`, `module.c`, `aes_gcm.c`, `ed25519.c`, `sqlite_module.c`, `updates_module.c`, `uri.c`, `wiremap.c`, `core_adapter.c`.
-- **Does not build for Windows yet** (POSIX only): `http_client.c` (BSD sockets, libcurl through `dlopen`), `websocket_module.c` (sockets), `secure_storage.c` (`O_CLOEXEC`; and only the Linux keychain exists, `keychain_linux.c` = libsecret: no Credential Manager store, no macOS Keychain store), `updater.c`, `bundle.c`, `dev_links.c`, `runtime_install.c` (`posix_spawn`, `sys/wait.h`), `tar_gz.c` (needs zlib for mingw). So there is no `pam-desktop-host.exe` yet, and the Windows parts of `apply-update` (waiting for the parent, relaunch), WinHTTP or curl, and Credential Manager are not written in C.
+| Rust on Windows | C |
+|---|---|
+| ureq + native-tls (SChannel) | `http_client.c` (resolve, connect, timeouts, redirects, error wording) over `curl_windows.c`, a small libcurl subset (HTTP/1.1 framing) on `stream_windows.c` = SChannel. Not WinHTTP: the client already does the connection itself and needs ureq's exact failures, which WinHTTP hides. Gap: no proxy. Rust's ureq takes one from `ALL_PROXY`/`HTTPS_PROXY`/`HTTP_PROXY` (on Linux the C client hands those requests to libcurl); on Windows the C client ignores them and connects directly |
+| tungstenite + rustls (native roots) | `websocket_module.c` on Winsock and the same SChannel stream; the trust store is the Windows one in both |
+| keyring 3.6.3 windows-native | `keychain_windows.c`: Credential Manager generic credentials, target `<account>.<service>`, UTF-16LE blob; entries written by the Rust host are read and the other way round |
+| updater (`tasklist`, `Expand-Archive`, `pam-desktop-update.exe`, rename retries) | `updater.c` with the same commands through `process.c` (CreateProcessW, Rust's argument quoting, hidden windows) |
+| flate2 / tar | `tar_gz.c` with zlib 1.3.1's inflate vendored (`vendor/zlib`, `Z_SOLO`) |
+| `std::process`, `std::fs`, `io::Error` | `process.c`, `util.c` (UTF-8 paths through the wide API; errors as `<FormatMessageW text> (os error N)`, like Rust) |
 
-Steps on a real Windows 10/11 x64 machine (from this worktree):
+Cross build and tests (Linux, throwaway container with mingw-w64, make, wine, xvfb-run):
 
-1. Install MSYS2, open the *MINGW64* shell, `pacman -S --needed mingw-w64-x86_64-gcc make`.
-2. `cd host && make windows WINDOWS_CC=gcc WINDOWS_AR=ar` (or cross-build on Linux with `make windows` and copy `host/build-windows/*.exe`).
-3. Run `build-windows\json_test.exe` and `build-windows\windows_test.exe` from `cmd.exe`: expect `4 tests, 45 checks, 0 failures` and `9 tests, 210 checks, 0 failures` (the same counts as under Wine; Linux runs 212 because two checks have POSIX variants). A failure prints the file, the line and the check.
-4. Report the Windows build number (`ver`) with the two summary lines.
+```sh
+docker run --rm --network none --cpus=4 --memory=4g -v "$PWD:/src:ro" IMAGE sh /src/tests/windows-build.sh
+```
 
-Not testable on Windows yet: secure storage, the HTTP client, WebSockets, updates and `apply-update` (see the list above).
+Under Wine 10 (Alpine container): `json_test` 45, `windows_test` 235 (Credential Manager and child processes included), `core_adapter_test` 68, `host_test` 110, `net_test` 174 checks, 0 failures (HTTP client over real sockets, redirects, uploads, timeouts, cancel, the updates module and WebSockets against local servers). `recorder.exe` replays the inputs of the pure commands of `compare.py` (json, floats, wiremap, versions, feed, apply-options, authorize, release-tag, affirmative): 36 039 / 36 039 lines identical to the Linux recorder, which equals Rust's. TLS against a real server, `apply-update` end to end and the bundle launcher were not exercised under Wine.
+
+On a real Windows 10/11 x64 machine, copy `host/build-windows/` and run from `cmd.exe`:
+
+1. `json_test.exe`, `windows_test.exe`, `core_adapter_test.exe`, `host_test.exe`, `net_test.exe`: each ends with `N tests, M checks, 0 failures` (the counts above). A failure prints the file, line and check.
+2. `pam-desktop-host.exe --version` prints `pam-desktop 2.3.1` in the console it was started from.
+3. Report `ver` and the five summary lines.
+
+Building on Windows itself: MSYS2 *UCRT64* shell, `pacman -S --needed mingw-w64-ucrt-x86_64-gcc make`, then `make windows WINDOWS_CC=gcc WINDOWS_AR=ar`.
