@@ -8,7 +8,7 @@
 BUILD ?= build
 CC ?= cc
 AR ?= ar
-OPT ?= -O2
+OPT ?= -O3
 SANITIZE ?=
 CFLAGS_BASE = -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Wshadow -Wno-unused-parameter \
 	-ffp-contract=off -fno-fast-math -fPIC -Iinclude -Isrc -Ivendor/ryu -Ivendor/monocypher -Ivendor/bearssl/inc
@@ -172,7 +172,7 @@ ssh-asan:
 # under $(BUILD)/core.
 #   make core-test CORE_DIR=../../pam-desktop-core-integration/core SSH_DIR=...   (before the merge)
 CORE_DIR ?= ../core
-CORE_ENGINE_INCLUDE ?= $(CORE_DIR)/../../pam-native-engine-desktop/engine/include
+CORE_ENGINE_INCLUDE ?= $(CORE_DIR)/../engine/include
 CORE_BUILD = $(abspath $(BUILD))/core
 CORE_LIBS = $(CORE_BUILD)/libpam_desktop_core.a $(CORE_BUILD)/engine/libpam_desktop_engine.a
 CORE_CFLAGS = -DPAM_HOST_WITH_CORE -I$(CORE_DIR)/include -I$(CORE_DIR)/../include -I$(CORE_ENGINE_INCLUDE)
@@ -201,3 +201,41 @@ core-test: $(CORE_BUILD)/core_link
 	$(CORE_BUILD)/core_link
 
 .PHONY: core-test
+
+# The pam-desktop executable: the host, the render core, the platform backend
+# (GTK 4 here; AppKit and Win32 from their own builds), the host modules and
+# the ssh module, linked into one program. adapters/backend_link.c is the
+# real pam_backend_run (main.c's is weak). The top-level Makefile calls this
+# with the release flags; `make app` alone uses this Makefile's defaults.
+BACKEND ?= gtk
+BACKEND_DIR = ../backends/$(BACKEND)
+BACKEND_BUILD = $(abspath $(BUILD))/$(BACKEND)
+BACKEND_LIB = $(BACKEND_BUILD)/libpam_desktop_$(BACKEND).a
+BACKEND_MAKEFLAGS ?=
+CORE_MAKEFLAGS ?=
+GTK_PACKAGES = gtk4 gtk4-x11 xcb pangoft2 fontconfig harfbuzz gstreamer-1.0 gstreamer-video-1.0 gio-unix-2.0
+APP_LIBS = $(if $(filter gtk,$(BACKEND)),$(shell pkg-config --libs $(GTK_PACKAGES)),)
+
+$(BACKEND_LIB): FORCE
+	$(MAKE) -C $(BACKEND_DIR) BUILD=$(BACKEND_BUILD) CORE_DIR=$(abspath $(CORE_DIR)) \
+		ENGINE_DIR=$(abspath $(CORE_DIR)/../engine) $(BACKEND_MAKEFLAGS) $(BACKEND_LIB)
+
+APP_CORE_LIBS: FORCE
+	$(MAKE) -C $(CORE_DIR) BUILD=$(CORE_BUILD) $(CORE_MAKEFLAGS) $(CORE_LIBS)
+
+$(CORE_BUILD)/host/backend_link.o: adapters/backend_link.c src/core_adapter.h src/backend_assumed.h $(SSH_HEADERS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CORE_CFLAGS) $(CFLAGS_ALL) -D_GNU_SOURCE -DPAM_DESKTOP_WITH_SSH -I$(BACKEND_DIR)/include \
+		-Iadapters/ssh -c $< -o $@
+
+APP_OBJECTS = $(CORE_BUILD)/host/backend_link.o $(CORE_BUILD)/host/core_adapter.o \
+	$(CORE_BUILD)/host/ssh_core_adapter.o $(SSH_OBJECTS)
+
+$(BUILD)/pam-desktop: src/main.c APP_CORE_LIBS $(BACKEND_LIB) $(APP_OBJECTS) $(LIBRARY) $(SSH_VENDOR)
+	$(CC) $(CFLAGS_ALL) src/main.c $(APP_OBJECTS) -Wl,--start-group $(LIBRARY) $(BACKEND_LIB) $(CORE_LIBS) \
+		$(SSH_VENDOR) -Wl,--end-group -o $@ $(LDFLAGS_ALL) $(APP_LIBS) $(LDLIBS)
+
+app: $(BUILD)/pam-desktop
+
+FORCE:
+.PHONY: app APP_CORE_LIBS FORCE
