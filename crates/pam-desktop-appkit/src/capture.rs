@@ -53,14 +53,14 @@ pub fn schedule(mtm: MainThreadMarker) {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Step {
+pub(crate) enum Step {
     Click(f64, f64),
     Move(f64, f64),
     Scroll(f64, f64, f64),
     Sleep(f64),
 }
 
-fn parse_input(script: &str) -> Vec<Step> {
+pub(crate) fn parse_input(script: &str) -> Vec<Step> {
     let point = |value: &str| {
         let (x, y) = value.split_once(',')?;
         Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
@@ -86,7 +86,7 @@ fn parse_input(script: &str) -> Vec<Step> {
 
 /// Replays `steps[index..]` on the first visible window, waiting for one
 /// every second at most `attempts` times.
-fn replay(mtm: MainThreadMarker, steps: Vec<Step>, index: usize, attempts: u32) {
+pub(crate) fn replay(mtm: MainThreadMarker, steps: Vec<Step>, index: usize, attempts: u32) {
     let windows = NSApplication::sharedApplication(mtm).windows();
     let Some(window) = windows.iter().find(|window| window.isVisible()) else {
         if attempts > 0 {
