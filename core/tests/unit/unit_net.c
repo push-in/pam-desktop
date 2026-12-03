@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "pd_net_modules.h"
+#include "pd_watch.h"
 #include "test.h"
 
 #define S(text) pd_str_c(text)
@@ -437,6 +438,41 @@ static void packed_headers_keep_only_safe_lines(void) {
     pd_string_free(&text);
 }
 
+/* watch.rs fingerprint_tracks_watched_files_only. */
+static void fingerprint_tracks_watched_files_only(void) {
+    char *root = temporary("watch");
+    CHECK(root != NULL);
+    if (!root) {
+        return;
+    }
+    char path[1024];
+    snprintf(path, sizeof path, "%s/src", root);
+    mkdir(path, 0777);
+    snprintf(path, sizeof path, "%s/vendor", root);
+    mkdir(path, 0777);
+    snprintf(path, sizeof path, "%s/vendor/package", root);
+    mkdir(path, 0777);
+    snprintf(path, sizeof path, "%s/src/App.php", root);
+    write_bytes(path, "<?php");
+    char *roots[1] = {root};
+    uint64_t initial = pd_watch_fingerprint(roots, 1);
+
+    snprintf(path, sizeof path, "%s/vendor/package/Ignored.php", root);
+    write_bytes(path, "<?php");
+    snprintf(path, sizeof path, "%s/src/notes.txt", root);
+    write_bytes(path, "ignored");
+    CHECK(pd_watch_fingerprint(roots, 1) == initial);
+
+    snprintf(path, sizeof path, "%s/src/App.php", root);
+    write_bytes(path, "<?php // changed");
+    CHECK(pd_watch_fingerprint(roots, 1) != initial);
+
+    char command[1100];
+    snprintf(command, sizeof command, "rm -rf '%s'", root);
+    CHECK(system(command) == 0);
+    free(root);
+}
+
 const pd_test pd_net_tests[] = {
     {"mime_types_follow_the_extension", mime_types_follow_the_extension},
     {"extensions_come_from_mime_patterns", extensions_come_from_mime_patterns},
@@ -451,5 +487,6 @@ const pd_test pd_net_tests[] = {
     {"loopback_hosts_and_origins_are_recognised", loopback_hosts_and_origins_are_recognised},
     {"cache_files_are_named_by_the_digest_of_the_key", cache_files_are_named_by_the_digest_of_the_key},
     {"packed_headers_keep_only_safe_lines", packed_headers_keep_only_safe_lines},
+    {"fingerprint_tracks_watched_files_only", fingerprint_tracks_watched_files_only},
 };
 const size_t pd_net_test_count = sizeof pd_net_tests / sizeof pd_net_tests[0];

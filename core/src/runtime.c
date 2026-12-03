@@ -18,6 +18,7 @@
 #include "pd_keys.h"
 #include "pd_trace_hooks.h"
 #include "runtime_internal.h"
+#include "pd_watch.h"
 
 /* A ported controller: allocated and initialised in place. */
 #define NEW_CONTROLLER(name, init)                                                                               \
@@ -774,7 +775,9 @@ pd_runtime *pd_runtime_new(pam_desktop_backend backend, pd_inbox *inbox, pam_des
         pd_runtime_drop(runtime);
         return NULL;
     }
-    /* Development: the source watcher (watch.rs) belongs to the host (stage 7). */
+    if (config->development && config->watch_count > 0) {
+        pd_watch_start(config->watch, config->watch_count, runtime->inbox);
+    }
 
     runtime->animator = pd_animator_new();
     NEW_CONTROLLER(navigation, pd_navigation_init);
