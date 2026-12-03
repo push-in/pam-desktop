@@ -1156,9 +1156,15 @@ def update_bundle(root, version, identifier="dev.pam.example", tamper=False):
 
 def tar_directory(source, archive, roots):
     buffer = io.BytesIO()
+    def pinned(info):
+        # Both sides must get the same archive (its SHA-256 lands in the
+        # rejection marker) even when their trees are written a second apart.
+        info.mtime = int(NOW)
+        return info
+
     with tarfile.open(fileobj=buffer, mode="w", format=tarfile.USTAR_FORMAT) as tar:
         for name in roots:
-            tar.add(os.path.join(source, name), arcname=name)
+            tar.add(os.path.join(source, name), arcname=name, filter=pinned)
     with open(archive, "wb") as handle:
         handle.write(gzip.compress(buffer.getvalue(), mtime=0))
 
