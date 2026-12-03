@@ -3,7 +3,6 @@
  * the Rust code does when the platform feature is missing (no control, no
  * player, no dialog): the core sees "unsupported", never a crash.
  *
- *   menu_theme.rs   dark menu bar painting         -> system menus
  *   instance.rs     single instance pipe           -> always first instance
  *   share.rs        DataTransferManager            -> false
  *   printing.rs     XPS print dialog               -> FAILED "not ported"
@@ -11,12 +10,6 @@
  *                                                     ported; no provider
  */
 #include "w32.h"
-
-/* ---- menu_theme.rs ------------------------------------------------------------ */
-
-void menu_theme_apply(w32_app *app, bool dark, const HWND *windows, size_t count) {}
-bool menu_theme_draw_bar(HWND hwnd, UINT message, LPARAM lparam) { return false; }
-void menu_theme_paint_bar_edge(HWND hwnd) {}
 
 /* ---- instance.rs, share.rs, printing.rs ----------------------------------------- */
 
