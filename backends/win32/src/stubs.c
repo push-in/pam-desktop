@@ -9,7 +9,7 @@
  *   printing.rs     XPS print dialog               -> FAILED "not ported"
  *   accessibility.rs UI Automation providers       -> screen_reader_active
  *                                                     ported; no provider
- *   dragdrop.rs     OLE drag and drop              -> no drop target */
+ */
 #include "w32.h"
 
 /* ---- menu_theme.rs ------------------------------------------------------------ */
@@ -38,7 +38,7 @@ void printing_print(HWND parent, const pam_desktop_print_document *document, pam
     done(context, PAM_DESKTOP_PRINT_FAILED, str_from("Printing is not available in the C Win32 backend yet"));
 }
 
-/* ---- accessibility.rs, dragdrop.rs ------------------------------------------------- */
+/* ---- accessibility.rs ------------------------------------------------- */
 
 bool accessibility_get_object(w32_app *app, HWND hwnd, window_id window, WPARAM wparam, LPARAM lparam,
                               LRESULT *result)
@@ -58,6 +58,3 @@ bool accessibility_screen_reader_active(void)
 }
 void accessibility_window_destroyed(HWND hwnd) {}
 
-void dragdrop_register(w32_app *app, HWND hwnd, window_id window) {}
-void dragdrop_revoke(HWND hwnd) {}
-void dragdrop_begin_text_drag(w32_app *app, window_id window, node_id source, pam_desktop_str text) {}
