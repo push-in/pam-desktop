@@ -44,7 +44,7 @@ HEADERS = $(wildcard src/*.h) include/backend_assumed.h include/pam_desktop_appk
 
 REPLAY_CORE = $(OUT)/replay/pdt.o $(OUT)/replay/core_events.o
 
-all: $(OUT)/libpam_desktop_appkit.a $(OUT)/appkit_tests $(OUT)/trace_replay
+all: $(OUT)/libpam_desktop_appkit.a $(OUT)/appkit_tests $(OUT)/trace_replay $(OUT)/libnoscreen.dylib
 
 $(OUT)/src/%.o: src/%.m $(HEADERS)
 	@mkdir -p $(dir $@)
@@ -65,6 +65,11 @@ $(OUT)/pixels/pixels.o: $(PIXELS)/src/pixels.c $(PIXELS)/include/pam_desktop_pix
 $(OUT)/replay/%.o: replay/%.c replay/pdt.h replay/replay.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_ALL) -Ireplay -c $< -o $@
+
+# Proof helper for Macs without a display (replay/noscreen.m).
+$(OUT)/libnoscreen.dylib: replay/noscreen.m
+	@mkdir -p $(dir $@)
+	$(CC) -dynamiclib $(OBJCFLAGS_ALL) $< -o $@ $(ARCHS) -mmacosx-version-min=12.0 -framework AppKit
 
 $(OUT)/libpam_desktop_appkit.a: $(OBJ)
 	rm -f $@
