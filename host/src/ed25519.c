@@ -3,6 +3,8 @@
 #include "monocypher.c"
 #include "monocypher-ed25519.h"
 
+#include <string.h>
+
 #include "ed25519.h"
 
 bool pam_ed25519_key_valid(const uint8_t public_key[32]) {

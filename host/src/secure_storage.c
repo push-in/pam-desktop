@@ -351,7 +351,7 @@ static void secure_call(pam_module *self, const char *method, const uint8_t *pay
     size_t key_length = 0;
     const char *key = pam_wiremap_text(&request, "key", &key_length);
     /* Keys and values are counted, not NUL-terminated: NUL is text too. */
-    if (!key || key_length == 0 || pam_utf8_count(key, key_length) > MAX_KEY_CHARACTERS) {
+    if (!key || key_length == 0 || pam_utf8_chars(key, key_length) > MAX_KEY_CHARACTERS) {
         pam_wiremap_free(&request);
         return pam_reply_failure(reply, "Secure storage key is required");
     }
@@ -371,7 +371,7 @@ static void secure_call(pam_module *self, const char *method, const uint8_t *pay
             pam_wiremap_free(&request);
             return pam_reply_failure(reply, "Secure storage value is required");
         }
-        if (pam_utf8_count(value, value_length) > MAX_VALUE_CHARACTERS) {
+        if (pam_utf8_chars(value, value_length) > MAX_VALUE_CHARACTERS) {
             work->reply = NULL;
             release_job(work);
             pam_wiremap_free(&request);

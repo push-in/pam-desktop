@@ -256,10 +256,12 @@ static void answers_from_other_threads_as_the_module_does(void) {
     for (size_t i = 0; i < sizeof statements / sizeof *statements; i++) {
         pam_wiremap request = {0};
         pam_wiremap_set_str(&request, "database", "app");
+        pam_wiremap_set_str(&request, "arguments", "[]");
         pam_wiremap_set_str(&request, "sql", statements[i]);
         uint8_t status = 0;
         pam_buf expected = {0};
         CHECK(direct(reference, methods[i], &request, &status, &expected));
+        CHECK(status == (i < 4 ? PAM_MODULE_SUCCESS : PAM_MODULE_FAILURE));
         pd_inbox inbox;
         inbox_init(&inbox);
         call(module, methods[i], &request, &inbox, 2, i);

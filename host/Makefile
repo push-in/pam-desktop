@@ -104,3 +104,100 @@ windows:
 windows-test:
 	@set -e; for t in $(WINDOWS_TESTS); do echo "== $$t.exe (wine)"; wine build-windows/$$t.exe; done
 
+
+# The ssh module (stage 7b, host/modules/ssh) behind the core's
+# pd_host_module, through adapters/ssh. Its sources compile with
+# adapters/ssh/ssh_names.h forced in (the module's assumed API renamed, so it
+# links next to the host's own WireMap and replies); its vendored libssh2 and
+# mbedTLS build with its own Makefile; Monocypher is the host's (the same
+# 4.0.2 files). `make ssh-test` runs one transcript through the adapter and
+# through stage 7b's stand-ins and requires them to be identical.
+#   make ssh-test SSH_DIR=../../pam-desktop-s7b-ssh/host/modules/ssh   (before the merge)
+SSH_DIR ?= modules/ssh
+SSH_BUILD = $(BUILD)/ssh
+SSH_UPSTREAM = $(abspath $(SSH_BUILD))/7b
+SSH_SOURCES = $(sort $(wildcard $(SSH_DIR)/src/*.c))
+SSH_OBJECTS = $(SSH_SOURCES:$(SSH_DIR)/src/%.c=$(SSH_BUILD)/obj/%.o)
+SSH_CFLAGS = -std=c11 -D_GNU_SOURCE -Wall -Wextra -Wshadow -Wno-unused-parameter -fPIC \
+	-I$(SSH_DIR)/include -I$(SSH_DIR)/assumed -I$(SSH_DIR)/src -I$(SSH_DIR)/vendor/libssh2/include \
+	-I$(SSH_DIR)/vendor/mbedtls/include -I$(SSH_DIR)/vendor/monocypher $(OPT) $(SANITIZE) $(CFLAGS)
+SSH_RENAME = -include adapters/ssh/ssh_names.h
+SSH_HEADERS = adapters/ssh/ssh_names.h $(wildcard $(SSH_DIR)/src/*.h $(SSH_DIR)/include/*.h $(SSH_DIR)/assumed/*.h)
+SSH_VENDOR = $(SSH_BUILD)/libssh_vendor.a
+
+$(SSH_UPSTREAM)/libpam_ssh_standin.a:
+	$(MAKE) -C $(SSH_DIR) BUILD=$(SSH_UPSTREAM) SAN=$(if $(SANITIZE),1,) all $(SSH_UPSTREAM)/libpam_ssh_standin.a
+
+# libssh2 + mbedTLS without Monocypher (the host's ed25519.o holds it whole).
+$(SSH_VENDOR): $(SSH_UPSTREAM)/libpam_ssh_standin.a
+	rm -f $@ && $(AR) rcs $@ $(SSH_UPSTREAM)/obj/mbedtls/*.o $(SSH_UPSTREAM)/obj/libssh2/*.o
+
+$(SSH_BUILD)/obj/%.o: $(SSH_DIR)/src/%.c $(SSH_HEADERS)
+	@mkdir -p $(dir $@)
+	$(CC) $(SSH_CFLAGS) $(SSH_RENAME) -c $< -o $@
+$(SSH_BUILD)/obj/terminal_hub_standin.o: $(SSH_DIR)/standin/terminal_hub_standin.c $(SSH_HEADERS)
+	@mkdir -p $(dir $@)
+	$(CC) $(SSH_CFLAGS) -c $< -o $@
+$(SSH_BUILD)/obj/ssh_core_adapter.o: adapters/ssh/ssh_core_adapter.c adapters/ssh/ssh_core_adapter.h \
+		src/core_assumed.h src/wiremap_assumed.h $(SSH_HEADERS)
+	@mkdir -p $(dir $@)
+	$(CC) $(SSH_CFLAGS) -Isrc -Iadapters/ssh -c $< -o $@
+
+SSH_CORE_LINK = $(SSH_BUILD)/obj/ssh_core_adapter.o $(SSH_OBJECTS) $(SSH_BUILD)/obj/terminal_hub_standin.o \
+	-Wl,--start-group $(LIBRARY) $(SSH_VENDOR) -Wl,--end-group
+
+$(SSH_BUILD)/ssh_core_driver: adapters/ssh/ssh_core_driver.c $(SSH_BUILD)/obj/ssh_core_adapter.o $(SSH_OBJECTS) \
+		$(SSH_BUILD)/obj/terminal_hub_standin.o $(LIBRARY) $(SSH_VENDOR)
+	$(CC) $(SSH_CFLAGS) $(SSH_RENAME) -DVIA_CORE -Isrc -Iadapters/ssh $< $(SSH_CORE_LINK) -o $@ $(LDFLAGS_ALL) $(LDLIBS)
+$(SSH_BUILD)/ssh_standin_driver: adapters/ssh/ssh_core_driver.c $(SSH_UPSTREAM)/libpam_ssh_standin.a
+	$(CC) $(SSH_CFLAGS) -I$(SSH_DIR)/standin $< $(SSH_UPSTREAM)/libpam_ssh.a $(SSH_UPSTREAM)/libpam_ssh_standin.a \
+		$(SSH_UPSTREAM)/libpam_ssh_vendor.a -o $@ $(LDFLAGS_ALL) -lpthread
+
+ssh-test: $(SSH_BUILD)/ssh_core_driver $(SSH_BUILD)/ssh_standin_driver
+	$(SSH_BUILD)/ssh_core_driver > $(SSH_BUILD)/core.txt
+	$(SSH_BUILD)/ssh_standin_driver > $(SSH_BUILD)/standin.txt
+	@diff $(SSH_BUILD)/standin.txt $(SSH_BUILD)/core.txt && \
+		echo "ssh through the core adapter: $$(wc -l < $(SSH_BUILD)/core.txt)/$$(wc -l < $(SSH_BUILD)/standin.txt) lines identical to the stand-ins"
+
+ssh-asan:
+	$(MAKE) BUILD=build-asan OPT="-O1 -g" SANITIZE="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined" ssh-test
+
+.PHONY: ssh-test ssh-asan
+
+# Against the real render core (norust/core-integration's core/): both
+# adapters compile with -DPAM_HOST_WITH_CORE (core_assumed.h then includes the
+# core's pd_runtime.h) and adapters/core_link.c runs the host modules and the
+# ssh module through the core's pd_reply and inbox, the ssh module on the
+# core's terminal hub. The core and its engine build with the core's Makefile
+# under $(BUILD)/core.
+#   make core-test CORE_DIR=../../pam-desktop-core-integration/core SSH_DIR=...   (before the merge)
+CORE_DIR ?= ../core
+CORE_ENGINE_INCLUDE ?= $(CORE_DIR)/../../pam-native-engine-desktop/engine/include
+CORE_BUILD = $(abspath $(BUILD))/core
+CORE_LIBS = $(CORE_BUILD)/libpam_desktop_core.a $(CORE_BUILD)/engine/libpam_desktop_engine.a
+CORE_CFLAGS = -DPAM_HOST_WITH_CORE -I$(CORE_DIR)/include -I$(CORE_DIR)/../include -I$(CORE_ENGINE_INCLUDE)
+
+$(CORE_LIBS) &:
+	$(MAKE) -C $(CORE_DIR) BUILD=$(CORE_BUILD) $(CORE_LIBS)
+
+$(CORE_BUILD)/host/core_adapter.o: src/core_adapter.c src/core_adapter.h src/core_assumed.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CORE_CFLAGS) $(CFLAGS_ALL) -D_GNU_SOURCE -c $< -o $@
+$(CORE_BUILD)/host/ssh_core_adapter.o: adapters/ssh/ssh_core_adapter.c adapters/ssh/ssh_core_adapter.h \
+		src/core_assumed.h $(SSH_HEADERS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CORE_CFLAGS) $(SSH_CFLAGS) -Isrc -Iinclude -Iadapters/ssh -c $< -o $@
+
+CORE_LINK_SSH = $(if $(wildcard $(SSH_DIR)/src/ssh_module.c),1,)
+CORE_LINK_OBJECTS = $(CORE_BUILD)/host/core_adapter.o \
+	$(if $(CORE_LINK_SSH),$(CORE_BUILD)/host/ssh_core_adapter.o $(SSH_OBJECTS) $(SSH_VENDOR),)
+
+$(CORE_BUILD)/core_link: adapters/core_link.c $(CORE_LINK_OBJECTS) $(LIBRARY) $(CORE_LIBS)
+	$(CC) $(CORE_CFLAGS) $(CFLAGS_ALL) -D_GNU_SOURCE $(if $(CORE_LINK_SSH),-DWITH_SSH -Iadapters/ssh,) $< \
+		$(filter %.o,$(CORE_LINK_OBJECTS)) -Wl,--start-group $(LIBRARY) $(CORE_LIBS) \
+		$(if $(CORE_LINK_SSH),$(SSH_VENDOR),) -Wl,--end-group -o $@ $(LDFLAGS_ALL) $(LDLIBS)
+
+core-test: $(CORE_BUILD)/core_link
+	$(CORE_BUILD)/core_link
+
+.PHONY: core-test

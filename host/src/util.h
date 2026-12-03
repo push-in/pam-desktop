@@ -52,7 +52,7 @@ bool pam_ends_with(const char *text, const char *suffix);
 /* Whether `text` (of `length` bytes) is valid UTF-8. */
 bool pam_utf8_valid(const uint8_t *text, size_t length);
 /* Number of Unicode scalar values of valid UTF-8. */
-size_t pam_utf8_count(const char *text, size_t length);
+size_t pam_utf8_chars(const char *text, size_t length);
 /* std::process::Command's child setup: SIGPIPE back to its default (the
  * host ignores it, as every Rust program does). For posix_spawn. */
 #ifndef _WIN32

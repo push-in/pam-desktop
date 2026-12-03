@@ -176,7 +176,7 @@ bool pam_utf8_valid(const uint8_t *text, size_t length) {
     return true;
 }
 
-size_t pam_utf8_count(const char *text, size_t length) {
+size_t pam_utf8_chars(const char *text, size_t length) {
     size_t count = 0;
     for (size_t index = 0; index < length; index++) {
         if (((uint8_t)text[index] & 0xc0) != 0x80) count++;
