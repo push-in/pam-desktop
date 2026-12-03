@@ -764,10 +764,10 @@ pd_runtime *pd_runtime_new(pam_desktop_backend backend, pd_inbox *inbox, pam_des
     /* Development: the source watcher (watch.rs) belongs to the host (stage 7). */
 
     runtime->animator = pd_animator_new();
-    runtime->navigation = pd_navigation_new(&runtime->controller_env);
-    runtime->tabs = pd_tabs_new(&runtime->controller_env);
-    runtime->modals = pd_modals_new(&runtime->controller_env);
-    runtime->coverage = pd_coverage_new(&runtime->controller_env);
+    NEW_CONTROLLER(navigation, pd_navigation_init);
+    NEW_CONTROLLER(tabs, pd_tabs_init);
+    NEW_CONTROLLER(modals, pd_modals_init);
+    NEW_CONTROLLER(coverage, pd_coverage_init);
     runtime->interaction = pd_interaction_new(&runtime->controller_env);
     NEW_CONTROLLER(inputs, pd_inputs_init);
     runtime->motion = pd_motion_new(&runtime->controller_env);
@@ -783,11 +783,11 @@ pd_runtime *pd_runtime_new(pam_desktop_backend backend, pd_inbox *inbox, pam_des
     runtime->toasts = pd_toasts_new(&runtime->controller_env);
     runtime->observers = pd_observers_new(&runtime->controller_env);
     runtime->gestures = pd_gestures_new(&runtime->controller_env);
-    runtime->headers = pd_headers_new(&runtime->controller_env);
+    NEW_CONTROLLER(headers, pd_headers_init);
     runtime->windows = pd_windows_new(&runtime->controller_env);
     NEW_CONTROLLER(text_layouts, pd_text_layouts_init);
     runtime->marquees = pd_marquees_new(&runtime->controller_env);
-    runtime->shared_elements = pd_shared_elements_new(&runtime->controller_env);
+    NEW_CONTROLLER(shared_elements, pd_shared_elements_init);
     runtime->shell = pd_shell_new(&runtime->controller_env);
     runtime->active = true;
     runtime->reported_app_state = 1;
@@ -835,10 +835,10 @@ void pd_runtime_drop(pd_runtime *runtime) {
     }
     pd_worker_free(runtime->worker);
     runtime->worker = NULL;
-    FREE_CONTROLLER(navigation);
-    FREE_CONTROLLER(tabs);
-    FREE_CONTROLLER(modals);
-    FREE_CONTROLLER(coverage);
+    DROP_CONTROLLER(navigation, pd_navigation_free);
+    DROP_CONTROLLER(tabs, pd_tabs_free);
+    DROP_CONTROLLER(modals, pd_modals_free);
+    DROP_CONTROLLER(coverage, pd_coverage_free);
     FREE_CONTROLLER(interaction);
     DROP_CONTROLLER(inputs, pd_inputs_free);
     FREE_CONTROLLER(motion);
@@ -856,11 +856,11 @@ void pd_runtime_drop(pd_runtime *runtime) {
     FREE_CONTROLLER(toasts);
     FREE_CONTROLLER(observers);
     FREE_CONTROLLER(gestures);
-    FREE_CONTROLLER(headers);
+    DROP_CONTROLLER(headers, pd_headers_free);
     FREE_CONTROLLER(windows);
     DROP_CONTROLLER(text_layouts, pd_text_layouts_free);
     FREE_CONTROLLER(marquees);
-    FREE_CONTROLLER(shared_elements);
+    DROP_CONTROLLER(shared_elements, pd_shared_elements_free);
     FREE_CONTROLLER(shell);
     if (runtime->animator) {
         pd_animator_free(runtime->animator);
@@ -1071,7 +1071,8 @@ static void settle(pd_runtime *runtime) {
         pd_navigation_after_commit(runtime->navigation, &ctx);
         pd_flight_start flight;
         if (pd_navigation_take_started(runtime->navigation, &flight)) {
-            flights_changed |= pd_shared_elements_start(runtime->shared_elements, &ctx, &flight);
+            flights_changed |= pd_shared_elements_start(runtime->shared_elements, &ctx, flight.outgoing, flight.incoming,
+                                                        flight.pop, flight.duration);
         }
         pd_headers_after_commit(runtime->headers, &ctx, runtime->metrics.dark);
         pd_tabs_after_commit(runtime->tabs, &ctx);

@@ -2,7 +2,9 @@
 #ifndef PD_PROPS_H
 #define PD_PROPS_H
 
-#include "pam_desktop_engine_assumed.h"
+#include "pam_desktop_engine.h"
+#include "pam_native_protocol.h"
+#include "pd_keys.h"
 #include "pd_base.h"
 #include "pd_color.h"
 #include "pd_geometry.h"

@@ -30,47 +30,6 @@
 extern "C" {
 #endif
 
-/* ---- animator (animator.rs `Animator`, `Owner`, `Sample`; stage 5d) -------------- */
-
-typedef enum pd_owner_kind {
-    PD_OWNER_NAVIGATION = 0,
-    PD_OWNER_MODAL_BACKDROP,
-    PD_OWNER_MODAL_CONTENT,
-    PD_OWNER_PRESS,
-    PD_OWNER_CONTROL,
-    PD_OWNER_SCROLL,
-    PD_OWNER_IMAGE,
-    PD_OWNER_SHEET_DRAG,
-    PD_OWNER_MEDIA_BAR,
-    PD_OWNER_GESTURE,
-    PD_OWNER_GESTURE_POSE,
-    PD_OWNER_MARQUEE,
-    PD_OWNER_SHARED_FLIGHT,
-    PD_OWNER_TOAST,
-    PD_OWNER_TRANSITION,
-    PD_OWNER_MOTION,
-    PD_OWNER_STYLE
-} pd_owner_kind;
-
-typedef struct pd_owner {
-    pd_owner_kind kind;
-    uint64_t node;
-    uint32_t detail; /* the property of Transition/Motion/Style */
-} pd_owner;
-
-typedef struct pd_sample {
-    pd_owner owner;
-    float value;
-    bool finished;
-} pd_sample;
-
-struct pd_animator *pd_animator_new(void);
-void pd_animator_free(struct pd_animator *animator);
-void pd_animator_forget(struct pd_animator *animator, uint64_t node);
-bool pd_animator_is_idle(const struct pd_animator *animator);
-/* malloc'd samples. */
-pd_sample *pd_animator_tick(struct pd_animator *animator, uint64_t now_ms, size_t *count);
-
 /* ---- shared shapes ---------------------------------------------------------------- */
 
 typedef struct pd_controller pd_controller; /* every controller is opaque */
@@ -90,13 +49,6 @@ typedef struct pd_surface_size {
     bool has_size;
     pd_size size;
 } pd_surface_size;
-
-/* `navigation.take_started()` */
-typedef struct pd_flight_start {
-    uint64_t outgoing, incoming;
-    bool pop;
-    uint32_t duration;
-} pd_flight_start;
 
 typedef enum pd_gesture_outcome {
     PD_GESTURE_IGNORED = 0,
@@ -149,38 +101,6 @@ typedef struct pd_controller_env {
 #define PD_CONTROLLER(name)                                                             \
     pd_controller *pd_##name##_new(const pd_controller_env *env);                       \
     void pd_##name##_free(pd_controller *self)
-
-PD_CONTROLLER(navigation);
-void pd_navigation_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
-void pd_navigation_after_commit(pd_controller *self, pd_ctx *ctx);
-bool pd_navigation_take_started(pd_controller *self, pd_flight_start *out);
-void pd_navigation_on_sample(pd_controller *self, pd_ctx *ctx, uint64_t id, float value, bool finished);
-
-PD_CONTROLLER(headers);
-void pd_headers_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
-void pd_headers_after_commit(pd_controller *self, pd_ctx *ctx, bool dark);
-bool pd_headers_search_host(const pd_controller *self, uint64_t node, uint64_t *host);
-
-PD_CONTROLLER(tabs);
-void pd_tabs_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
-void pd_tabs_after_commit(pd_controller *self, pd_ctx *ctx);
-void pd_tabs_select(pd_controller *self, pd_ctx *ctx, uint64_t host, uint32_t index);
-
-PD_CONTROLLER(modals);
-void pd_modals_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
-void pd_modals_after_commit(pd_controller *self, pd_ctx *ctx);
-/* -1 None, 0 Some(false), 1 Some(true) */
-int pd_modals_on_pointer(pd_controller *self, pd_ctx *ctx, const pam_desktop_pointer_event *pointer);
-bool pd_modals_request_close_top(pd_controller *self, pd_ctx *ctx);
-void pd_modals_backdrop_pressed(pd_controller *self, pd_ctx *ctx, uint64_t modal);
-void pd_modals_on_scroll(pd_controller *self, pd_ctx *ctx, uint64_t id);
-void pd_modals_on_sample(pd_controller *self, pd_ctx *ctx, pd_owner owner, float value, bool finished);
-void pd_modals_on_sheet_sample(pd_controller *self, pd_ctx *ctx, uint64_t id, float value);
-
-PD_CONTROLLER(coverage);
-void pd_coverage_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
-void pd_coverage_invalidate(pd_controller *self);
-void pd_coverage_evaluate(pd_controller *self, pd_ctx *ctx);
 
 PD_CONTROLLER(interaction);
 void pd_interaction_set_dark(pd_controller *self, bool dark);
@@ -348,11 +268,6 @@ void pd_marquees_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *ch
 void pd_marquees_evaluate(pd_controller *self, pd_ctx *ctx, pd_measure *measure);
 void pd_marquees_on_timer(pd_controller *self, pd_ctx *ctx, uint64_t id);
 void pd_marquees_on_sample(pd_controller *self, pd_ctx *ctx, uint64_t id, float value, bool finished);
-
-PD_CONTROLLER(shared_elements);
-bool pd_shared_elements_start(pd_controller *self, pd_ctx *ctx, const pd_flight_start *flight);
-const uint64_t *pd_shared_elements_roots(const pd_controller *self, size_t *count);
-bool pd_shared_elements_on_sample(pd_controller *self, pd_ctx *ctx, float value, bool finished);
 
 /* ---- shell: ported by stage 5b, see pd_shell.h ---------------------------------------- */
 

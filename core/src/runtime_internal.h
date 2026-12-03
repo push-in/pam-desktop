@@ -9,6 +9,7 @@
 #include "pd_controllers_assumed.h"
 #include "pd_driver.h"
 #include "pd_inputs.h"
+#include "pd_presenter.h"
 #include "pd_runtime.h"
 #include "pd_scene.h"
 #include "pd_selection.h"
@@ -78,14 +79,19 @@ struct pam_desktop_runtime {
     struct pd_animator *animator;
     pd_timers timers;
     /* The ported controllers (a pointer each, see NEW_CONTROLLER in runtime.c)... */
+    pd_navigation *navigation;
+    pd_headers *headers;
+    pd_tabs *tabs;
+    pd_modals *modals;
+    pd_coverage *coverage;
+    pd_shared_elements *shared_elements;
     pd_inputs *inputs;
     pd_text_selection *selection;
     pd_text_layouts *text_layouts;
     /* ...and the stand-ins of the ones still to come (pd_controllers_assumed.h). */
-    pd_controller *navigation, *tabs, *modals, *coverage, *interaction, *motion, *controls,
-        *scrolling, *images, *drawings, *terminals, *media, *web_views, *drag_drop, *error_overlay,
-        *inspector, *toasts, *observers, *gestures, *headers, *windows, *marquees,
-        *shared_elements, *shell;
+    pd_controller *interaction, *motion, *controls, *scrolling, *images, *drawings, *terminals, *media,
+        *web_views, *drag_drop, *error_overlay, *inspector, *toasts, *observers, *gestures, *windows, *marquees,
+        *shell;
     pd_controller_env controller_env;
     pd_module_entry *modules;
     size_t module_count, module_cap;

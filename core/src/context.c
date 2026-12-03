@@ -1,103 +1,10 @@
-/* The controller context, host commands and timers (context.rs, the
- * `Timers` of animator.rs). */
+/* The controller context and host commands (context.rs). The timers live
+ * with the animator. */
 #include "pd_context.h"
 
 #include <stdlib.h>
 
 #include "pd_scene.h"
-
-/* ---- timers ---------------------------------------------------------------------------- */
-
-void pd_timers_free(pd_timers *timers) {
-    free(timers->at);
-    free(timers->timers);
-    memset(timers, 0, sizeof *timers);
-}
-
-bool pd_timers_cancel(pd_timers *timers, pd_timer timer) {
-    size_t kept = 0;
-    for (size_t i = 0; i < timers->len; i++) {
-        if (!pd_timer_eq(timers->timers[i], timer)) {
-            timers->timers[kept] = timers->timers[i];
-            timers->at[kept] = timers->at[i];
-            kept++;
-        }
-    }
-    bool cancelled = kept != timers->len;
-    timers->len = kept;
-    return cancelled;
-}
-
-void pd_timers_schedule(pd_timers *timers, pd_timer timer, uint64_t at_ms) {
-    pd_timers_cancel(timers, timer);
-    if (timers->len == timers->cap) {
-        timers->cap = timers->cap ? timers->cap * 2 : 8;
-        timers->at = pd_xrealloc(timers->at, sizeof *timers->at * timers->cap);
-        timers->timers = pd_xrealloc(timers->timers, sizeof *timers->timers * timers->cap);
-    }
-    timers->at[timers->len] = at_ms;
-    timers->timers[timers->len] = timer;
-    timers->len++;
-}
-
-bool pd_timers_is_pending(const pd_timers *timers, pd_timer timer) {
-    for (size_t i = 0; i < timers->len; i++) {
-        if (pd_timer_eq(timers->timers[i], timer)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-pd_timer *pd_timers_take_due(pd_timers *timers, uint64_t now_ms, size_t *count) {
-    pd_timer *due = NULL;
-    uint64_t *due_at = NULL;
-    size_t n = 0, kept = 0;
-    for (size_t i = 0; i < timers->len; i++) {
-        if (timers->at[i] <= now_ms) {
-            due = pd_xrealloc(due, sizeof *due * (n + 1));
-            due_at = pd_xrealloc(due_at, sizeof *due_at * (n + 1));
-            due[n] = timers->timers[i];
-            due_at[n] = timers->at[i];
-            n++;
-        } else {
-            timers->timers[kept] = timers->timers[i];
-            timers->at[kept] = timers->at[i];
-            kept++;
-        }
-    }
-    timers->len = kept;
-    /* `sort_by_key` is stable: insertion sort keeps equal deadlines in order. */
-    for (size_t i = 1; i < n; i++) {
-        pd_timer timer = due[i];
-        uint64_t at = due_at[i];
-        size_t j = i;
-        while (j > 0 && due_at[j - 1] > at) {
-            due[j] = due[j - 1];
-            due_at[j] = due_at[j - 1];
-            j--;
-        }
-        due[j] = timer;
-        due_at[j] = at;
-    }
-    free(due_at);
-    *count = n;
-    return due;
-}
-
-bool pd_timers_next_deadline(const pd_timers *timers, uint64_t *out) {
-    if (timers->len == 0) {
-        return false;
-    }
-    uint64_t earliest = timers->at[0];
-    for (size_t i = 1; i < timers->len; i++) {
-        if (timers->at[i] < earliest) {
-            earliest = timers->at[i];
-        }
-    }
-    *out = earliest;
-    return true;
-}
 
 /* ---- events ------------------------------------------------------------------------------ */
 

@@ -42,6 +42,7 @@ CORE_LIB = $(BUILD)/libpam_desktop_core.a
 TEST_SOURCES = $(wildcard tests/unit/*.c)
 RUNTIME_TEST_SOURCES = $(wildcard tests/runtime/*.c)
 PARITY_SOURCES = tests/parity/driver.c tests/parity/trace.c
+PARITY_INCLUDES = tests/parity/presenters.inc
 TEXT_UNIT_SOURCES = tests/text/unit_text.c tests/text/harness.c
 TEXT_DRIVER_SOURCES = tests/text/driver.c tests/text/harness.c
 
@@ -91,10 +92,10 @@ $(BUILD)/runtime_tests_san: $(RUNTIME_TEST_SOURCES) $(SAN_OBJECTS) $(ENGINE_SAN_
 
 # ---- parity drivers --------------------------------------------------------------------
 
-$(BUILD)/parity_driver: $(PARITY_SOURCES) $(CORE_LIB) $(ENGINE_LIB)
+$(BUILD)/parity_driver: $(PARITY_SOURCES) $(PARITY_INCLUDES) $(CORE_LIB) $(ENGINE_LIB)
 	$(CC) $(CFLAGS_BASE) $(CFLAGS) -Itests -o $@ $(PARITY_SOURCES) $(CORE_LIB) $(ENGINE_LIB) $(LIBS)
 
-$(BUILD)/parity_driver_san: $(PARITY_SOURCES) $(SAN_OBJECTS) $(ENGINE_SAN_LIB)
+$(BUILD)/parity_driver_san: $(PARITY_SOURCES) $(PARITY_INCLUDES) $(SAN_OBJECTS) $(ENGINE_SAN_LIB)
 	$(CC) $(CFLAGS_BASE) -O1 -g $(SAN) -Itests -o $@ $(PARITY_SOURCES) $(SAN_OBJECTS) $(ENGINE_SAN_LIB) $(LIBS)
 
 # stage 5e: inputs, selection and text layouts (tests/text, run_parity.sh)
@@ -129,6 +130,8 @@ asan: $(BUILD)/unit_tests_san $(BUILD)/runtime_tests_san $(BUILD)/parity_driver_
 	$(RUN_SAN) $(BUILD)/runtime_tests_san
 	python3 tests/parity/gen_cases.py include/pd_keys.h 7 3000 > $(BUILD)/asan_cases.txt
 	$(RUN_SAN) $(BUILD)/parity_driver_san < $(BUILD)/asan_cases.txt > $(BUILD)/asan_out.txt
+	python3 tests/parity/gen_presenter_cases.py include/pd_keys.h 7 150 > $(BUILD)/asan_presenter_cases.txt
+	$(RUN_SAN) $(BUILD)/parity_driver_san < $(BUILD)/asan_presenter_cases.txt > $(BUILD)/asan_presenter_out.txt
 	@echo "parity driver under ASan/UBSan: clean"
 
 parity: $(BUILD)/parity_driver $(BUILD)/parity_driver_san $(BUILD)/text_driver $(BUILD)/text_driver_san

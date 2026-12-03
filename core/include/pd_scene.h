@@ -10,7 +10,9 @@
 #define PD_SCENE_H
 
 #include "pam_desktop_backend.h"
-#include "pam_desktop_engine_assumed.h"
+#include "pam_desktop_engine.h"
+#include "pam_native_protocol.h"
+#include "pd_keys.h"
 #include "pd_accessibility.h"
 #include "pd_base.h"
 #include "pd_cursor.h"

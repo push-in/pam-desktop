@@ -2,11 +2,12 @@
  * animation clock, the timers and the queues of events for PHP and of
  * commands for the backend. Controllers never touch a backend; everything
  * they do becomes scene state or a host command that the next flush
- * applies. Also the runtime's timers (animator.rs `Timer`, `Timers`). */
+ * applies. */
 #ifndef PD_CONTEXT_H
 #define PD_CONTEXT_H
 
 #include "pam_desktop_backend.h"
+#include "pd_animator_assumed.h"
 #include "pd_base.h"
 
 #ifdef __cplusplus
@@ -107,56 +108,7 @@ enum {
     PD_EVENT_TERMINAL_BELL = 2011
 };
 
-/* ---- timers (animator.rs) --------------------------------------------------------- */
-
-typedef enum pd_timer_kind {
-    PD_TIMER_DRAG_SCROLL = 0,
-    PD_TIMER_LONG_PRESS,      /* node */
-    PD_TIMER_DEFERRED_PRESS,  /* node */
-    PD_TIMER_PRESS_IN,        /* node */
-    PD_TIMER_INPUT_DEBOUNCE,  /* node */
-    PD_TIMER_LIST_WINDOW,     /* node */
-    PD_TIMER_SCROLL_REST,     /* node */
-    PD_TIMER_REFRESH_FALLBACK, /* node */
-    PD_TIMER_MEDIA_PROGRESS,  /* node */
-    PD_TIMER_MEDIA_RELEASE,   /* node */
-    PD_TIMER_WEB_VIEW_TIMEOUT, /* node */
-    PD_TIMER_ERROR_RECOVERY,
-    PD_TIMER_TOAST_DISMISS,
-    PD_TIMER_GESTURE_HOLD,
-    PD_TIMER_GESTURE_IDLE,
-    PD_TIMER_MARQUEE,         /* node */
-    PD_TIMER_SCRIPT,
-    PD_TIMER_TERMINAL_FRAME,  /* node */
-    PD_TIMER_TERMINAL_RESIZE  /* node */
-} pd_timer_kind;
-
-typedef struct pd_timer {
-    pd_timer_kind kind;
-    uint64_t node; /* 0 for the timers without one */
-} pd_timer;
-
-static inline pd_timer pd_timer_make(pd_timer_kind kind, uint64_t node) {
-    pd_timer timer = {kind, node};
-    return timer;
-}
-static inline bool pd_timer_eq(pd_timer a, pd_timer b) { return a.kind == b.kind && a.node == b.node; }
-
-typedef struct pd_timers {
-    uint64_t *at;
-    pd_timer *timers;
-    size_t len, cap;
-} pd_timers;
-
-void pd_timers_free(pd_timers *timers);
-/* Arms `timer` (replacing an earlier deadline of the same timer). */
-void pd_timers_schedule(pd_timers *timers, pd_timer timer, uint64_t at_ms);
-bool pd_timers_cancel(pd_timers *timers, pd_timer timer);
-bool pd_timers_is_pending(const pd_timers *timers, pd_timer timer);
-/* Timers due at `now_ms`, earliest first (stable). malloc'd, caller frees. */
-pd_timer *pd_timers_take_due(pd_timers *timers, uint64_t now_ms, size_t *count);
-/* The earliest deadline still pending. */
-bool pd_timers_next_deadline(const pd_timers *timers, uint64_t *out);
+/* Timers (`Timer`, `Timers`) come with the animator (animator.rs). */
 
 /* ---- events for PHP ------------------------------------------------------------------- */
 

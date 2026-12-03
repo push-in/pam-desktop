@@ -5,133 +5,6 @@
 
 #include "pd_controllers_assumed.h"
 
-struct pd_animator *pd_animator_new(void) {
-    return pd_xcalloc(1, 1);
-}
-
-void pd_animator_free(struct pd_animator *animator) {
-    free(animator);
-}
-
-void pd_animator_forget(struct pd_animator *animator, uint64_t node) {
-}
-
-bool pd_animator_is_idle(const struct pd_animator *animator) {
-    return true;
-}
-
-pd_sample *pd_animator_tick(struct pd_animator *animator, uint64_t now_ms, size_t *count) {
-    *count = 0;
-    return NULL;
-}
-
-pd_controller *pd_navigation_new(const pd_controller_env *env) {
-    return pd_xcalloc(1, 1);
-}
-
-void pd_navigation_free(pd_controller *self) {
-    free(self);
-}
-
-void pd_navigation_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change) {
-}
-
-void pd_navigation_after_commit(pd_controller *self, pd_ctx *ctx) {
-}
-
-bool pd_navigation_take_started(pd_controller *self, pd_flight_start *out) {
-    return false;
-}
-
-void pd_navigation_on_sample(pd_controller *self, pd_ctx *ctx, uint64_t id, float value, bool finished) {
-}
-
-pd_controller *pd_headers_new(const pd_controller_env *env) {
-    return pd_xcalloc(1, 1);
-}
-
-void pd_headers_free(pd_controller *self) {
-    free(self);
-}
-
-void pd_headers_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change) {
-}
-
-void pd_headers_after_commit(pd_controller *self, pd_ctx *ctx, bool dark) {
-}
-
-bool pd_headers_search_host(const pd_controller *self, uint64_t node, uint64_t *host) {
-    return false;
-}
-
-pd_controller *pd_tabs_new(const pd_controller_env *env) {
-    return pd_xcalloc(1, 1);
-}
-
-void pd_tabs_free(pd_controller *self) {
-    free(self);
-}
-
-void pd_tabs_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change) {
-}
-
-void pd_tabs_after_commit(pd_controller *self, pd_ctx *ctx) {
-}
-
-void pd_tabs_select(pd_controller *self, pd_ctx *ctx, uint64_t host, uint32_t index) {
-}
-
-pd_controller *pd_modals_new(const pd_controller_env *env) {
-    return pd_xcalloc(1, 1);
-}
-
-void pd_modals_free(pd_controller *self) {
-    free(self);
-}
-
-void pd_modals_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change) {
-}
-
-void pd_modals_after_commit(pd_controller *self, pd_ctx *ctx) {
-}
-
-int pd_modals_on_pointer(pd_controller *self, pd_ctx *ctx, const pam_desktop_pointer_event *pointer) {
-    return -1;
-}
-
-bool pd_modals_request_close_top(pd_controller *self, pd_ctx *ctx) {
-    return false;
-}
-
-void pd_modals_backdrop_pressed(pd_controller *self, pd_ctx *ctx, uint64_t modal) {
-}
-
-void pd_modals_on_scroll(pd_controller *self, pd_ctx *ctx, uint64_t id) {
-}
-
-void pd_modals_on_sample(pd_controller *self, pd_ctx *ctx, pd_owner owner, float value, bool finished) {
-}
-
-void pd_modals_on_sheet_sample(pd_controller *self, pd_ctx *ctx, uint64_t id, float value) {
-}
-
-pd_controller *pd_coverage_new(const pd_controller_env *env) {
-    return pd_xcalloc(1, 1);
-}
-
-void pd_coverage_free(pd_controller *self) {
-    free(self);
-}
-
-void pd_coverage_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change) {
-}
-
-void pd_coverage_invalidate(pd_controller *self) {
-}
-
-void pd_coverage_evaluate(pd_controller *self, pd_ctx *ctx) {
-}
-
 pd_controller *pd_interaction_new(const pd_controller_env *env) {
     return pd_xcalloc(1, 1);
 }
@@ -677,27 +550,6 @@ void pd_marquees_on_timer(pd_controller *self, pd_ctx *ctx, uint64_t id) {
 void pd_marquees_on_sample(pd_controller *self, pd_ctx *ctx, uint64_t id, float value, bool finished) {
 }
 
-pd_controller *pd_shared_elements_new(const pd_controller_env *env) {
-    return pd_xcalloc(1, 1);
-}
-
-void pd_shared_elements_free(pd_controller *self) {
-    free(self);
-}
-
-bool pd_shared_elements_start(pd_controller *self, pd_ctx *ctx, const pd_flight_start *flight) {
-    return false;
-}
-
-const uint64_t *pd_shared_elements_roots(const pd_controller *self, size_t *count) {
-    *count = 0;
-    return NULL;
-}
-
-bool pd_shared_elements_on_sample(pd_controller *self, pd_ctx *ctx, float value, bool finished) {
-    return false;
-}
-
 
 
 
@@ -725,9 +577,6 @@ bool pd_print_document_decode(pd_str text, pam_desktop_print_document *out, char
 }
 
 void pd_print_document_free(pam_desktop_print_document *document) {
-}
-
-void pd_i18n_set_locale(pd_str tag) {
 }
 
 char *pd_time_zone(void) {

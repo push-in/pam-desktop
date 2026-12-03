@@ -1976,7 +1976,7 @@ static pam_desktop_scroll_config scroll_config(pd_props props) {
         config.scrollbar_thickness = thickness;
     } else if (has_width && width == 2) {
         config.has_scrollbar_thickness = true;
-        config.scrollbar_thickness = PD_SCROLLBAR_GUTTER_THIN;
+        config.scrollbar_thickness = PAM_DESKTOP_SCROLLBAR_GUTTER_THIN;
     } else if (has_width && width == 3) {
         config.has_scrollbar_thickness = true;
         config.scrollbar_thickness = 0.0f;

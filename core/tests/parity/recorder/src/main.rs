@@ -32,6 +32,8 @@ use pam_desktop_ui::text::{self, TextBlock, TextMetrics, TextSource};
 use pam_desktop_ui::wire::{Layout, Mutation, Node, NodeKind, PropKey, PropValue};
 use pam_desktop_ui::wiremap::{self, WireMap, WireMapError, WireValue};
 
+mod presenters;
+
 // ---- output -----------------------------------------------------------------------------
 
 #[derive(Default)]
@@ -1540,6 +1542,7 @@ fn mutation(t: &mut T) -> Mutation {
 fn scene_script(lines: &[&str], w: &mut W) {
     let mut scene = Scene::new();
     let mut rec = Rec::default();
+    let mut presenters = presenters::State::default();
     let mut i = 0;
     while i < lines.len() {
         let mut t = T(lines[i].split_whitespace());
@@ -1711,6 +1714,7 @@ fn scene_script(lines: &[&str], w: &mut W) {
                 scene.environment.scale = t.f32();
                 scene.environment.font_scale = t.f32();
             }
+            other if presenters::op(&mut presenters, &mut scene, other, &mut t, w) => {}
             other => panic!("bad scene op {other}"),
         }
         if !rec.0 .0.is_empty() {
