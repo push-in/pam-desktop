@@ -69,7 +69,7 @@ static bool is_plain(const pam_desktop_input_config *config)
     if ((self = [super init])) {
         config.font = (pam_desktop_font_spec){.family = {"", 0}, .size = 14.0f, .weight = 400, .features = {"", 0}};
         config.placeholder = (pam_desktop_str){"", 0};
-        config.vertical = PAM_DESKTOP_VERTICAL_ALIGN_CENTER;
+        config.vertical = PAM_DESKTOP_VERTICAL_CENTER;
         config.editable = true;
         config.enabled = true;
         config.capitalization = PAM_DESKTOP_CAPITALIZATION_SENTENCES;
@@ -289,7 +289,7 @@ static void selection_of(NSText *text, uint32_t *start, uint32_t *end)
         show_view(true);
     }
     pam_desktop_text_content content = {.block = block, .insets = config.insets,
-                                        .vertical = PAM_DESKTOP_VERTICAL_ALIGN_TOP, .is_inline = false};
+                                        .vertical = PAM_DESKTOP_VERTICAL_TOP, .is_inline = false};
     [box setText:&content];
 }
 
@@ -679,9 +679,9 @@ static NSTextField *make_line(bool secure)
         float height = fminf(natural, available);
         float top = insets.top;
         switch (vertical) {
-        case PAM_DESKTOP_VERTICAL_ALIGN_TOP: break;
-        case PAM_DESKTOP_VERTICAL_ALIGN_CENTER: top += floorf((available - height) / 2.0f); break;
-        case PAM_DESKTOP_VERTICAL_ALIGN_BOTTOM: top += available - height; break;
+        case PAM_DESKTOP_VERTICAL_TOP: break;
+        case PAM_DESKTOP_VERTICAL_CENTER: top += floorf((available - height) / 2.0f); break;
+        case PAM_DESKTOP_VERTICAL_BOTTOM: top += available - height; break;
         }
         line.frame = cg_rect((pam_desktop_rect){insets.left, top, width, height});
     } else {

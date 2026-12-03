@@ -603,13 +603,13 @@ static void state_clear(pab_view_state *state)
     float free_space = exact.height - insets_vertical(insets) - [paragraph measure:available].height;
     float top = insets.top;
     switch (state.text.vertical) {
-    case PAM_DESKTOP_VERTICAL_ALIGN_TOP: break;
-    case PAM_DESKTOP_VERTICAL_ALIGN_CENTER:
+    case PAM_DESKTOP_VERTICAL_TOP: break;
+    case PAM_DESKTOP_VERTICAL_CENTER:
         /* An inline box's line box overflows its content area by Blink's
            floored half-leading above. */
         top += state.text.is_inline ? ceilf(free_space / 2.0f) : fmaxf(free_space / 2.0f, 0.0f);
         break;
-    case PAM_DESKTOP_VERTICAL_ALIGN_BOTTOM: top += fmaxf(free_space, 0.0f); break;
+    case PAM_DESKTOP_VERTICAL_BOTTOM: top += fmaxf(free_space, 0.0f); break;
     }
     /* Whole device pixels keep the glyphs crisp; the line box snaps from the
        exact top, not from the snapped frame. */
