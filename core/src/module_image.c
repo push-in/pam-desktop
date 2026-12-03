@@ -129,16 +129,16 @@ static char *fetch(const pd_http *http, const char *cache_root, pd_str url, pd_s
     outgoing.read_timeout_ms = 30000;
     /* Image hosts commonly answer through a CDN redirect. */
     outgoing.follow_redirects = true;
-    pd_headers sent = {0};
+    pd_http_headers sent = {0};
     bool accept = false;
     for (size_t i = 0; i < header_count; i++) {
         accept = accept || pd_str_eq_ignore_ascii_case(pd_str_c(headers[i].name), pd_str_c("accept"));
     }
     if (!accept) {
-        pd_headers_push(&sent, pd_str_c("Accept"), pd_str_c(DEFAULT_ACCEPT));
+        pd_http_headers_push(&sent, pd_str_c("Accept"), pd_str_c(DEFAULT_ACCEPT));
     }
     for (size_t i = 0; i < header_count; i++) {
-        pd_headers_push(&sent, pd_str_c(headers[i].name), pd_str_c(headers[i].value));
+        pd_http_headers_push(&sent, pd_str_c(headers[i].name), pd_str_c(headers[i].value));
     }
     outgoing.headers = sent.items;
     outgoing.header_count = sent.len;
@@ -217,7 +217,7 @@ done:
     if (have_response) {
         http->response_free(&response);
     }
-    pd_headers_free(&sent);
+    pd_http_headers_free(&sent);
     free(target);
     if (!ok) {
         free(path);

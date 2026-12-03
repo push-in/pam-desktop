@@ -371,7 +371,6 @@ void pd_pipe_close(pd_pipe pipe_end) {
     }
 }
 
-void pd_sleep_ms(unsigned milliseconds) { Sleep(milliseconds); }
 
 long pd_process_id(void) { return (long)GetCurrentProcessId(); }
 

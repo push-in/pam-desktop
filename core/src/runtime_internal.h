@@ -8,7 +8,11 @@
 #include "pd_context.h"
 #include "pd_chrome_controllers.h"
 #include "pd_controller.h"
-#include "pd_controllers_assumed.h"
+#include "pd_controls.h"
+#include "pd_drag_drop.h"
+#include "pd_printing.h"
+#include "pd_shell.h"
+#include "pd_windows.h"
 #include "pd_core_modules.h"
 #include "pd_drawing.h"
 #include "pd_gestures.h"
@@ -107,7 +111,7 @@ struct pam_desktop_runtime {
     /* ...the ones behind an opaque pointer of their own header... */
     pd_controller *images, *drawings, *terminals, *media, *web_views, *error_overlay, *inspector, *toasts,
         *observers, *marquees, *shell;
-    /* ...and the stand-ins of the ones still to port (pd_controllers_assumed.h). */
+    /* ...and the remaining opaque ones. */
     pd_controller *controls, *drag_drop, *windows;
     pd_controller_env controller_env;
     pd_module_entry *modules;
@@ -179,5 +183,11 @@ static inline pam_desktop_str pd_abi_str(pd_str s) {
     pam_desktop_str out = {s.ptr, s.len};
     return out;
 }
+
+/* runtime_modules.rs `save_file`, `pick_files`, `share_files`: the native
+ * dialogs and the sandbox of the files module (runtime_modules.c). */
+void pd_runtime_save_file(pd_runtime *runtime, const uint8_t *payload, size_t len, pd_reply reply);
+void pd_runtime_pick_files(pd_runtime *runtime, bool many, const uint8_t *payload, size_t len, pd_reply reply);
+void pd_runtime_share_files(pd_runtime *runtime, const uint8_t *payload, size_t len, pd_reply reply);
 
 #endif

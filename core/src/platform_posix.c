@@ -197,12 +197,6 @@ void pd_pipe_close(pd_pipe pipe_end) {
     }
 }
 
-void pd_sleep_ms(unsigned milliseconds) {
-    struct timespec pause = {(time_t)(milliseconds / 1000), (long)(milliseconds % 1000) * 1000000L};
-    while (nanosleep(&pause, &pause) != 0 && errno == EINTR) {
-    }
-}
-
 long pd_process_id(void) { return (long)getpid(); }
 
 bool pd_make_dirs(const char *path) {

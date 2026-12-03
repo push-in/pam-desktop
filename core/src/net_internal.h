@@ -108,15 +108,15 @@ typedef struct pd_http_body_reader {
 long pd_http_body_reader_read(void *context, void *buffer, size_t capacity, char **error);
 
 /* An owned header list for `pam_http_request.headers`. */
-typedef struct pd_headers {
+typedef struct pd_http_headers {
     pam_http_header *items; /* name and value malloc'd */
     size_t len, cap;
-} pd_headers;
+} pd_http_headers;
 
-void pd_headers_push(pd_headers *headers, pd_str name, pd_str value);
-void pd_headers_insert_front(pd_headers *headers, pd_str name, pd_str value);
-bool pd_headers_has(const pd_headers *headers, const char *name);
-void pd_headers_free(pd_headers *headers);
+void pd_http_headers_push(pd_http_headers *headers, pd_str name, pd_str value);
+void pd_http_headers_insert_front(pd_http_headers *headers, pd_str name, pd_str value);
+bool pd_http_headers_has(const pd_http_headers *headers, const char *name);
+void pd_http_headers_free(pd_http_headers *headers);
 
 /* `valid_header_name` of files.rs and image.rs: an RFC 7230 token of 1-64 bytes. */
 bool pd_header_token(pd_str name);

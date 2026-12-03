@@ -1603,16 +1603,16 @@ typedef struct download_request {
     char *url;
     char *path;
     uint64_t maximum_bytes;
-    pd_headers headers;
+    pd_http_headers headers;
 } download_request;
 
 static void download_request_free(download_request *request) {
     free(request->url);
     free(request->path);
-    pd_headers_free(&request->headers);
+    pd_http_headers_free(&request->headers);
 }
 
-static bool download_headers(pd_str json, pd_headers *out, const char **error) {
+static bool download_headers(pd_str json, pd_http_headers *out, const char **error) {
     static const char *const UNSAFE = "Download request headers are invalid or unsafe";
     memset(out, 0, sizeof *out);
     if (pd_str_trim(json).len == 0) {
@@ -1650,7 +1650,7 @@ static bool download_headers(pd_str json, pd_headers *out, const char **error) {
                     *error = "Download request header is not allowed";
                     ok = false;
                 } else {
-                    pd_headers_push(out, name, text);
+                    pd_http_headers_push(out, name, text);
                 }
                 free(lower);
             }
@@ -1658,7 +1658,7 @@ static bool download_headers(pd_str json, pd_headers *out, const char **error) {
     }
     pd_json_free(&value);
     if (!ok) {
-        pd_headers_free(out);
+        pd_http_headers_free(out);
     }
     return ok;
 }
@@ -1766,10 +1766,10 @@ static bool download(const pd_http *http, const sandbox *s, const download_reque
         free(target);
         return false;
     }
-    pd_headers headers = {0};
-    pd_headers_push(&headers, pd_str_c("Accept-Encoding"), pd_str_c("identity"));
+    pd_http_headers headers = {0};
+    pd_http_headers_push(&headers, pd_str_c("Accept-Encoding"), pd_str_c("identity"));
     for (size_t i = 0; i < request->headers.len; i++) {
-        pd_headers_push(&headers, pd_str_c(request->headers.items[i].name), pd_str_c(request->headers.items[i].value));
+        pd_http_headers_push(&headers, pd_str_c(request->headers.items[i].name), pd_str_c(request->headers.items[i].value));
     }
     pam_http_request outgoing = pd_http_get(request->url);
     outgoing.headers = headers.items;
@@ -1853,7 +1853,7 @@ done:
     if (have_response) {
         http->response_free(&response);
     }
-    pd_headers_free(&headers);
+    pd_http_headers_free(&headers);
     free(parent);
     free(target);
     return ok;

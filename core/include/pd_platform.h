@@ -46,7 +46,7 @@ long pd_pipe_read(pd_pipe pipe, void *buffer, size_t len);
 bool pd_pipe_write_all(pd_pipe pipe, const void *bytes, size_t len);
 void pd_pipe_close(pd_pipe pipe);
 
-void pd_sleep_ms(unsigned milliseconds);
+/* pd_sleep_ms: pd_thread.h. */
 long pd_process_id(void);
 /* `create_dir_all`. */
 bool pd_make_dirs(const char *path);

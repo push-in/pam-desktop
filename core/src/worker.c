@@ -195,6 +195,7 @@ void pd_worker_command_free(pd_worker_command *command) {
 #include <pthread.h>
 
 #include "pd_platform.h"
+#include "pd_thread.h"
 
 /* ---- writer: a queue drained by its own thread (Rust's mpsc + BufWriter) ---- */
 

@@ -560,20 +560,20 @@ long pd_http_body_reader_read(void *context, void *buffer, size_t capacity, char
     return reader->http->body_read(reader->body, buffer, capacity, error);
 }
 
-static void headers_grow(pd_headers *headers) {
+static void headers_grow(pd_http_headers *headers) {
     if (headers->len == headers->cap) {
         headers->cap = headers->cap ? headers->cap * 2 : 8;
         headers->items = pd_xrealloc(headers->items, headers->cap * sizeof *headers->items);
     }
 }
 
-void pd_headers_push(pd_headers *headers, pd_str name, pd_str value) {
+void pd_http_headers_push(pd_http_headers *headers, pd_str name, pd_str value) {
     headers_grow(headers);
     headers->items[headers->len].name = pd_xstrndup(name.ptr, name.len);
     headers->items[headers->len++].value = pd_xstrndup(value.ptr, value.len);
 }
 
-void pd_headers_insert_front(pd_headers *headers, pd_str name, pd_str value) {
+void pd_http_headers_insert_front(pd_http_headers *headers, pd_str name, pd_str value) {
     headers_grow(headers);
     memmove(headers->items + 1, headers->items, headers->len * sizeof *headers->items);
     headers->items[0].name = pd_xstrndup(name.ptr, name.len);
@@ -581,7 +581,7 @@ void pd_headers_insert_front(pd_headers *headers, pd_str name, pd_str value) {
     headers->len++;
 }
 
-bool pd_headers_has(const pd_headers *headers, const char *name) {
+bool pd_http_headers_has(const pd_http_headers *headers, const char *name) {
     for (size_t i = 0; i < headers->len; i++) {
         if (pd_str_eq_ignore_ascii_case(pd_str_c(headers->items[i].name), pd_str_c(name))) {
             return true;
@@ -590,7 +590,7 @@ bool pd_headers_has(const pd_headers *headers, const char *name) {
     return false;
 }
 
-void pd_headers_free(pd_headers *headers) {
+void pd_http_headers_free(pd_http_headers *headers) {
     for (size_t i = 0; i < headers->len; i++) {
         free((char *)headers->items[i].name);
         free((char *)headers->items[i].value);

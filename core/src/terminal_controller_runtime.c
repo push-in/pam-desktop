@@ -1,9 +1,8 @@
 /* The Terminals controller as the stage 5b runtime makes it
  * (`Terminals::new(TerminalHub::shared(), notify)` in runtime.rs): news
  * from a terminal becomes an Inbound::Terminal posted to the runtime's
- * inbox, which wakes the UI thread. Built only together with the stage 5b
- * runtime (it needs pd_runtime.h and pd_controllers_assumed.h). */
-#include "pd_controllers_assumed.h"
+ * inbox, which wakes the UI thread. */
+#include "pd_controller.h"
 #include "pd_runtime.h"
 #include "pd_terminals.h"
 

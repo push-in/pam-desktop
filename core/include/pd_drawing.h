@@ -39,7 +39,7 @@ bool pd_canvas_path_parse(pd_str spec, pam_desktop_path_segment **segments, size
  * lines, paths and text. Anything malformed is skipped. */
 pd_draw_list pd_parse_canvas(pd_str json);
 
-/* ---- the `Drawings` controller (5b's pd_controllers_assumed.h shapes) ------ */
+/* ---- the `Drawings` controller (opaque, pd_controller.h) ------ */
 
 pd_controller *pd_drawings_new(const pd_controller_env *env);
 void pd_drawings_free(pd_controller *self);

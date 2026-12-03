@@ -4,11 +4,8 @@
  * a drawing (`SetDrawing`) and turns pointer, wheel, key and text events
  * into selections, scrolling and bytes for the remote end.
  *
- * The runtime-facing functions have the signatures of the `terminals` block
- * of stage 5b's pd_controllers_assumed.h; the shared types below are copied
- * from there (guarded, so both headers may meet in one translation unit).
- * pd_terminals_new (which needs the runtime's inbox) lives in
- * terminal_controller_runtime.c, built only with the stage 5b runtime;
+ * The controller is opaque (pd_controller.h). pd_terminals_new (the
+ * runtime's: news posted to its inbox) lives in terminal_controller_runtime.c;
  * pd_terminals_create is the same controller with an explicit hub and
  * notifier, for tests and other hosts. */
 #ifndef PD_TERMINALS_H
@@ -48,6 +45,9 @@ typedef struct pd_terminal_key_outcome {
 typedef void (*pd_terminals_notify)(void *context, uint64_t id);
 
 /* Terminals::new(hub, notify). The hub must outlive the controller. */
+struct pd_controller_env;
+/* `Terminals::new(TerminalHub::shared(), notify)` as runtime.rs makes it. */
+pd_controller *pd_terminals_new(const struct pd_controller_env *env);
 pd_controller *pd_terminals_create(pam_terminal_hub *hub, pd_terminals_notify notify, void *notify_context);
 void pd_terminals_free(pd_controller *self);
 

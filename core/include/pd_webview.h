@@ -37,7 +37,7 @@ bool pd_webview_host_of(pd_str url, pd_string *out);
 /* `blocked_message(url)`, appended to `out`. */
 void pd_webview_blocked_message(pd_str url, pd_string *out);
 
-/* ---- the `WebViews` controller (5b's pd_controllers_assumed.h shapes) ------ */
+/* ---- the `WebViews` controller (opaque, pd_controller.h) ------ */
 
 pd_controller *pd_web_views_new(const pd_controller_env *env);
 void pd_web_views_free(pd_controller *self);

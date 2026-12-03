@@ -105,11 +105,10 @@ one-column terminal when the element is narrower than two cells. Repros:
 
 ## Controller
 
-`pd_terminals.h` has the signatures of the `terminals` block of stage 5b's
-`pd_controllers_assumed.h` (5b's stubs in `controllers_stub.c` are replaced
-by `terminal_controller.c` + `terminal_controller_runtime.c`), plus
-`pd_terminals_create(hub, notify, context)` for hosts and tests that bring
-their own hub. It works on 5b's `pd_context.h`.
+`pd_terminals.h` is the controller the runtime drives (`terminal_controller.c`,
+plus `pd_terminals_new` in `terminal_controller_runtime.c`, which posts to the
+runtime's inbox), and `pd_terminals_create(hub, notify, context)` for hosts
+and tests that bring their own hub. It works on `pd_context.h`.
 
 Rust's `Arc<Shared>` becomes a heap `shared` per bound terminal: the
 emulator under a mutex, the notes (title, bell, exit) under another, the

@@ -325,7 +325,7 @@ static bool frames_message(const char *name) {
            strcmp(name, "connection") == 0 || strcmp(name, "trailer") == 0 || strcmp(name, "upgrade") == 0;
 }
 
-static bool request_headers(pd_str json, transport kind, pd_headers *out, const char **error) {
+static bool request_headers(pd_str json, transport kind, pd_http_headers *out, const char **error) {
     static const char *const INVALID = "Invalid HTTP header";
     memset(out, 0, sizeof *out);
     pd_json value;
@@ -388,14 +388,14 @@ static bool request_headers(pd_str json, transport kind, pd_headers *out, const 
                     }
                 }
                 out->len = kept;
-                pd_headers_push(out, name, text);
+                pd_http_headers_push(out, name, text);
             }
             free(lower);
         }
     }
     pd_json_free(&value);
     if (!ok) {
-        pd_headers_free(out);
+        pd_http_headers_free(out);
     }
     return ok;
 }
@@ -436,7 +436,7 @@ static bool valid_traceparent(pd_str text) {
 }
 
 /* `trace_header`: pushes `traceparent` when the request carries a context. */
-static bool trace_header(const pd_url *url, const pd_wiremap *request, pd_headers *headers, const char **error) {
+static bool trace_header(const pd_url *url, const pd_wiremap *request, pd_http_headers *headers, const char **error) {
     pd_str traceparent, origin;
     bool has_parent = pd_wiremap_text(request, "traceparent", &traceparent);
     bool has_origin = pd_wiremap_text(request, "traceOrigin", &origin);
@@ -470,7 +470,7 @@ static bool trace_header(const pd_url *url, const pd_wiremap *request, pd_header
         *error = "Trace context origin does not match the HTTP request origin";
         return false;
     }
-    pd_headers_push(headers, pd_str_c("traceparent"), traceparent);
+    pd_http_headers_push(headers, pd_str_c("traceparent"), traceparent);
     return true;
 }
 
@@ -483,7 +483,7 @@ static uint64_t timeout_ms(const pd_wiremap *request, int64_t fallback, int64_t 
 /* ---- responses ----------------------------------------------------------------------------------- */
 
 static char *response_headers(const pam_http_response *response) {
-    pd_headers joined = {0};
+    pd_http_headers joined = {0};
     pd_string *values = NULL;
     for (size_t i = 0; i < response->header_count; i++) {
         char *name = pd_ascii_lower(pd_str_c(response->headers[i].name));
@@ -498,7 +498,7 @@ static char *response_headers(const pam_http_response *response) {
             pd_string_push(&values[found], ", ", 2);
             pd_string_push(&values[found], response->headers[i].value, strlen(response->headers[i].value));
         } else {
-            pd_headers_push(&joined, pd_str_c(name), pd_str_c(""));
+            pd_http_headers_push(&joined, pd_str_c(name), pd_str_c(""));
             values = pd_xrealloc(values, joined.cap * sizeof *values);
             memset(&values[found], 0, sizeof *values);
             pd_string_push(&values[found], response->headers[i].value, strlen(response->headers[i].value));
@@ -515,7 +515,7 @@ static char *response_headers(const pam_http_response *response) {
         pd_string_free(&values[k]);
     }
     free(values);
-    pd_headers_free(&joined);
+    pd_http_headers_free(&joined);
     pd_string out = {0};
     pd_json_object_finish(&object, &out);
     return pd_string_finish(&out);
@@ -1089,7 +1089,7 @@ static void shared_release(shared *s) {
 typedef struct transfer_request {
     char *method;
     char *url;
-    pd_headers headers;
+    pd_http_headers headers;
     uint64_t timeout;
     bool multipart;
     part *parts;
@@ -1100,7 +1100,7 @@ typedef struct transfer_request {
 static void transfer_request_free(transfer_request *r) {
     free(r->method);
     free(r->url);
-    pd_headers_free(&r->headers);
+    pd_http_headers_free(&r->headers);
     parts_free(r->parts, r->part_count);
     free(r->path);
 }
@@ -1129,12 +1129,12 @@ static bool run_transfer(const shared *s, transfer_request *request, pd_watch_ch
         *error = dup_c(TRANSFER_CANCELLED);
         return false;
     }
-    pd_headers headers = {0};
-    if (!pd_headers_has(&request->headers, "accept")) {
-        pd_headers_push(&headers, pd_str_c("Accept"), pd_str_c(DEFAULT_ACCEPT));
+    pd_http_headers headers = {0};
+    if (!pd_http_headers_has(&request->headers, "accept")) {
+        pd_http_headers_push(&headers, pd_str_c("Accept"), pd_str_c(DEFAULT_ACCEPT));
     }
     for (size_t i = 0; i < request->headers.len; i++) {
-        pd_headers_push(&headers, pd_str_c(request->headers.items[i].name), pd_str_c(request->headers.items[i].value));
+        pd_http_headers_push(&headers, pd_str_c(request->headers.items[i].name), pd_str_c(request->headers.items[i].value));
     }
     pam_http_request outgoing = pd_http_get(request->url);
     multipart body;
@@ -1153,7 +1153,7 @@ static bool run_transfer(const shared *s, transfer_request *request, pd_watch_ch
         size_t count = request->part_count;
         request->part_count = 0;
         if (!multipart_build(parts, count, s->files_root, pd_string_finish(&boundary), &body, &message)) {
-            pd_headers_free(&headers);
+            pd_http_headers_free(&headers);
             *error = dup_c(message);
             return false;
         }
@@ -1161,7 +1161,7 @@ static bool run_transfer(const shared *s, transfer_request *request, pd_watch_ch
         pd_string content_type = {0};
         pd_string_push(&content_type, "multipart/form-data; boundary=", 30);
         pd_string_push(&content_type, body.boundary, strlen(body.boundary));
-        pd_headers_push(&headers, pd_str_c("Content-Type"), pd_string_view(&content_type));
+        pd_http_headers_push(&headers, pd_str_c("Content-Type"), pd_string_view(&content_type));
         pd_string_free(&content_type);
         outgoing.body_kind = PAM_HTTP_BODY_STREAM;
         outgoing.read = multipart_read;
@@ -1169,11 +1169,11 @@ static bool run_transfer(const shared *s, transfer_request *request, pd_watch_ch
         outgoing.length = total = body.length;
     } else {
         if (!snapshot_create(s->files_root, s->upload_cache, pd_str_c(request->path), cancel, &copy, error)) {
-            pd_headers_free(&headers);
+            pd_http_headers_free(&headers);
             return false;
         }
-        if (!pd_headers_has(&headers, "content-type")) {
-            pd_headers_push(&headers, pd_str_c("Content-Type"), pd_str_c("application/octet-stream"));
+        if (!pd_http_headers_has(&headers, "content-type")) {
+            pd_http_headers_push(&headers, pd_str_c("Content-Type"), pd_str_c("application/octet-stream"));
         }
         outgoing.body_kind = PAM_HTTP_BODY_FILE;
         outgoing.path = copy.path;
@@ -1195,7 +1195,7 @@ static bool run_transfer(const shared *s, transfer_request *request, pd_watch_ch
     char *message = NULL;
     int sent = s->http.client->send(s->http.client, &outgoing, report, &context, cancel, &response, &message);
     snapshot_drop(&copy);
-    pd_headers_free(&headers);
+    pd_http_headers_free(&headers);
     char *reason = NULL;
     if (have_multipart) {
         pd_mutex_lock(&body.lock);
@@ -1241,7 +1241,7 @@ static bool run_transfer(const shared *s, transfer_request *request, pd_watch_ch
 typedef struct one_shot {
     char *method;
     char *url;
-    pd_headers headers;
+    pd_http_headers headers;
     bool has_body;
     char *body;
     size_t body_len;
@@ -1252,7 +1252,7 @@ typedef struct one_shot {
 static void one_shot_free(one_shot *r) {
     free(r->method);
     free(r->url);
-    pd_headers_free(&r->headers);
+    pd_http_headers_free(&r->headers);
     free(r->body);
     free(r->upload);
 }
@@ -1329,8 +1329,8 @@ static bool parse_one_shot(const http_module *module, pd_str method, const pd_wi
     if (ok && !request_headers(headers, upload ? TRANSPORT_FILE : TRANSPORT_TEXT, &out->headers, &message)) {
         ok = fail_message(error, message);
     }
-    if (ok && !pd_headers_has(&out->headers, "accept")) {
-        pd_headers_insert_front(&out->headers, pd_str_c("Accept"), pd_str_c(DEFAULT_ACCEPT));
+    if (ok && !pd_http_headers_has(&out->headers, "accept")) {
+        pd_http_headers_insert_front(&out->headers, pd_str_c("Accept"), pd_str_c(DEFAULT_ACCEPT));
     }
     if (ok && !trace_header(&parsed, request, &out->headers, &message)) {
         ok = fail_message(error, message);

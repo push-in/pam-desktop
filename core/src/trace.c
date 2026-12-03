@@ -13,11 +13,7 @@
 
 /* ---- clock ------------------------------------------------------------------------------ */
 
-uint64_t pd_monotonic_ms(void) {
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    return (uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u;
-}
+/* pd_monotonic_ms is thread.c's. */
 
 uint64_t pd_monotonic_us(void) {
     struct timespec now;

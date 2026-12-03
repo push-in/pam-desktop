@@ -2,12 +2,8 @@
  * (error_overlay.rs), the inspector (inspector.rs), toasts (toast.rs),
  * element observers (observers.rs) and marquees (marquee.rs).
  *
- * The functions have the names and signatures stage 5b's runtime calls
- * (pd_controllers_assumed.h in norust/s5b-runtime). The shared shapes that
- * header declares (`pd_controller`, `pd_controller_env`,
- * `pd_overlay_effect`) are repeated below, under its include guard, until
- * the merge. Known difference: 5b assumed `PD_TOAST_DISMISS_COMMAND` 0xFFFF;
- * toast.rs uses 100 (`PD_TOAST_DISMISS`). */
+ * The controllers are opaque (pd_controller.h, which also holds the shared
+ * shapes). The toast's dismiss command is 100 (`PD_TOAST_DISMISS`, toast.rs). */
 #ifndef PD_CHROME_CONTROLLERS_H
 #define PD_CHROME_CONTROLLERS_H
 

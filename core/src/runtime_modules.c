@@ -9,11 +9,13 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 
 #include "pd_frame_dump.h"
 #include "pd_json.h"
 #include "pd_keys.h"
 #include "pd_platform.h"
+#include "pd_thread.h"
 #include "runtime_internal.h"
 
 #define APPEARANCE_SYSTEM 1
@@ -620,6 +622,285 @@ static void share(pd_runtime *runtime, const pam_desktop_share_request *request,
     } else {
         pd_reply_failure(reply, "Sharing is not available on this platform");
     }
+}
+
+static bool path_is_file(const char *path) {
+    struct stat info;
+    return stat(path, &info) == 0 && S_ISREG(info.st_mode);
+}
+
+/* ---- files.save / pick / pickMany / share (runtime_modules.rs) ------------------------------------- */
+
+typedef struct save_job {
+    pd_reply reply;
+    uint8_t *bytes;
+    size_t len;
+    char *destination;
+} save_job;
+
+static void save_run(void *data) {
+    save_job *job = data;
+    char *error = pd_save_selected(job->destination, job->bytes, job->len);
+    if (error) {
+        pd_reply_failure(job->reply, error);
+        free(error);
+    } else {
+        pd_wiremap map = {0};
+        pd_wiremap_insert_boolean(&map, "saved", true);
+        reply_map_and_free(job->reply, &map);
+    }
+    free(job->destination);
+    free(job->bytes);
+    free(job);
+}
+
+static void save_chosen(void *context, const pam_desktop_str *paths, size_t count) {
+    save_job *job = context;
+    if (count == 0) {
+        pd_wiremap map = {0};
+        pd_wiremap_insert_boolean(&map, "saved", false);
+        reply_map_and_free(job->reply, &map);
+        free(job->bytes);
+        free(job);
+        return;
+    }
+    job->destination = pd_xstrndup(paths[0].ptr, paths[0].len);
+    if (!pd_thread_spawn("pam-save-file", save_run, job)) {
+        /* Rust ignores a failed spawn: the reply is dropped. */
+        pd_reply_drop(job->reply);
+        free(job->destination);
+        free(job->bytes);
+        free(job);
+    }
+}
+
+/* `files.save`: the native save dialog, then the write (off the UI thread). */
+void pd_runtime_save_file(pd_runtime *runtime, const uint8_t *payload, size_t len, pd_reply reply) {
+    pd_wiremap map;
+    const char *problem = NULL;
+    if (!request_map(payload, len, &map, &problem)) {
+        pd_reply_failure(reply, problem);
+        return;
+    }
+    char *name = NULL, *title = NULL, *error = NULL;
+    uint8_t *bytes = NULL;
+    size_t bytes_len = 0;
+    bool ok = pd_save_request(&map, &name, &title, &bytes, &bytes_len, &error);
+    pd_wiremap_free(&map);
+    if (!ok) {
+        pd_reply_failure(reply, error);
+        free(error);
+        return;
+    }
+    save_job *job = pd_xcalloc(1, sizeof *job);
+    job->reply = reply;
+    job->bytes = bytes;
+    job->len = bytes_len;
+    pam_desktop_file_dialog_config config;
+    memset(&config, 0, sizeof config);
+    config.kind = PAM_DESKTOP_FILE_DIALOG_SAVE;
+    config.title = pd_abi_str(pd_str_c(title));
+    config.default_name = pd_abi_str(pd_str_c(name));
+    const pam_desktop_backend_vtable *v = runtime->backend.vtable;
+    if (v->pick_files) {
+        v->pick_files(runtime->backend.self, PAM_DESKTOP_MAIN_WINDOW, &config, save_chosen, job);
+    } else {
+        save_chosen(job, NULL, 0); /* the default answers cancelled */
+    }
+    free(name);
+    free(title);
+}
+
+typedef struct pick_job {
+    pd_reply reply;
+    bool many;
+    pd_pick_request request;
+    char *root;
+    char **paths;
+    size_t count;
+} pick_job;
+
+static void pick_job_free(pick_job *job) {
+    for (size_t i = 0; i < job->count; i++) {
+        free(job->paths[i]);
+    }
+    free(job->paths);
+    free(job->root);
+    pd_pick_request_free(&job->request);
+    free(job);
+}
+
+static void pick_import(void *data) {
+    pick_job *job = data;
+    char *error = NULL;
+    if (job->many) {
+        pd_file_reference *items = NULL;
+        size_t count = 0;
+        if (pd_import_selection(job->root, (const char *const *)job->paths, job->count, &job->request, &items, &count,
+                                &error)) {
+            pd_wiremap map = pd_items_map(items, count);
+            reply_map_and_free(job->reply, &map);
+            for (size_t i = 0; i < count; i++) {
+                pd_file_reference_free(&items[i]);
+            }
+            free(items);
+        } else {
+            pd_reply_failure(job->reply, error);
+        }
+    } else {
+        pd_file_reference file;
+        if (pd_import_picked(job->root, job->paths[0], job->request.maximum_bytes, &file, &error)) {
+            pd_wiremap map = pd_file_reference_map(&file);
+            reply_map_and_free(job->reply, &map);
+            pd_file_reference_free(&file);
+        } else {
+            pd_reply_failure(job->reply, error);
+        }
+    }
+    free(error);
+    pick_job_free(job);
+}
+
+static void pick_chosen(void *context, const pam_desktop_str *paths, size_t count) {
+    pick_job *job = context;
+    if (count == 0) {
+        /* Cancelled: an empty success (`null` / no items in PHP). */
+        if (job->many) {
+            pd_wiremap map = pd_items_map(NULL, 0);
+            reply_map_and_free(job->reply, &map);
+        } else {
+            pd_reply_done(job->reply);
+        }
+        pick_job_free(job);
+        return;
+    }
+    job->paths = pd_xcalloc(count, sizeof *job->paths);
+    job->count = count;
+    for (size_t i = 0; i < count; i++) {
+        job->paths[i] = pd_xstrndup(paths[i].ptr, paths[i].len);
+    }
+    if (!pd_thread_spawn("pam-pick-import", pick_import, job)) {
+        pd_reply_drop(job->reply);
+        pick_job_free(job);
+    }
+}
+
+/* `files.pick` / `files.pickMany`: the native open dialog, then a copy of
+ * the selection into the sandbox (off the UI thread). */
+void pd_runtime_pick_files(pd_runtime *runtime, bool many, const uint8_t *payload, size_t len, pd_reply reply) {
+    pd_wiremap map;
+    const char *error = NULL;
+    if (!request_map(payload, len, &map, &error)) {
+        pd_reply_failure(reply, error);
+        return;
+    }
+    pick_job *job = pd_xcalloc(1, sizeof *job);
+    bool ok = pd_pick_request_parse(&map, &job->request, &error);
+    pd_wiremap_free(&map);
+    if (!ok) {
+        pd_reply_failure(reply, error);
+        free(job);
+        return;
+    }
+    job->reply = reply;
+    job->many = many;
+    size_t extension_count = 0;
+    const char **extensions = pd_pick_request_extensions(&job->request, &extension_count);
+    static const char *const NAMES[] = {"Images", "Videos", "Audio", "Files", "Media"};
+    pam_desktop_str *items = pd_xcalloc(extension_count ? extension_count : 1, sizeof *items);
+    for (size_t i = 0; i < extension_count; i++) {
+        items[i] = pd_abi_str(pd_str_c(extensions[i]));
+    }
+    pam_desktop_file_filter filter;
+    filter.name = pd_abi_str(pd_str_c(NAMES[job->request.kind]));
+    filter.extensions.items = items;
+    filter.extensions.count = extension_count;
+    pam_desktop_file_dialog_config config;
+    memset(&config, 0, sizeof config);
+    config.kind = many ? PAM_DESKTOP_FILE_DIALOG_OPEN_MULTIPLE : PAM_DESKTOP_FILE_DIALOG_OPEN;
+    config.filters = extension_count ? &filter : NULL;
+    config.filter_count = extension_count ? 1 : 0;
+    job->root = pd_sandbox_root(runtime->directories.data ? runtime->directories.data : "");
+    const pam_desktop_backend_vtable *v = runtime->backend.vtable;
+    if (v->pick_files) {
+        v->pick_files(runtime->backend.self, PAM_DESKTOP_MAIN_WINDOW, &config, pick_chosen, job);
+    } else {
+        pick_chosen(job, NULL, 0);
+    }
+    free(items);
+    free(extensions);
+}
+
+/* `files.share`: files of the sandbox, with an optional text beside them. */
+void pd_runtime_share_files(pd_runtime *runtime, const uint8_t *payload, size_t len, pd_reply reply) {
+    pd_wiremap map;
+    const char *error = NULL;
+    if (!request_map(payload, len, &map, &error)) {
+        pd_reply_failure(reply, error);
+        return;
+    }
+    pd_str package;
+    /* Choosing the receiving application is the user's, in the sheet. */
+    if (pd_wiremap_text(&map, "packageName", &package) && package.len > 0) {
+        pd_wiremap_free(&map);
+        pd_reply_failure(reply, "Sharing with one application is not available on this platform");
+        return;
+    }
+    /* `serde_json::from_str::<Vec<String>>(paths).ok().unwrap_or_default()` */
+    pd_json list = {0};
+    bool parsed = false;
+    pd_str json;
+    if (pd_wiremap_text(&map, "paths", &json) && pd_json_parse(json, &list)) {
+        parsed = list.kind == PD_JSON_ARRAY;
+        for (size_t i = 0; parsed && i < list.u.array.len; i++) {
+            parsed = list.u.array.items[i].kind == PD_JSON_STRING;
+        }
+    }
+    size_t count = parsed ? list.u.array.len : 0;
+    if (count == 0 || count > 50) {
+        pd_json_free(&list);
+        pd_wiremap_free(&map);
+        pd_reply_failure(reply, "Share between 1 and 50 private files");
+        return;
+    }
+    char *root = pd_sandbox_root(runtime->directories.data ? runtime->directories.data : "");
+    char **files = pd_xcalloc(count, sizeof *files);
+    pam_desktop_str *shared = pd_xcalloc(count, sizeof *shared);
+    bool ok = true;
+    for (size_t i = 0; i < count && ok; i++) {
+        const pd_json *item = &list.u.array.items[i];
+        pd_str path = pd_str_make(item->u.string.ptr, item->u.string.len);
+        const char *problem = NULL;
+        files[i] = pd_files_resolve(root, path, &problem);
+        if (!files[i]) {
+            pd_reply_failure(reply, problem);
+            ok = false;
+        } else if (!path_is_file(files[i])) {
+            pd_reply_failuref(reply, "%.*s is not a file", (int)path.len, path.ptr);
+            ok = false;
+        } else {
+            shared[i] = pd_abi_str(pd_str_c(files[i]));
+        }
+    }
+    if (ok) {
+        pd_str text = pd_str_c(""), title = pd_str_c("");
+        pd_wiremap_text(&map, "text", &text);
+        pd_wiremap_text(&map, "title", &title);
+        pam_desktop_share_request request;
+        request.text = pd_abi_str(text);
+        request.title = pd_abi_str(title);
+        request.files.items = shared;
+        request.files.count = count;
+        share(runtime, &request, reply);
+    }
+    for (size_t i = 0; i < count; i++) {
+        free(files[i]);
+    }
+    free(files);
+    free(shared);
+    free(root);
+    pd_json_free(&list);
+    pd_wiremap_free(&map);
 }
 
 /* ---- typed operations ------------------------------------------------------------------------------ */
