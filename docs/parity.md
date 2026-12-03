@@ -67,3 +67,53 @@ A reference never changes for a given commit: if the C side must change on
 purpose, record the new expectation from the C side and say so in the
 commit. To build a reference binary again, check out `33c43cd` in a scratch
 directory and follow the instructions of that commit.
+
+## The C host against Rust 2.3.1 (Linux, GTK 4.6)
+
+`build/pam-desktop` (`-O3`, LTO, stripped) against the 2.3.1 release binary,
+same machine, under Xvfb with a private D-Bus and no portal, each run in a
+fresh state directory and a 3 GB memory cgroup, C and Rust alternating, after
+one warm-up run of each. Medians of 7 runs (vscode: 15).
+
+- *first frame*: exec to the first mapped top-level window wider than 200 px
+  (polled every 2 ms through Xlib).
+- *content*: exec to exit of a script that waits for the app's first text
+  (the script polls every 50 ms, so this moves in 50 ms steps).
+- *idle RSS*: VmRSS of the host after the content, then 6 s idle (median of
+  the last 3 s); *+PHP* adds the worker.
+- *CPU*: user + system time of the host (and with the worker) over the app's
+  `tests/e2e.json` (terminal and counter: content plus 3 s).
+
+| App | First frame ms | Content ms | Idle RSS MB | Idle RSS +PHP MB | CPU host s | CPU +PHP s |
+| --- | --- | --- | --- | --- | --- | --- |
+| slack | **498** / 569 | **558** / 621 | **224** / 230 | **285** / 289 | **0.98** / 1.15 | **1.20** / 1.38 |
+| spotify | **431** / 498 | **483** / 550 | **227** / 233 | **283** / 289 | **0.92** / 1.11 | **1.10** / 1.28 |
+| trello | **416** / 532 | **469** / 590 | **228** / 234 | **284** / 290 | **0.75** / 0.86 | **0.96** / 1.09 |
+| vscode | **572** / 588 | 699 / **691** | **231** / 239 | **293** / 301 | 0.97 / 0.97 | **1.31** / 1.29 (mean **1.34** / 1.37) |
+| terminal | **212** / 215 | **449** / 468 | **204** / 208 | **254** / 259 | **0.28** / 0.30 | **0.39** / 0.41 |
+| counter | **207** / 225 | **414** / 426 | **194** / 197 | **245** / 248 | **0.21** / 0.23 | **0.32** / 0.33 |
+
+C / Rust; bold is the lower. Two cells do not favour C, both within noise:
+vscode's content (one 50 ms poll step in 15 runs' medians; first frame,
+which is not quantized, favours C) and vscode's CPU with the worker (the PHP
+worker's own time varies by ±0.2 s between runs; the host's share is equal
+at the median and lower on average). Under callgrind the same vscode script
+costs the C host 8.40 G instructions against 8.62 G for Rust, with C's run
+paying for the cold Mesa shader cache (0.85 G in llvmpipe); the host's own
+code is 0.17 G against 0.34 G.
+
+| Artifact | C | Rust 2.3.1 |
+| --- | --- | --- |
+| Linux x86_64 binary | **4.81 MB** | 15.23 MB |
+| Linux x86_64 archive (`.tar.gz`) | **2.42 MB** | 6.96 MB |
+| Windows x64 binary | **4.96 MB** | 9.58 MB |
+| Windows x64 archive | **2.57 MB** | 4.58 MB |
+
+The archives have the same layout (`pam-desktop-<version>-<target>/` with
+`bin/pam-desktop[.exe]`, `LICENSE` and `NOTICE`). The Windows binary needs no
+`WebView2Loader.dll`, like the Rust one.
+
+Fixed on the way, because they made a row lose: libcurl and its TLS stack
+were loaded at startup (6.5 MB of idle RSS; now with the first request), and
+the SQLite and secure storage modules freed their state under a queued job
+at exit (trello crashed in 3 of 30 runs).
