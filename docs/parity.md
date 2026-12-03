@@ -51,10 +51,13 @@ in the repository. `make corpus CORPUS=<dir>` replays it with the C driver
 ## Running the Rust binaries safely
 
 Every Rust reference run gets a hard memory cap (one recorder once reached
-20 GB in seconds on a malformed case): `prlimit --as=2147483648 <binary>`, or
-`systemd-run --user --scope -p MemoryMax=2G -p MemorySwapMax=0 <binary>` for
-anything that also maps a GPU driver. The Python harnesses already cap the
-binaries they start. Never cap sanitizer builds of the C side with
+20 GB in seconds on a malformed case). Use a cgroup:
+`systemd-run --user --scope --quiet --collect -p MemoryMax=2G -p MemorySwapMax=0 <binary>`.
+An address-space cap (`prlimit --as`) is only safe for single-threaded tools:
+glibc reserves 64 MB of address space per thread arena, so under a 2 GB cap
+the modules recorder silently drops replies (7 of 1203 cases differ) and
+GTK/cairo runs out of memory in both hosts. The Python harnesses already cap
+the binaries they start. Never cap sanitizer builds of the C side with
 `prlimit --as`: AddressSanitizer reserves far more address space than it
 uses.
 
