@@ -35,6 +35,20 @@ $(OUT)/%.o: %.c src/w32.h include/backend_assumed.h include/pam_desktop_win32.h 
 $(OUT)/libpam_desktop_win32.a: $(OBJ)
 	$(AR) rcs $@ $^
 
+# The library the pam-desktop executable links (host/Makefile, windows-app):
+# the backend without core_shim.c, whose helpers the real core provides, and
+# with pam_desktop_font_families over the shared engine.
+ENGINE_INCLUDE ?= ../../engine/include
+APP_OBJ = $(patsubst %.c,$(OUT)/%.o,$(wildcard src/*.c)) $(OUT)/shim/engine_families.o
+
+$(OUT)/shim/engine_families.o: shim/engine_families.c include/backend_assumed.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -I$(ENGINE_INCLUDE) -c $< -o $@
+
+$(OUT)/libpam_desktop_win32_app.a: $(APP_OBJ)
+	rm -f $@
+	$(AR) rcs $@ $^
+
 REPLAY_CORE = replay/pdt.c replay/core_events.c
 
 $(OUT)/w32_tests.exe: tests/w32_tests.c $(REPLAY_CORE) $(OUT)/libpam_desktop_win32.a

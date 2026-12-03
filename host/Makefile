@@ -36,6 +36,15 @@ BEARSSL = aes_ct64 aes_ct64_enc aes_ct64_ctr ghash_ctmul64 gcm ccopy dec32le enc
 VENDOR_OBJECTS = $(BEARSSL:%=$(BUILD)/vendor/bearssl_%.o) $(BUILD)/vendor/sqlite3.o \
 	$(BUILD)/vendor/monocypher-ed25519.o $(EXTRA_VENDOR)
 LIBRARY = $(BUILD)/libpam_desktop_host.a
+# windows-app sets WINDOWS=1 rather than these on its command line, which
+# would reach the core's and the engine's own makes.
+ifeq ($(WINDOWS),1)
+# (Spelled out: rule prerequisites expand before the windows section below.)
+SOURCES = $(sort $(filter-out src/main.c src/dev_links.c,$(wildcard src/*.c)))
+EXTRA_VENDOR = $(patsubst %,$(BUILD)/vendor/zlib_%.o,adler32 crc32 inffast inflate inftrees zutil)
+override CFLAGS += $(WINDOWS_FLAGS)
+LDLIBS = $(WIN32_LIBS) $(WINDOWS_LIBS) -lm
+endif
 TESTS = $(patsubst tests/%.c,$(BUILD)/%,$(wildcard tests/*_test.c))
 
 all: $(LIBRARY) $(BUILD)/pam-desktop-host
@@ -220,14 +229,15 @@ core-test: $(CORE_BUILD)/core_link
 BACKEND ?= gtk
 BACKEND_DIR = ../backends/$(BACKEND)
 BACKEND_BUILD = $(abspath $(BUILD))/$(BACKEND)
-BACKEND_LIB = $(BACKEND_BUILD)/libpam_desktop_$(BACKEND).a
+BACKEND_LIB ?= $(BACKEND_BUILD)/libpam_desktop_$(BACKEND).a
+EXE ?=
 BACKEND_MAKEFLAGS ?=
 CORE_MAKEFLAGS ?=
 GTK_PACKAGES = gtk4 gtk4-x11 xcb pangoft2 fontconfig harfbuzz gstreamer-1.0 gstreamer-video-1.0 gio-unix-2.0
 APP_LIBS = $(if $(filter gtk,$(BACKEND)),$(shell pkg-config --libs $(GTK_PACKAGES)),)
 
 $(BACKEND_LIB): FORCE
-	$(MAKE) -C $(BACKEND_DIR) BUILD=$(BACKEND_BUILD) CORE_DIR=$(abspath $(CORE_DIR)) \
+	$(MAKE) -C $(BACKEND_DIR) BUILD=$(BACKEND_BUILD) OUT=$(BACKEND_BUILD) CORE_DIR=$(abspath $(CORE_DIR)) \
 		ENGINE_DIR=$(abspath $(CORE_DIR)/../engine) $(BACKEND_MAKEFLAGS) $(BACKEND_LIB)
 
 APP_CORE_LIBS: FORCE
@@ -241,11 +251,29 @@ $(CORE_BUILD)/host/backend_link.o: adapters/backend_link.c src/core_adapter.h sr
 APP_OBJECTS = $(CORE_BUILD)/host/backend_link.o $(CORE_BUILD)/host/core_adapter.o \
 	$(CORE_BUILD)/host/ssh_core_adapter.o $(SSH_OBJECTS)
 
-$(BUILD)/pam-desktop: src/main.c APP_CORE_LIBS $(BACKEND_LIB) $(APP_OBJECTS) $(LIBRARY) $(SSH_VENDOR)
+$(BUILD)/pam-desktop$(EXE): src/main.c APP_CORE_LIBS $(BACKEND_LIB) $(APP_OBJECTS) $(LIBRARY) $(SSH_VENDOR)
 	$(CC) $(CFLAGS_ALL) src/main.c $(APP_OBJECTS) -Wl,--start-group $(LIBRARY) $(BACKEND_LIB) $(CORE_LIBS) \
 		$(SSH_VENDOR) -Wl,--end-group -o $@ $(LDFLAGS_ALL) $(APP_LIBS) $(LDLIBS)
 
-app: $(BUILD)/pam-desktop
+app: $(BUILD)/pam-desktop$(EXE)
+
+# pam-desktop.exe (mingw-w64, cross): the Windows host (the `windows` sources
+# and flags above), the core and its engine built with the same compiler, the
+# Win32 backend without its test shim, and the ssh module. WINDOWS_OPT is the
+# optimisation of every part (the top-level Makefile adds LTO).
+WINDOWS_OPT ?= -O3
+WIN32_LIBS = -ld2d1 -ldwrite -ld3d11 -ldxgi -lwindowscodecs -lole32 -loleaut32 -luuid -ldwmapi \
+	-lgdi32 -luser32 -lshell32 -lshlwapi -lcomctl32 -luxtheme -lcomdlg32 -limm32 -lruntimeobject -lmfplat \
+	-luiautomationcore -loleacc -liphlpapi
+windows-app:
+	$(MAKE) WINDOWS=1 BUILD=$(WINDOWS_BUILD) CC=$(WINDOWS_CC) AR=$(WINDOWS_AR) BACKEND=win32 EXE=.exe \
+		OPT="$(WINDOWS_OPT)" LDFLAGS="-static $(WINDOWS_LDFLAGS)" \
+		BACKEND_LIB=$(abspath $(WINDOWS_BUILD))/win32/libpam_desktop_win32_app.a \
+		CORE_MAKEFLAGS='CFLAGS="$(WINDOWS_OPT)" ENGINE_OPT="$(WINDOWS_OPT)" EXE=.exe' \
+		BACKEND_MAKEFLAGS='CFLAGS="$(WINDOWS_OPT)" ENGINE_INCLUDE=$(abspath $(CORE_DIR)/../engine/include)' \
+		$(WINDOWS_BUILD)/pam-desktop.exe
+WINDOWS_BUILD ?= build-windows
+WINDOWS_LDFLAGS ?= -mwindows -s
 
 FORCE:
-.PHONY: app APP_CORE_LIBS FORCE
+.PHONY: app windows-app APP_CORE_LIBS FORCE
