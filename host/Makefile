@@ -3,6 +3,8 @@
 #   make test       unit and module tests (build/*_test)
 #   make asan       the same tests under AddressSanitizer + UBSan (build-asan/)
 #   make glibc      the newest glibc symbol the host binary needs (must be <= 2.35)
+#   make windows    the portable part and its tests for Windows (mingw-w64,
+#                   build-windows/); run them with `make windows-test` (Wine)
 BUILD ?= build
 CC ?= cc
 AR ?= ar
@@ -81,4 +83,24 @@ glibc: $(BUILD)/pam-desktop-host
 clean:
 	rm -rf build build-asan
 
-.PHONY: all test asan glibc clean
+.PHONY: all test asan glibc clean windows windows-test
+
+# Windows (mingw-w64, cross): the sources that need no POSIX socket,
+# process or zlib API yet, and the tests of them. tests/windows-build.sh
+# runs this in a container and the tests under Wine.
+WINDOWS_CC ?= x86_64-w64-mingw32-gcc
+WINDOWS_AR ?= x86_64-w64-mingw32-ar
+WINDOWS_SOURCES = util json json_struct ryu_d2d manifest pe windows_php console
+WINDOWS_TESTS = json_test windows_test
+WINDOWS_FLAGS = -D__USE_MINGW_ANSI_STDIO=1 -D_WIN32_WINNT=0x0601 -static
+WINDOWS_LIBS = -lws2_32 -lcrypt32 -lbcrypt -lpthread
+
+windows:
+	$(MAKE) BUILD=build-windows CC=$(WINDOWS_CC) AR=$(WINDOWS_AR) \
+		CFLAGS="$(WINDOWS_FLAGS)" LDFLAGS="-static" LDLIBS="$(WINDOWS_LIBS)" \
+		SOURCES="$(WINDOWS_SOURCES:%=src/%.c)" VENDOR_OBJECTS= \
+		$(WINDOWS_TESTS:%=build-windows/%)
+
+windows-test:
+	@set -e; for t in $(WINDOWS_TESTS); do echo "== $$t.exe (wine)"; wine build-windows/$$t.exe; done
+
