@@ -11,67 +11,15 @@
 #include "../include/pam_desktop_gtk.h"
 #include "../src/gtk_backend.h"
 #include "pdt.h"
+#include "pd_runtime.h"
+#include "pd_trace.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* ---- the core services the backend calls (no runtime here) ----------------- */
-
-struct pam_desktop_event_queue {
-    GHashTable *decoded; /* image keys loaded or failed */
-    FILE *log;
-};
-
-pam_desktop_event_queue *pam_desktop_event_queue_new(void)
-{
-    pam_desktop_event_queue *queue = g_new0(pam_desktop_event_queue, 1);
-    queue->decoded = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, NULL);
-    return queue;
-}
-
-void pam_desktop_event_queue_free(pam_desktop_event_queue *queue)
-{
-    if (!queue)
-        return;
-    g_hash_table_unref(queue->decoded);
-    g_free(queue);
-}
-
-void pam_desktop_event_queue_push(pam_desktop_event_queue *queue, const pam_desktop_backend_event *event)
-{
-    if (event->kind == PAM_DESKTOP_EVENT_IMAGE_LOADED || event->kind == PAM_DESKTOP_EVENT_IMAGE_FAILED) {
-        uint64_t key = event->kind == PAM_DESKTOP_EVENT_IMAGE_LOADED ? event->u.image_loaded.key
-                                                                     : event->u.image_failed.key;
-        g_hash_table_add(queue->decoded, g_memdup2(&key, sizeof key));
-    }
-    if (queue->log) {
-        char *line = pdt_event_line(event);
-        fprintf(queue->log, "%s\n", line);
-        g_free(line);
-    }
-}
-
-void pam_desktop_event_queue_push_deferred(pam_desktop_event_queue *queue, const pam_desktop_backend_event *event)
-{
-    pam_desktop_event_queue_push(queue, event);
-}
-
-void pam_desktop_pump(void) {}
-
-const char *pam_desktop_runtime_config_launch_url(const pam_desktop_runtime_config *config) { return NULL; }
-bool pam_desktop_runtime_config_single_instance(const pam_desktop_runtime_config *config) { return false; }
-
-pam_desktop_runtime *pam_desktop_runtime_start(pam_desktop_backend backend, pam_desktop_event_queue *events,
-                                               pam_desktop_runtime_config *config, pam_desktop_waker waker,
-                                               void *waker_context, char *error, size_t error_capacity)
-{
-    snprintf(error, error_capacity, "no runtime in the replay");
-    return NULL;
-}
-
-bool pam_desktop_runtime_finished(const pam_desktop_runtime *runtime) { return true; }
-void pam_desktop_runtime_free(pam_desktop_runtime *runtime) {}
+/* The backend pushes into the core's real event queue (core/src/runtime.c);
+   no runtime is installed, so nothing drains it but `take_events`. */
 
 /* ---- applying one line ------------------------------------------------------- */
 
@@ -97,7 +45,7 @@ static Step apply(const pam_desktop_backend_vtable *v, void *b, const char *line
     size_t method_len = space ? (size_t)(space - call) : call_len;
     char *method = g_strndup(call, method_len);
     const char *rest = space ? space + 1 : call + call_len;
-    PdtReader *r = pdt_reader_new(rest, (size_t)(call + call_len - rest));
+    RpdtReader *r = rpdt_reader_new(rest, (size_t)(call + call_len - rest));
     Step step = STEP_APPLIED;
 #define IS(name) (strcmp(method, name) == 0)
     if (IS("worker") || IS("request_frame") || IS("schedule_wake") || IS("clipboard_text") || IS("show_alert") ||
@@ -109,134 +57,134 @@ static Step apply(const pam_desktop_backend_vtable *v, void *b, const char *line
     }
     if (IS("set_asset_root")) {
         pam_desktop_str root;
-        GET(pdt_str(r, &root));
+        GET(rpdt_str(r, &root));
         v->set_asset_root(b, root);
     } else if (IS("open_window")) {
         uint32_t window;
         pam_desktop_window_config config;
-        GET(pdt_u32(r, &window) && pdt_window_config(r, &config));
+        GET(rpdt_u32(r, &window) && rpdt_window_config(r, &config));
         v->open_window(b, window, &config);
     } else if (IS("close_window")) {
         uint32_t window;
-        GET(pdt_u32(r, &window));
+        GET(rpdt_u32(r, &window));
         v->close_window(b, window);
     } else if (IS("window_metrics")) {
         uint32_t window;
         pam_desktop_window_metrics metrics;
-        GET(pdt_u32(r, &window));
+        GET(rpdt_u32(r, &window));
         v->window_metrics(b, window, &metrics);
     } else if (IS("set_window_root")) {
         uint32_t window;
         bool has;
         uint64_t root = 0;
-        GET(pdt_u32(r, &window) && pdt_option_u64(r, &has, &root));
+        GET(rpdt_u32(r, &window) && rpdt_option_u64(r, &has, &root));
         v->set_window_root(b, window, has, root);
     } else if (IS("set_window_overlays")) {
         uint32_t window;
         const pam_desktop_node_id *ids;
         size_t count;
-        GET(pdt_u32(r, &window) && pdt_ids(r, &ids, &count));
+        GET(rpdt_u32(r, &window) && rpdt_ids(r, &ids, &count));
         v->set_window_overlays(b, window, ids, count);
     } else if (IS("create_view")) {
         uint64_t id;
         pam_desktop_view_class view_class;
-        GET(pdt_u64(r, &id) && pdt_view_class(r, &view_class));
+        GET(rpdt_u64(r, &id) && rpdt_view_class(r, &view_class));
         v->create_view(b, id, view_class);
     } else if (IS("destroy_view")) {
         uint64_t id;
-        GET(pdt_u64(r, &id));
+        GET(rpdt_u64(r, &id));
         v->destroy_view(b, id);
     } else if (IS("set_children")) {
         uint64_t parent;
         const pam_desktop_node_id *ids;
         size_t count;
-        GET(pdt_u64(r, &parent) && pdt_ids(r, &ids, &count));
+        GET(rpdt_u64(r, &parent) && rpdt_ids(r, &ids, &count));
         v->set_children(b, parent, ids, count);
     } else if (IS("set_frame")) {
         uint64_t id;
         pam_desktop_rect frame;
-        GET(pdt_u64(r, &id) && pdt_rect(r, &frame));
+        GET(rpdt_u64(r, &id) && rpdt_rect(r, &frame));
         v->set_frame(b, id, frame);
     } else if (IS("set_decoration")) {
         uint64_t id;
         pam_desktop_decoration decoration;
-        GET(pdt_u64(r, &id) && pdt_decoration(r, &decoration));
+        GET(rpdt_u64(r, &id) && rpdt_decoration(r, &decoration));
         v->set_decoration(b, id, &decoration);
     } else if (IS("set_layer")) {
         uint64_t id;
         pam_desktop_layer_state layer;
-        GET(pdt_u64(r, &id) && pdt_layer(r, &layer));
+        GET(rpdt_u64(r, &id) && rpdt_layer(r, &layer));
         v->set_layer(b, id, &layer);
     } else if (IS("set_text")) {
         uint64_t id;
         pam_desktop_text_content text;
-        GET(pdt_u64(r, &id));
-        bool none = pdt_take_none(r);
+        GET(rpdt_u64(r, &id));
+        bool none = rpdt_take_none(r);
         if (!none)
-            GET(pdt_text_content(r, &text));
+            GET(rpdt_text_content(r, &text));
         v->set_text(b, id, none ? NULL : &text);
     } else if (IS("set_text_geometry")) {
         uint64_t id;
         pam_desktop_text_geometry geometry;
-        GET(pdt_u64(r, &id) && pdt_text_geometry(r, &geometry));
+        GET(rpdt_u64(r, &id) && rpdt_text_geometry(r, &geometry));
         v->set_text_geometry(b, id, geometry);
     } else if (IS("set_focusable")) {
         uint64_t id;
         bool focusable;
-        GET(pdt_u64(r, &id) && pdt_bool(r, &focusable));
+        GET(rpdt_u64(r, &id) && rpdt_bool(r, &focusable));
         v->set_focusable(b, id, focusable);
     } else if (IS("set_key_capture")) {
         uint64_t id;
         pam_desktop_str keys;
-        GET(pdt_u64(r, &id) && pdt_str(r, &keys));
+        GET(rpdt_u64(r, &id) && rpdt_str(r, &keys));
         v->set_key_capture(b, id, keys);
     } else if (IS("set_text_input")) {
         uint64_t id;
         bool enabled;
-        GET(pdt_u64(r, &id) && pdt_bool(r, &enabled));
+        GET(rpdt_u64(r, &id) && rpdt_bool(r, &enabled));
         v->set_text_input(b, id, enabled);
     } else if (IS("set_pointer_events")) {
         uint64_t id;
         bool target_self, target_children;
-        GET(pdt_u64(r, &id) && pdt_bool(r, &target_self) && pdt_bool(r, &target_children));
+        GET(rpdt_u64(r, &id) && rpdt_bool(r, &target_self) && rpdt_bool(r, &target_children));
         v->set_pointer_events(b, id, target_self, target_children);
     } else if (IS("set_accessibility")) {
         uint64_t id;
         pam_desktop_accessibility accessibility;
-        GET(pdt_u64(r, &id));
-        bool none = pdt_take_none(r);
+        GET(rpdt_u64(r, &id));
+        bool none = rpdt_take_none(r);
         if (!none)
-            GET(pdt_accessibility(r, &accessibility));
+            GET(rpdt_accessibility(r, &accessibility));
         v->set_accessibility(b, id, none ? NULL : &accessibility);
     } else if (IS("focus")) {
         bool has;
         uint64_t id = 0;
-        GET(pdt_option_u64(r, &has, &id));
+        GET(rpdt_option_u64(r, &has, &id));
         v->focus(b, has, id);
     } else if (IS("set_input_config")) {
         uint64_t id;
         pam_desktop_input_config config;
-        GET(pdt_u64(r, &id) && pdt_input_config(r, &config));
+        GET(rpdt_u64(r, &id) && rpdt_input_config(r, &config));
         v->set_input_config(b, id, &config);
     } else if (IS("set_input_text")) {
         uint64_t id;
         pam_desktop_str text;
         bool has;
         uint32_t start = 0, end = 0;
-        GET(pdt_u64(r, &id) && pdt_str(r, &text) && pdt_option_pair_u32(r, &has, &start, &end));
+        GET(rpdt_u64(r, &id) && rpdt_str(r, &text) && rpdt_option_pair_u32(r, &has, &start, &end));
         v->set_input_text(b, id, text, has, start, end);
     } else if (IS("set_input_selection")) {
         uint64_t id;
         uint32_t start, end;
-        GET(pdt_u64(r, &id) && pdt_u32(r, &start) && pdt_u32(r, &end));
+        GET(rpdt_u64(r, &id) && rpdt_u32(r, &start) && rpdt_u32(r, &end));
         v->set_input_selection(b, id, start, end);
     } else if (IS("load_image")) {
         uint64_t key;
         pam_desktop_image_source source;
         bool has;
         uint32_t max = 0;
-        GET(pdt_u64(r, &key) && pdt_image_source(r, &source));
-        if (!pdt_option_u32(r, &has, &max)) {
+        GET(rpdt_u64(r, &key) && rpdt_image_source(r, &source));
+        if (!rpdt_option_u32(r, &has, &max)) {
             if (source.kind == PAM_DESKTOP_IMAGE_SOURCE_BYTES)
                 source.bytes.release(source.bytes.owner);
             goto bad;
@@ -244,38 +192,38 @@ static Step apply(const pam_desktop_backend_vtable *v, void *b, const char *line
         v->load_image(b, key, &source, has, max);
     } else if (IS("release_image")) {
         uint64_t key;
-        GET(pdt_u64(r, &key));
+        GET(rpdt_u64(r, &key));
         v->release_image(b, key);
     } else if (IS("set_image")) {
         uint64_t id;
         pam_desktop_image_content image;
-        GET(pdt_u64(r, &id));
-        bool none = pdt_take_none(r);
+        GET(rpdt_u64(r, &id));
+        bool none = rpdt_take_none(r);
         if (!none)
-            GET(pdt_image_content(r, &image));
+            GET(rpdt_image_content(r, &image));
         v->set_image(b, id, none ? NULL : &image);
     } else if (IS("text_index_at")) {
         uint64_t id;
         pam_desktop_point point;
         uint32_t index;
-        GET(pdt_u64(r, &id) && pdt_point(r, &point));
+        GET(rpdt_u64(r, &id) && rpdt_point(r, &point));
         v->text_index_at(b, id, point, &index);
     } else if (IS("set_text_selection")) {
         uint64_t id;
         bool has;
         uint32_t start = 0, end = 0;
-        GET(pdt_u64(r, &id) && pdt_option_pair_u32(r, &has, &start, &end));
+        GET(rpdt_u64(r, &id) && rpdt_option_pair_u32(r, &has, &start, &end));
         v->set_text_selection(b, id, has, start, end);
     } else if (IS("begin_text_drag")) {
         uint32_t window;
         uint64_t source;
         pam_desktop_str text;
-        GET(pdt_u32(r, &window) && pdt_u64(r, &source) && pdt_str(r, &text));
+        GET(rpdt_u32(r, &window) && rpdt_u64(r, &source) && rpdt_str(r, &text));
         v->begin_text_drag(b, window, source, text);
     } else if (IS("announce")) {
         pam_desktop_str message;
         bool assertive;
-        GET(pdt_str(r, &message) && pdt_bool(r, &assertive));
+        GET(rpdt_str(r, &message) && rpdt_bool(r, &assertive));
         v->announce(b, message, assertive);
     } else if (IS("screen_reader_active")) {
         v->screen_reader_active(b);
@@ -283,104 +231,104 @@ static Step apply(const pam_desktop_backend_vtable *v, void *b, const char *line
         v->composites_backdrop_boxes(b);
     } else if (IS("set_content_protection")) {
         bool enabled;
-        GET(pdt_bool(r, &enabled));
+        GET(rpdt_bool(r, &enabled));
         if (v->set_content_protection)
             v->set_content_protection(b, enabled);
     } else if (IS("set_media")) {
         uint64_t id;
         pam_desktop_media_state state;
-        GET(pdt_u64(r, &id) && pdt_media_state(r, &state));
+        GET(rpdt_u64(r, &id) && rpdt_media_state(r, &state));
         v->set_media(b, id, &state);
     } else if (IS("media_position")) {
         uint64_t id;
         double position, duration;
-        GET(pdt_u64(r, &id));
+        GET(rpdt_u64(r, &id));
         v->media_position(b, id, &position, &duration);
     } else if (IS("set_web_view")) {
         uint64_t id;
         pam_desktop_web_view_state state;
-        GET(pdt_u64(r, &id) && pdt_web_view_state(r, &state));
+        GET(rpdt_u64(r, &id) && rpdt_web_view_state(r, &state));
         v->set_web_view(b, id, &state);
     } else if (IS("set_drawing")) {
         uint64_t id;
         const pam_desktop_draw_command *commands;
         size_t count;
-        GET(pdt_u64(r, &id) && pdt_draw_commands(r, &commands, &count));
+        GET(rpdt_u64(r, &id) && rpdt_draw_commands(r, &commands, &count));
         v->set_drawing(b, id, commands, count);
     } else if (IS("set_scroll_content")) {
         uint64_t id;
         pam_desktop_size size;
-        GET(pdt_u64(r, &id) && pdt_size(r, &size));
+        GET(rpdt_u64(r, &id) && rpdt_size(r, &size));
         v->set_scroll_content(b, id, size);
     } else if (IS("set_scroll_config")) {
         uint64_t id;
         pam_desktop_scroll_config config;
-        GET(pdt_u64(r, &id) && pdt_scroll_config(r, &config));
+        GET(rpdt_u64(r, &id) && rpdt_scroll_config(r, &config));
         v->set_scroll_config(b, id, &config);
     } else if (IS("scroll_to")) {
         uint64_t id;
         pam_desktop_point offset;
         bool animated;
-        GET(pdt_u64(r, &id) && pdt_point(r, &offset) && pdt_bool(r, &animated));
+        GET(rpdt_u64(r, &id) && rpdt_point(r, &offset) && rpdt_bool(r, &animated));
         v->scroll_to(b, id, offset, animated);
     } else if (IS("measure_text")) {
         pam_desktop_text_block block;
         float max_width;
         pam_desktop_text_metrics metrics;
-        GET(pdt_text_block(r, &block) && pdt_f32(r, &max_width));
+        GET(rpdt_text_block(r, &block) && rpdt_f32(r, &max_width));
         v->measure_text(b, &block, max_width, &metrics);
     } else if (IS("text_control_metrics")) {
         pam_desktop_text_block block;
         pam_desktop_char_metrics metrics;
-        GET(pdt_text_block(r, &block));
+        GET(rpdt_text_block(r, &block));
         v->text_control_metrics(b, &block, &metrics);
     } else if (IS("clipboard_set_text")) {
         pam_desktop_str text;
-        GET(pdt_str(r, &text));
+        GET(rpdt_str(r, &text));
         v->clipboard_set_text(b, text);
     } else if (IS("set_appearance")) {
         int8_t dark;
-        GET(pdt_option_bool(r, &dark));
+        GET(rpdt_option_bool(r, &dark));
         v->set_appearance(b, dark);
     } else if (IS("set_menu_bar")) {
         pam_desktop_menu menu;
-        GET(pdt_menu(r, &menu));
+        GET(rpdt_menu(r, &menu));
         v->set_menu_bar(b, menu);
     } else if (IS("set_tray")) {
         pam_desktop_tray_config tray;
-        bool none = pdt_take_none(r);
+        bool none = rpdt_take_none(r);
         if (!none)
-            GET(pdt_tray(r, &tray));
+            GET(rpdt_tray(r, &tray));
         v->set_tray(b, none ? NULL : &tray);
     } else if (IS("window_command")) {
         uint32_t window;
         pam_desktop_window_command command;
-        GET(pdt_u32(r, &window) && pdt_window_command(r, &command));
+        GET(rpdt_u32(r, &window) && rpdt_window_command(r, &command));
         v->window_command(b, window, &command);
     } else if (IS("window_state")) {
         uint32_t window;
         pam_desktop_window_state state;
-        GET(pdt_u32(r, &window));
+        GET(rpdt_u32(r, &window));
         v->window_state(b, window, &state);
     } else if (IS("set_shortcuts")) {
         const pam_desktop_shortcut *shortcuts;
         size_t count;
-        GET(pdt_shortcuts(r, &shortcuts, &count));
+        GET(rpdt_shortcuts(r, &shortcuts, &count));
         v->set_shortcuts(b, shortcuts, count);
     } else if (IS("set_cursor")) {
         uint64_t id;
         pam_desktop_cursor cursor;
-        GET(pdt_u64(r, &id) && pdt_cursor(r, &cursor));
+        GET(rpdt_u64(r, &id) && rpdt_cursor(r, &cursor));
         v->set_cursor(b, id, cursor);
     } else if (IS("set_tooltip")) {
         uint64_t id;
         bool has;
         pam_desktop_str text;
-        GET(pdt_u64(r, &id) && pdt_option_str(r, &has, &text));
+        GET(rpdt_u64(r, &id) && rpdt_option_str(r, &has, &text));
         v->set_tooltip(b, id, has ? &text : NULL);
     } else if (IS("begin_window_drag")) {
         uint32_t window;
-        GET(pdt_u32(r, &window));
+        GET(rpdt_u32(r, &window));
         v->begin_window_drag(b, window);
     } else {
         /* print_document, share and notify open system UI: not in the
@@ -389,17 +337,17 @@ static Step apply(const pam_desktop_backend_vtable *v, void *b, const char *line
         step = STEP_ERROR;
         goto done;
     }
-    if (!pdt_at_end(r)) {
+    if (!rpdt_at_end(r)) {
         *error = g_strdup_printf("trailing values in: %s", line);
         step = STEP_ERROR;
     }
     goto done;
 bad:
-    *error = g_strdup_printf("%s: %s", method, pdt_error(r));
+    *error = g_strdup_printf("%s: %s", method, rpdt_error(r));
     step = STEP_ERROR;
 done:
 #undef IS
-    pdt_reader_free(r);
+    rpdt_reader_free(r);
     g_free(method);
     return step;
 }
@@ -410,6 +358,8 @@ typedef struct {
     GtkApplication *application;
     PgtkBackend *backend;
     pam_desktop_event_queue *events;
+    GHashTable *decoded; /* image keys loaded or failed */
+    FILE *log;           /* the events log, or NULL */
     char **lines;
     size_t at;
     size_t applied;
@@ -434,15 +384,40 @@ static bool awaited_image(const char *line, uint64_t *key)
     return end != rest;
 }
 
+/* trace.rs take_events: takes the queued backend events, notes decoded
+   images and, with an events log, writes each one in the order the backend
+   pushed them. */
+static void take_events(Replay *replay)
+{
+    size_t count;
+    pam_desktop_backend_event *events = pd_event_queue_take_all(replay->events, &count);
+    for (size_t i = 0; i < count; i++) {
+        pam_desktop_backend_event *event = &events[i];
+        if (replay->log) {
+            char *line = rpdt_event_line(event);
+            fprintf(replay->log, "%s\n", line);
+            g_free(line);
+        }
+        if (event->kind == PAM_DESKTOP_EVENT_IMAGE_LOADED || event->kind == PAM_DESKTOP_EVENT_IMAGE_FAILED) {
+            uint64_t key = event->kind == PAM_DESKTOP_EVENT_IMAGE_LOADED ? event->u.image_loaded.key
+                                                                         : event->u.image_failed.key;
+            g_hash_table_add(replay->decoded, g_memdup2(&key, sizeof key));
+        }
+        pd_event_free(event);
+    }
+    free(events);
+}
+
 /* Applies lines until the capture marker; false while an image the live run
    waited for is still decoding. */
 static bool advance(Replay *replay)
 {
     const pam_desktop_backend_vtable *v = &PAM_DESKTOP_GTK_VTABLE;
+    take_events(replay);
     for (; replay->lines[replay->at]; replay->at++) {
         const char *line = replay->lines[replay->at];
         uint64_t key;
-        if (awaited_image(line, &key) && !g_hash_table_contains(replay->events->decoded, &key))
+        if (awaited_image(line, &key) && !g_hash_table_contains(replay->decoded, &key))
             return false;
         char *error = NULL;
         switch (apply(v, replay->backend, line, &error)) {
@@ -462,6 +437,7 @@ static bool advance(Replay *replay)
 static void capture(gpointer data)
 {
     Replay *replay = data;
+    take_events(replay);
     char *error = NULL;
     bool captured = pam_desktop_gtk_capture_window(replay->backend, PAM_DESKTOP_MAIN_WINDOW, replay->capture, &error);
     if (!captured) {
@@ -542,9 +518,10 @@ int main(int argc, char **argv)
     replay.capture = argv[2];
     replay.settle = argc > 3 ? (guint)strtoul(argv[3], NULL, 10) : 1000;
     replay.events = pam_desktop_event_queue_new();
+    replay.decoded = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, NULL);
     if (argc > 4) {
-        replay.events->log = fopen(argv[4], "w");
-        if (!replay.events->log) {
+        replay.log = fopen(argv[4], "w");
+        if (!replay.log) {
             fprintf(stderr, "pam-desktop replay: cannot write %s\n", argv[4]);
             return 1;
         }
@@ -555,13 +532,14 @@ int main(int argc, char **argv)
     g_application_run(G_APPLICATION(replay.application), 0, arguments);
     /* The log ends where the Rust trace_replay's does: what the backend
        pushed until the application stopped, not what freeing it pushes. */
-    if (replay.events->log) {
-        fclose(replay.events->log);
-        replay.events->log = NULL;
-    }
+    take_events(&replay);
+    if (replay.log)
+        fclose(replay.log);
+    replay.log = NULL;
     pam_desktop_gtk_backend_free(replay.backend);
     g_object_unref(replay.application);
     pam_desktop_event_queue_free(replay.events);
+    g_hash_table_unref(replay.decoded);
     g_strfreev(replay.lines);
     return replay.done ? 0 : 1;
 }

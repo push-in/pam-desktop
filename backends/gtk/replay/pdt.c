@@ -20,22 +20,22 @@ typedef struct {
     size_t len;
 } Token;
 
-struct PdtReader {
+struct RpdtReader {
     GArray *tokens;
     guint at;
     GPtrArray *arena;
     char *error;
 };
 
-void *pdt_alloc(PdtReader *r, size_t size)
+void *rpdt_alloc(RpdtReader *r, size_t size)
 {
     void *memory = g_malloc0(size ? size : 1);
     g_ptr_array_add(r->arena, memory);
     return memory;
 }
 
-static bool fail(PdtReader *r, const char *format, ...) G_GNUC_PRINTF(2, 3);
-static bool fail(PdtReader *r, const char *format, ...)
+static bool fail(RpdtReader *r, const char *format, ...) G_GNUC_PRINTF(2, 3);
+static bool fail(RpdtReader *r, const char *format, ...)
 {
     if (!r->error) {
         va_list args;
@@ -46,7 +46,7 @@ static bool fail(PdtReader *r, const char *format, ...)
     return false;
 }
 
-const char *pdt_error(const PdtReader *r) { return r->error ? r->error : "no error"; }
+const char *rpdt_error(const RpdtReader *r) { return r->error ? r->error : "no error"; }
 
 static int hex_digit(char c)
 {
@@ -59,9 +59,9 @@ static int hex_digit(char c)
     return -1;
 }
 
-PdtReader *pdt_reader_new(const char *text, size_t len)
+RpdtReader *rpdt_reader_new(const char *text, size_t len)
 {
-    PdtReader *r = g_new0(PdtReader, 1);
+    RpdtReader *r = g_new0(RpdtReader, 1);
     r->tokens = g_array_new(FALSE, TRUE, sizeof(Token));
     r->arena = g_ptr_array_new_with_free_func(g_free);
     size_t i = 0;
@@ -136,7 +136,7 @@ PdtReader *pdt_reader_new(const char *text, size_t len)
     return r;
 }
 
-void pdt_reader_free(PdtReader *r)
+void rpdt_reader_free(RpdtReader *r)
 {
     if (!r)
         return;
@@ -146,9 +146,9 @@ void pdt_reader_free(PdtReader *r)
     g_free(r);
 }
 
-static Token *peek(PdtReader *r) { return r->at < r->tokens->len ? &g_array_index(r->tokens, Token, r->at) : NULL; }
+static Token *peek(RpdtReader *r) { return r->at < r->tokens->len ? &g_array_index(r->tokens, Token, r->at) : NULL; }
 
-static Token *next(PdtReader *r)
+static Token *next(RpdtReader *r)
 {
     Token *token = peek(r);
     if (!token) {
@@ -159,9 +159,9 @@ static Token *next(PdtReader *r)
     return token;
 }
 
-bool pdt_at_end(PdtReader *r) { return r->at >= r->tokens->len; }
+bool rpdt_at_end(RpdtReader *r) { return r->at >= r->tokens->len; }
 
-bool pdt_open(PdtReader *r, char bracket)
+bool rpdt_open(RpdtReader *r, char bracket)
 {
     Token *token = next(r);
     if (!token)
@@ -171,7 +171,7 @@ bool pdt_open(PdtReader *r, char bracket)
     return true;
 }
 
-bool pdt_close(PdtReader *r, char bracket)
+bool rpdt_close(RpdtReader *r, char bracket)
 {
     Token *token = next(r);
     if (!token)
@@ -181,34 +181,34 @@ bool pdt_close(PdtReader *r, char bracket)
     return true;
 }
 
-bool pdt_at_close(PdtReader *r)
+bool rpdt_at_close(RpdtReader *r)
 {
     Token *token = peek(r);
     return !token || token->kind == T_CLOSE;
 }
 
-const char *pdt_peek_atom(PdtReader *r)
+const char *rpdt_peek_atom(RpdtReader *r)
 {
     Token *token = peek(r);
     return token && token->kind == T_ATOM ? token->text : NULL;
 }
 
-bool pdt_peek_none(PdtReader *r)
+bool rpdt_peek_none(RpdtReader *r)
 {
-    const char *atom = pdt_peek_atom(r);
+    const char *atom = rpdt_peek_atom(r);
     return atom && strcmp(atom, "-") == 0;
 }
 
 /* Consumes a `-` when present: true when the value is None. */
-static bool take_none(PdtReader *r)
+static bool take_none(RpdtReader *r)
 {
-    if (!pdt_peek_none(r))
+    if (!rpdt_peek_none(r))
         return false;
     r->at++;
     return true;
 }
 
-bool pdt_atom(PdtReader *r, const char **out)
+bool rpdt_atom(RpdtReader *r, const char **out)
 {
     Token *token = next(r);
     if (!token)
@@ -225,10 +225,10 @@ bool pdt_atom(PdtReader *r, const char **out)
             return false;                                                                                      \
     } while (0)
 
-bool pdt_u64(PdtReader *r, uint64_t *out)
+bool rpdt_u64(RpdtReader *r, uint64_t *out)
 {
     const char *atom;
-    TRY(pdt_atom(r, &atom));
+    TRY(rpdt_atom(r, &atom));
     char *end;
     errno = 0;
     unsigned long long value = strtoull(atom, &end, 10);
@@ -238,10 +238,10 @@ bool pdt_u64(PdtReader *r, uint64_t *out)
     return true;
 }
 
-bool pdt_i64(PdtReader *r, int64_t *out)
+bool rpdt_i64(RpdtReader *r, int64_t *out)
 {
     const char *atom;
-    TRY(pdt_atom(r, &atom));
+    TRY(rpdt_atom(r, &atom));
     char *end;
     errno = 0;
     long long value = strtoll(atom, &end, 10);
@@ -251,28 +251,28 @@ bool pdt_i64(PdtReader *r, int64_t *out)
     return true;
 }
 
-bool pdt_u32(PdtReader *r, uint32_t *out)
+bool rpdt_u32(RpdtReader *r, uint32_t *out)
 {
     uint64_t value;
-    TRY(pdt_u64(r, &value));
+    TRY(rpdt_u64(r, &value));
     if (value > UINT32_MAX)
         return fail(r, "u32 out of range");
     *out = (uint32_t)value;
     return true;
 }
 
-static bool get_usize(PdtReader *r, size_t *out)
+static bool get_usize(RpdtReader *r, size_t *out)
 {
     uint64_t value;
-    TRY(pdt_u64(r, &value));
+    TRY(rpdt_u64(r, &value));
     *out = (size_t)value;
     return true;
 }
 
-bool pdt_bool(PdtReader *r, bool *out)
+bool rpdt_bool(RpdtReader *r, bool *out)
 {
     const char *atom;
-    TRY(pdt_atom(r, &atom));
+    TRY(rpdt_atom(r, &atom));
     if (strcmp(atom, "1") == 0)
         *out = true;
     else if (strcmp(atom, "0") == 0)
@@ -282,10 +282,10 @@ bool pdt_bool(PdtReader *r, bool *out)
     return true;
 }
 
-bool pdt_f32(PdtReader *r, float *out)
+bool rpdt_f32(RpdtReader *r, float *out)
 {
     const char *atom;
-    TRY(pdt_atom(r, &atom));
+    TRY(rpdt_atom(r, &atom));
     if (atom[0] != '#' || strlen(atom) != 9)
         return fail(r, "bad f32 %s", atom);
     uint32_t bits = (uint32_t)strtoul(atom + 1, NULL, 16);
@@ -293,10 +293,10 @@ bool pdt_f32(PdtReader *r, float *out)
     return true;
 }
 
-bool pdt_f64(PdtReader *r, double *out)
+bool rpdt_f64(RpdtReader *r, double *out)
 {
     const char *atom;
-    TRY(pdt_atom(r, &atom));
+    TRY(rpdt_atom(r, &atom));
     if (strncmp(atom, "##", 2) != 0 || strlen(atom) != 18)
         return fail(r, "bad f64 %s", atom);
     uint64_t bits = (uint64_t)strtoull(atom + 2, NULL, 16);
@@ -304,10 +304,10 @@ bool pdt_f64(PdtReader *r, double *out)
     return true;
 }
 
-bool pdt_color(PdtReader *r, pam_desktop_color *out)
+bool rpdt_color(RpdtReader *r, pam_desktop_color *out)
 {
     const char *atom;
-    TRY(pdt_atom(r, &atom));
+    TRY(rpdt_atom(r, &atom));
     if (atom[0] != '%' || strlen(atom) != 9)
         return fail(r, "bad color %s", atom);
     uint32_t value = (uint32_t)strtoul(atom + 1, NULL, 16);
@@ -315,7 +315,7 @@ bool pdt_color(PdtReader *r, pam_desktop_color *out)
     return true;
 }
 
-bool pdt_str(PdtReader *r, pam_desktop_str *out)
+bool rpdt_str(RpdtReader *r, pam_desktop_str *out)
 {
     Token *token = next(r);
     if (!token)
@@ -326,10 +326,10 @@ bool pdt_str(PdtReader *r, pam_desktop_str *out)
     return true;
 }
 
-bool pdt_hex(PdtReader *r, uint8_t **out, size_t *len)
+bool rpdt_hex(RpdtReader *r, uint8_t **out, size_t *len)
 {
     const char *atom;
-    TRY(pdt_atom(r, &atom));
+    TRY(rpdt_atom(r, &atom));
     size_t digits = strlen(atom);
     if (atom[0] != 'x' || (digits - 1) % 2)
         return fail(r, "bad bytes");
@@ -347,41 +347,41 @@ bool pdt_hex(PdtReader *r, uint8_t **out, size_t *len)
     return true;
 }
 
-static bool option_color(PdtReader *r, bool *has, pam_desktop_color *out)
+static bool option_color(RpdtReader *r, bool *has, pam_desktop_color *out)
 {
     *has = !take_none(r);
-    return !*has || pdt_color(r, out);
+    return !*has || rpdt_color(r, out);
 }
 
-static bool option_f32(PdtReader *r, bool *has, float *out)
+static bool option_f32(RpdtReader *r, bool *has, float *out)
 {
     *has = !take_none(r);
-    return !*has || pdt_f32(r, out);
+    return !*has || rpdt_f32(r, out);
 }
 
-static bool option_u32(PdtReader *r, bool *has, uint32_t *out)
+static bool option_u32(RpdtReader *r, bool *has, uint32_t *out)
 {
     *has = !take_none(r);
-    return !*has || pdt_u32(r, out);
+    return !*has || rpdt_u32(r, out);
 }
 
-static bool option_bool(PdtReader *r, int8_t *out)
+static bool option_bool(RpdtReader *r, int8_t *out)
 {
     if (take_none(r)) {
         *out = PAM_DESKTOP_UNSET;
         return true;
     }
     bool value;
-    TRY(pdt_bool(r, &value));
+    TRY(rpdt_bool(r, &value));
     *out = value ? 1 : 0;
     return true;
 }
 
 /* An enum written as one of `names` (in the C enum's order). */
-static bool name_of(PdtReader *r, const char *const *names, size_t count, const char *what, int *out)
+static bool name_of(RpdtReader *r, const char *const *names, size_t count, const char *what, int *out)
 {
     const char *atom;
-    TRY(pdt_atom(r, &atom));
+    TRY(rpdt_atom(r, &atom));
     for (size_t i = 0; i < count; i++)
         if (strcmp(names[i], atom) == 0) {
             *out = (int)i;
@@ -397,14 +397,14 @@ static bool name_of(PdtReader *r, const char *const *names, size_t count, const 
         *(out) = value_;                                                                                       \
     } while (0)
 
-typedef bool (*Getter)(PdtReader *r, void *out);
+typedef bool (*Getter)(RpdtReader *r, void *out);
 
 /* `[a b c]` into an arena array of `size`-byte elements. */
-static bool list(PdtReader *r, size_t size, Getter get, const void **items, size_t *count)
+static bool list(RpdtReader *r, size_t size, Getter get, const void **items, size_t *count)
 {
-    TRY(pdt_open(r, '['));
+    TRY(rpdt_open(r, '['));
     GArray *values = g_array_new(FALSE, TRUE, (guint)size);
-    while (!pdt_at_close(r)) {
+    while (!rpdt_at_close(r)) {
         g_array_set_size(values, values->len + 1);
         if (!get(r, values->data + (size_t)(values->len - 1) * size)) {
             g_array_unref(values);
@@ -412,56 +412,56 @@ static bool list(PdtReader *r, size_t size, Getter get, const void **items, size
         }
     }
     *count = values->len;
-    void *data = pdt_alloc(r, size * (values->len + 1));
+    void *data = rpdt_alloc(r, size * (values->len + 1));
     if (values->len)
         memcpy(data, values->data, size * values->len);
     g_array_unref(values);
     *items = data;
-    return pdt_close(r, ']');
+    return rpdt_close(r, ']');
 }
 
 /* ---- geometry --------------------------------------------------------------- */
 
-bool pdt_point(PdtReader *r, pam_desktop_point *out)
+bool rpdt_point(RpdtReader *r, pam_desktop_point *out)
 {
-    return pdt_open(r, '{') && pdt_f32(r, &out->x) && pdt_f32(r, &out->y) && pdt_close(r, '}');
+    return rpdt_open(r, '{') && rpdt_f32(r, &out->x) && rpdt_f32(r, &out->y) && rpdt_close(r, '}');
 }
 
-bool pdt_size(PdtReader *r, pam_desktop_size *out)
+bool rpdt_size(RpdtReader *r, pam_desktop_size *out)
 {
-    return pdt_open(r, '{') && pdt_f32(r, &out->width) && pdt_f32(r, &out->height) && pdt_close(r, '}');
+    return rpdt_open(r, '{') && rpdt_f32(r, &out->width) && rpdt_f32(r, &out->height) && rpdt_close(r, '}');
 }
 
-bool pdt_rect(PdtReader *r, pam_desktop_rect *out)
+bool rpdt_rect(RpdtReader *r, pam_desktop_rect *out)
 {
-    return pdt_open(r, '{') && pdt_f32(r, &out->x) && pdt_f32(r, &out->y) && pdt_f32(r, &out->width) &&
-           pdt_f32(r, &out->height) && pdt_close(r, '}');
+    return rpdt_open(r, '{') && rpdt_f32(r, &out->x) && rpdt_f32(r, &out->y) && rpdt_f32(r, &out->width) &&
+           rpdt_f32(r, &out->height) && rpdt_close(r, '}');
 }
 
-static bool insets(PdtReader *r, pam_desktop_insets *out)
+static bool insets(RpdtReader *r, pam_desktop_insets *out)
 {
-    return pdt_open(r, '{') && pdt_f32(r, &out->left) && pdt_f32(r, &out->top) && pdt_f32(r, &out->right) &&
-           pdt_f32(r, &out->bottom) && pdt_close(r, '}');
+    return rpdt_open(r, '{') && rpdt_f32(r, &out->left) && rpdt_f32(r, &out->top) && rpdt_f32(r, &out->right) &&
+           rpdt_f32(r, &out->bottom) && rpdt_close(r, '}');
 }
 
-static bool affine(PdtReader *r, pam_desktop_affine *out)
+static bool affine(RpdtReader *r, pam_desktop_affine *out)
 {
-    return pdt_open(r, '{') && pdt_f32(r, &out->a) && pdt_f32(r, &out->b) && pdt_f32(r, &out->c) &&
-           pdt_f32(r, &out->d) && pdt_f32(r, &out->tx) && pdt_f32(r, &out->ty) && pdt_close(r, '}');
+    return rpdt_open(r, '{') && rpdt_f32(r, &out->a) && rpdt_f32(r, &out->b) && rpdt_f32(r, &out->c) &&
+           rpdt_f32(r, &out->d) && rpdt_f32(r, &out->tx) && rpdt_f32(r, &out->ty) && rpdt_close(r, '}');
 }
 
-static bool modifiers(PdtReader *r, pam_desktop_modifiers *out)
+static bool modifiers(RpdtReader *r, pam_desktop_modifiers *out)
 {
-    return pdt_open(r, '{') && pdt_bool(r, &out->shift) && pdt_bool(r, &out->control) && pdt_bool(r, &out->alt) &&
-           pdt_bool(r, &out->meta) && pdt_close(r, '}');
+    return rpdt_open(r, '{') && rpdt_bool(r, &out->shift) && rpdt_bool(r, &out->control) && rpdt_bool(r, &out->alt) &&
+           rpdt_bool(r, &out->meta) && rpdt_close(r, '}');
 }
 
-static bool f32_array(PdtReader *r, float *out, size_t count)
+static bool f32_array(RpdtReader *r, float *out, size_t count)
 {
-    TRY(pdt_open(r, '['));
+    TRY(rpdt_open(r, '['));
     for (size_t i = 0; i < count; i++)
-        TRY(pdt_f32(r, &out[i]));
-    return pdt_close(r, ']');
+        TRY(rpdt_f32(r, &out[i]));
+    return rpdt_close(r, ']');
 }
 
 static const char *const VIEW_CLASSES[] = {"box", "scroll", "input", "text-area", "surface", "media", "web-view"};
@@ -489,13 +489,13 @@ static const char *const MENU_ROLES[] = {"quit",          "about",       "prefer
 static const char *const CURSORS[] = {"default", "pointer", "text", "grab", "grabbing", "not-allowed",
                                       "crosshair", "wait", "move", "resize-horizontal", "resize-vertical"};
 
-bool pdt_view_class(PdtReader *r, pam_desktop_view_class *out)
+bool rpdt_view_class(RpdtReader *r, pam_desktop_view_class *out)
 {
     ENUM(r, VIEW_CLASSES, "view class", out);
     return true;
 }
 
-bool pdt_cursor(PdtReader *r, pam_desktop_cursor *out)
+bool rpdt_cursor(RpdtReader *r, pam_desktop_cursor *out)
 {
     ENUM(r, CURSORS, "cursor", out);
     return true;
@@ -503,244 +503,244 @@ bool pdt_cursor(PdtReader *r, pam_desktop_cursor *out)
 
 /* ---- style ------------------------------------------------------------------ */
 
-static bool radii(PdtReader *r, pam_desktop_radii *out)
+static bool radii(RpdtReader *r, pam_desktop_radii *out)
 {
-    return pdt_open(r, '{') && pdt_f32(r, &out->top_left) && pdt_f32(r, &out->top_right) &&
-           pdt_f32(r, &out->bottom_right) && pdt_f32(r, &out->bottom_left) && pdt_close(r, '}');
+    return rpdt_open(r, '{') && rpdt_f32(r, &out->top_left) && rpdt_f32(r, &out->top_right) &&
+           rpdt_f32(r, &out->bottom_right) && rpdt_f32(r, &out->bottom_left) && rpdt_close(r, '}');
 }
 
-static bool border(PdtReader *r, pam_desktop_border *out)
+static bool border(RpdtReader *r, pam_desktop_border *out)
 {
-    TRY(pdt_open(r, '{'));
+    TRY(rpdt_open(r, '{'));
     TRY(f32_array(r, out->widths, 4));
-    TRY(pdt_open(r, '['));
+    TRY(rpdt_open(r, '['));
     for (int i = 0; i < 4; i++)
-        TRY(pdt_color(r, &out->colors[i]));
-    TRY(pdt_close(r, ']'));
+        TRY(rpdt_color(r, &out->colors[i]));
+    TRY(rpdt_close(r, ']'));
     ENUM(r, BORDER_STYLES, "border style", &out->style);
-    return pdt_close(r, '}');
+    return rpdt_close(r, '}');
 }
 
-static bool gradient_stop(PdtReader *r, void *out)
+static bool gradient_stop(RpdtReader *r, void *out)
 {
     pam_desktop_gradient_stop *stop = out;
-    return pdt_open(r, '{') && pdt_color(r, &stop->color) && pdt_f32(r, &stop->offset) && pdt_close(r, '}');
+    return rpdt_open(r, '{') && rpdt_color(r, &stop->color) && rpdt_f32(r, &stop->offset) && rpdt_close(r, '}');
 }
 
-static bool length(PdtReader *r, float *value, bool *fraction)
+static bool length(RpdtReader *r, float *value, bool *fraction)
 {
-    return pdt_open(r, '{') && pdt_f32(r, value) && pdt_bool(r, fraction) && pdt_close(r, '}');
+    return rpdt_open(r, '{') && rpdt_f32(r, value) && rpdt_bool(r, fraction) && rpdt_close(r, '}');
 }
 
-static bool radial_extent(PdtReader *r, pam_desktop_gradient *g)
+static bool radial_extent(RpdtReader *r, pam_desktop_gradient *g)
 {
-    const char *atom = pdt_peek_atom(r);
+    const char *atom = rpdt_peek_atom(r);
     if (!atom) {
-        TRY(pdt_open(r, '{'));
-        TRY(pdt_atom(r, &atom));
+        TRY(rpdt_open(r, '{'));
+        TRY(rpdt_atom(r, &atom));
         if (strcmp(atom, "explicit") != 0)
             return fail(r, "bad radial extent %s", atom);
         g->extent = PAM_DESKTOP_RADIAL_EXPLICIT;
         TRY(length(r, &g->explicit_horizontal, &g->explicit_horizontal_fraction));
         TRY(length(r, &g->explicit_vertical, &g->explicit_vertical_fraction));
-        return pdt_close(r, '}');
+        return rpdt_close(r, '}');
     }
     static const char *const EXTENTS[] = {"closest-side", "closest-corner", "farthest-side", "farthest-corner"};
     ENUM(r, EXTENTS, "radial extent", &g->extent);
     return true;
 }
 
-static bool gradient(PdtReader *r, void *out)
+static bool gradient(RpdtReader *r, void *out)
 {
     pam_desktop_gradient *g = out;
-    TRY(pdt_open(r, '{'));
-    TRY(pdt_open(r, '{'));
+    TRY(rpdt_open(r, '{'));
+    TRY(rpdt_open(r, '{'));
     const char *shape;
-    TRY(pdt_atom(r, &shape));
+    TRY(rpdt_atom(r, &shape));
     if (strcmp(shape, "linear") == 0) {
         g->shape = PAM_DESKTOP_GRADIENT_LINEAR;
-        TRY(pdt_f32(r, &g->angle));
+        TRY(rpdt_f32(r, &g->angle));
     } else if (strcmp(shape, "linear-points") == 0) {
         g->shape = PAM_DESKTOP_GRADIENT_LINEAR_POINTS;
-        TRY(pdt_point(r, &g->start) && pdt_point(r, &g->end));
+        TRY(rpdt_point(r, &g->start) && rpdt_point(r, &g->end));
     } else if (strcmp(shape, "radial") == 0) {
         g->shape = PAM_DESKTOP_GRADIENT_RADIAL;
-        TRY(pdt_point(r, &g->center) && pdt_bool(r, &g->circle) && radial_extent(r, g));
+        TRY(rpdt_point(r, &g->center) && rpdt_bool(r, &g->circle) && radial_extent(r, g));
     } else if (strcmp(shape, "conic") == 0) {
         g->shape = PAM_DESKTOP_GRADIENT_CONIC;
-        TRY(pdt_point(r, &g->center) && pdt_f32(r, &g->angle));
+        TRY(rpdt_point(r, &g->center) && rpdt_f32(r, &g->angle));
     } else {
         return fail(r, "bad gradient shape %s", shape);
     }
-    TRY(pdt_close(r, '}'));
+    TRY(rpdt_close(r, '}'));
     TRY(list(r, sizeof(pam_desktop_gradient_stop), gradient_stop, (const void **)&g->stops, &g->stop_count));
-    TRY(pdt_bool(r, &g->repeating));
-    return pdt_close(r, '}');
+    TRY(rpdt_bool(r, &g->repeating));
+    return rpdt_close(r, '}');
 }
 
-static bool shadow(PdtReader *r, void *out)
+static bool shadow(RpdtReader *r, void *out)
 {
     pam_desktop_shadow *s = out;
-    return pdt_open(r, '{') && pdt_point(r, &s->offset) && pdt_f32(r, &s->blur) && pdt_f32(r, &s->spread) &&
-           pdt_color(r, &s->color) && pdt_bool(r, &s->inset) && pdt_close(r, '}');
+    return rpdt_open(r, '{') && rpdt_point(r, &s->offset) && rpdt_f32(r, &s->blur) && rpdt_f32(r, &s->spread) &&
+           rpdt_color(r, &s->color) && rpdt_bool(r, &s->inset) && rpdt_close(r, '}');
 }
 
-static bool backdrop_box(PdtReader *r, void *out)
+static bool backdrop_box(RpdtReader *r, void *out)
 {
     pam_desktop_backdrop_box *b = out;
-    TRY(pdt_open(r, '{'));
-    TRY(pdt_rect(r, &b->rect) && radii(r, &b->radii));
+    TRY(rpdt_open(r, '{'));
+    TRY(rpdt_rect(r, &b->rect) && radii(r, &b->radii));
     b->has_shadow = !take_none(r);
     if (b->has_shadow)
         TRY(shadow(r, &b->shadow));
     TRY(option_color(r, &b->has_fill, &b->fill));
     b->has_clip = !take_none(r);
     if (b->has_clip)
-        TRY(pdt_rect(r, &b->clip));
-    return pdt_close(r, '}');
+        TRY(rpdt_rect(r, &b->clip));
+    return rpdt_close(r, '}');
 }
 
-bool pdt_decoration(PdtReader *r, pam_desktop_decoration *d)
+bool rpdt_decoration(RpdtReader *r, pam_desktop_decoration *d)
 {
     memset(d, 0, sizeof *d);
-    TRY(pdt_open(r, '{'));
-    TRY(pdt_color(r, &d->background));
+    TRY(rpdt_open(r, '{'));
+    TRY(rpdt_color(r, &d->background));
     TRY(list(r, sizeof(pam_desktop_gradient), gradient, (const void **)&d->gradients, &d->gradient_count));
     TRY(radii(r, &d->radii) && border(r, &d->border));
     if (!take_none(r)) {
-        pam_desktop_gradient *g = pdt_alloc(r, sizeof *g);
+        pam_desktop_gradient *g = rpdt_alloc(r, sizeof *g);
         TRY(gradient(r, g));
         d->border_gradient = g;
     }
     TRY(list(r, sizeof(pam_desktop_shadow), shadow, (const void **)&d->shadows, &d->shadow_count));
-    TRY(pdt_bool(r, &d->clip) && pdt_f32(r, &d->blur));
+    TRY(rpdt_bool(r, &d->clip) && rpdt_f32(r, &d->blur));
     d->has_color_matrix = !take_none(r);
     if (d->has_color_matrix)
         TRY(f32_array(r, d->color_matrix, 20));
-    TRY(pdt_f32(r, &d->backdrop_blur));
+    TRY(rpdt_f32(r, &d->backdrop_blur));
     TRY(list(r, sizeof(pam_desktop_backdrop_box), backdrop_box, (const void **)&d->backdrop_boxes,
              &d->backdrop_box_count));
-    TRY(pdt_bool(r, &d->fill_composited));
-    return pdt_close(r, '}');
+    TRY(rpdt_bool(r, &d->fill_composited));
+    return rpdt_close(r, '}');
 }
 
-bool pdt_layer(PdtReader *r, pam_desktop_layer_state *out)
+bool rpdt_layer(RpdtReader *r, pam_desktop_layer_state *out)
 {
-    return pdt_open(r, '{') && pdt_f32(r, &out->opacity) && affine(r, &out->transform) &&
-           pdt_bool(r, &out->visible) && pdt_close(r, '}');
+    return rpdt_open(r, '{') && rpdt_f32(r, &out->opacity) && affine(r, &out->transform) &&
+           rpdt_bool(r, &out->visible) && rpdt_close(r, '}');
 }
 
 /* ---- text ------------------------------------------------------------------- */
 
-static bool font_spec(PdtReader *r, pam_desktop_font_spec *f)
+static bool font_spec(RpdtReader *r, pam_desktop_font_spec *f)
 {
     uint32_t weight;
-    TRY(pdt_open(r, '{') && pdt_str(r, &f->family) && pdt_f32(r, &f->size) && pdt_u32(r, &weight) &&
-        pdt_bool(r, &f->italic) && pdt_str(r, &f->features));
+    TRY(rpdt_open(r, '{') && rpdt_str(r, &f->family) && rpdt_f32(r, &f->size) && rpdt_u32(r, &weight) &&
+        rpdt_bool(r, &f->italic) && rpdt_str(r, &f->features));
     f->weight = (uint16_t)weight;
-    return pdt_close(r, '}');
+    return rpdt_close(r, '}');
 }
 
-static bool text_run(PdtReader *r, void *out)
+static bool text_run(RpdtReader *r, void *out)
 {
     pam_desktop_text_run *run = out;
-    TRY(pdt_open(r, '{') && pdt_str(r, &run->text) && font_spec(r, &run->font));
+    TRY(rpdt_open(r, '{') && rpdt_str(r, &run->text) && font_spec(r, &run->font));
     TRY(option_color(r, &run->has_color, &run->color) && option_color(r, &run->has_background, &run->background));
-    TRY(pdt_bool(r, &run->underline) && pdt_bool(r, &run->strikethrough) && pdt_f32(r, &run->letter_spacing));
+    TRY(rpdt_bool(r, &run->underline) && rpdt_bool(r, &run->strikethrough) && rpdt_f32(r, &run->letter_spacing));
     TRY(option_u32(r, &run->has_press, &run->press));
-    return pdt_close(r, '}');
+    return rpdt_close(r, '}');
 }
 
-static bool inline_box(PdtReader *r, void *out)
+static bool inline_box(RpdtReader *r, void *out)
 {
     pam_desktop_inline_box *b = out;
-    TRY(pdt_open(r, '{'));
-    TRY(pdt_open(r, '{') && get_usize(r, &b->run_start) && get_usize(r, &b->run_end) && pdt_close(r, '}'));
+    TRY(rpdt_open(r, '{'));
+    TRY(rpdt_open(r, '{') && get_usize(r, &b->run_start) && get_usize(r, &b->run_end) && rpdt_close(r, '}'));
     TRY(f32_array(r, b->padding, 4) && f32_array(r, b->border, 4));
-    TRY(option_color(r, &b->has_border_color, &b->border_color) && pdt_f32(r, &b->radius));
+    TRY(option_color(r, &b->has_border_color, &b->border_color) && rpdt_f32(r, &b->radius));
     TRY(option_color(r, &b->has_background, &b->background));
-    TRY(pdt_f32(r, &b->line_height) && pdt_bool(r, &b->inline_block));
-    return pdt_close(r, '}');
+    TRY(rpdt_f32(r, &b->line_height) && rpdt_bool(r, &b->inline_block));
+    return rpdt_close(r, '}');
 }
 
-bool pdt_text_block(PdtReader *r, pam_desktop_text_block *b)
+bool rpdt_text_block(RpdtReader *r, pam_desktop_text_block *b)
 {
     memset(b, 0, sizeof *b);
-    TRY(pdt_open(r, '{'));
+    TRY(rpdt_open(r, '{'));
     TRY(list(r, sizeof(pam_desktop_text_run), text_run, (const void **)&b->runs, &b->run_count));
     TRY(list(r, sizeof(pam_desktop_inline_box), inline_box, (const void **)&b->boxes, &b->box_count));
     ENUM(r, TEXT_WRAP, "text wrap", &b->wrap);
-    TRY(pdt_bool(r, &b->hyphens));
+    TRY(rpdt_bool(r, &b->hyphens));
     ENUM(r, TEXT_ALIGN, "text align", &b->align);
     bool has_max_lines;
     TRY(option_u32(r, &has_max_lines, &b->max_lines));
     if (!has_max_lines)
         b->max_lines = 0;
     ENUM(r, ELLIPSIZE, "ellipsize", &b->ellipsize);
-    TRY(pdt_f32(r, &b->line_height));
+    TRY(rpdt_f32(r, &b->line_height));
     b->has_shadow = !take_none(r);
     if (b->has_shadow)
-        TRY(pdt_open(r, '{') && pdt_point(r, &b->shadow.offset) && pdt_f32(r, &b->shadow.radius) &&
-            pdt_color(r, &b->shadow.color) && pdt_close(r, '}'));
-    TRY(pdt_bool(r, &b->selectable) && pdt_bool(r, &b->antialiased));
-    return pdt_close(r, '}');
+        TRY(rpdt_open(r, '{') && rpdt_point(r, &b->shadow.offset) && rpdt_f32(r, &b->shadow.radius) &&
+            rpdt_color(r, &b->shadow.color) && rpdt_close(r, '}'));
+    TRY(rpdt_bool(r, &b->selectable) && rpdt_bool(r, &b->antialiased));
+    return rpdt_close(r, '}');
 }
 
-bool pdt_text_content(PdtReader *r, pam_desktop_text_content *c)
+bool rpdt_text_content(RpdtReader *r, pam_desktop_text_content *c)
 {
     memset(c, 0, sizeof *c);
-    TRY(pdt_open(r, '{') && pdt_text_block(r, &c->block) && insets(r, &c->insets));
+    TRY(rpdt_open(r, '{') && rpdt_text_block(r, &c->block) && insets(r, &c->insets));
     ENUM(r, VERTICAL, "vertical align", &c->vertical);
-    TRY(pdt_bool(r, &c->is_inline));
-    return pdt_close(r, '}');
+    TRY(rpdt_bool(r, &c->is_inline));
+    return rpdt_close(r, '}');
 }
 
-bool pdt_text_geometry(PdtReader *r, pam_desktop_text_geometry *g)
+bool rpdt_text_geometry(RpdtReader *r, pam_desktop_text_geometry *g)
 {
-    return pdt_open(r, '{') && pdt_f32(r, &g->wrap_width) && pdt_f32(r, &g->offset_x) && pdt_f32(r, &g->offset_y) &&
-           pdt_f32(r, &g->height) && pdt_close(r, '}');
+    return rpdt_open(r, '{') && rpdt_f32(r, &g->wrap_width) && rpdt_f32(r, &g->offset_x) && rpdt_f32(r, &g->offset_y) &&
+           rpdt_f32(r, &g->height) && rpdt_close(r, '}');
 }
 
-bool pdt_input_config(PdtReader *r, pam_desktop_input_config *c)
+bool rpdt_input_config(RpdtReader *r, pam_desktop_input_config *c)
 {
     memset(c, 0, sizeof *c);
-    TRY(pdt_open(r, '{') && pdt_str(r, &c->placeholder));
+    TRY(rpdt_open(r, '{') && rpdt_str(r, &c->placeholder));
     TRY(option_color(r, &c->has_placeholder_color, &c->placeholder_color) && font_spec(r, &c->font));
     TRY(option_color(r, &c->has_color, &c->color));
     ENUM(r, TEXT_ALIGN, "text align", &c->align);
     ENUM(r, VERTICAL, "vertical align", &c->vertical);
-    TRY(insets(r, &c->insets) && pdt_f32(r, &c->letter_spacing));
+    TRY(insets(r, &c->insets) && rpdt_f32(r, &c->letter_spacing));
     TRY(option_f32(r, &c->has_line_height, &c->line_height));
-    TRY(pdt_bool(r, &c->antialiased) && pdt_bool(r, &c->secure) && pdt_bool(r, &c->editable) &&
-        pdt_bool(r, &c->enabled));
+    TRY(rpdt_bool(r, &c->antialiased) && rpdt_bool(r, &c->secure) && rpdt_bool(r, &c->editable) &&
+        rpdt_bool(r, &c->enabled));
     TRY(option_u32(r, &c->has_max_length, &c->max_length));
     ENUM(r, PURPOSES, "input purpose", &c->purpose);
     ENUM(r, CAPITALIZATION, "capitalization", &c->capitalization);
-    TRY(pdt_bool(r, &c->spellcheck));
+    TRY(rpdt_bool(r, &c->spellcheck));
     TRY(option_color(r, &c->has_selection_color, &c->selection_color));
     TRY(option_color(r, &c->has_caret_color, &c->caret_color));
-    TRY(pdt_bool(r, &c->caret_hidden) && pdt_bool(r, &c->context_menu_hidden) && pdt_bool(r, &c->select_on_focus) &&
-        pdt_bool(r, &c->submit_on_enter));
-    return pdt_close(r, '}');
+    TRY(rpdt_bool(r, &c->caret_hidden) && rpdt_bool(r, &c->context_menu_hidden) && rpdt_bool(r, &c->select_on_focus) &&
+        rpdt_bool(r, &c->submit_on_enter));
+    return rpdt_close(r, '}');
 }
 
-static bool action(PdtReader *r, void *out)
+static bool action(RpdtReader *r, void *out)
 {
     pam_desktop_accessibility_action *a = out;
-    return pdt_open(r, '{') && pdt_str(r, &a->name) && pdt_str(r, &a->label) && pdt_close(r, '}');
+    return rpdt_open(r, '{') && rpdt_str(r, &a->name) && rpdt_str(r, &a->label) && rpdt_close(r, '}');
 }
 
-bool pdt_accessibility(PdtReader *r, pam_desktop_accessibility *a)
+bool rpdt_accessibility(RpdtReader *r, pam_desktop_accessibility *a)
 {
     memset(a, 0, sizeof *a);
-    TRY(pdt_open(r, '{'));
+    TRY(rpdt_open(r, '{'));
     ENUM(r, ROLES, "role", &a->role);
-    TRY(pdt_bool(r, &a->hidden) && pdt_bool(r, &a->hide_descendants));
-    TRY(pdt_str(r, &a->label) && pdt_str(r, &a->hint) && pdt_str(r, &a->identifier) && pdt_str(r, &a->value_text));
+    TRY(rpdt_bool(r, &a->hidden) && rpdt_bool(r, &a->hide_descendants));
+    TRY(rpdt_str(r, &a->label) && rpdt_str(r, &a->hint) && rpdt_str(r, &a->identifier) && rpdt_str(r, &a->value_text));
     a->has_range = !take_none(r);
     if (a->has_range)
-        TRY(pdt_open(r, '{') && pdt_f32(r, &a->range[0]) && pdt_f32(r, &a->range[1]) && pdt_f32(r, &a->range[2]) &&
-            pdt_close(r, '}'));
+        TRY(rpdt_open(r, '{') && rpdt_f32(r, &a->range[0]) && rpdt_f32(r, &a->range[1]) && rpdt_f32(r, &a->range[2]) &&
+            rpdt_close(r, '}'));
     if (take_none(r)) {
         a->checked = PAM_DESKTOP_UNSET;
     } else {
@@ -749,147 +749,147 @@ bool pdt_accessibility(PdtReader *r, pam_desktop_accessibility *a)
         a->checked = (int8_t)checked;
     }
     TRY(option_bool(r, &a->selected) && option_bool(r, &a->expanded));
-    TRY(pdt_bool(r, &a->disabled) && pdt_bool(r, &a->busy));
+    TRY(rpdt_bool(r, &a->disabled) && rpdt_bool(r, &a->busy));
     ENUM(r, LIVE, "live region", &a->live);
     TRY(list(r, sizeof(pam_desktop_accessibility_action), action, (const void **)&a->actions, &a->action_count));
-    return pdt_close(r, '}');
+    return rpdt_close(r, '}');
 }
 
 /* ---- images, media, web -------------------------------------------------------- */
 
 static void release_bytes(void *owner) { g_free(owner); }
 
-bool pdt_image_source(PdtReader *r, pam_desktop_image_source *s)
+bool rpdt_image_source(RpdtReader *r, pam_desktop_image_source *s)
 {
     memset(s, 0, sizeof *s);
     const char *kind;
-    TRY(pdt_open(r, '{') && pdt_atom(r, &kind));
+    TRY(rpdt_open(r, '{') && rpdt_atom(r, &kind));
     if (strcmp(kind, "bytes") == 0) {
         uint8_t *bytes;
         size_t len;
-        TRY(pdt_hex(r, &bytes, &len));
+        TRY(rpdt_hex(r, &bytes, &len));
         s->kind = PAM_DESKTOP_IMAGE_SOURCE_BYTES;
         s->bytes = (pam_desktop_bytes){bytes, len, bytes, release_bytes};
         s->path = (pam_desktop_str){"", 0};
     } else if (strcmp(kind, "file") == 0) {
         s->kind = PAM_DESKTOP_IMAGE_SOURCE_FILE;
-        TRY(pdt_str(r, &s->path));
+        TRY(rpdt_str(r, &s->path));
     } else {
         return fail(r, "bad image source %s", kind);
     }
-    return pdt_close(r, '}');
+    return rpdt_close(r, '}');
 }
 
-bool pdt_image_content(PdtReader *r, pam_desktop_image_content *c)
+bool rpdt_image_content(RpdtReader *r, pam_desktop_image_content *c)
 {
     memset(c, 0, sizeof *c);
-    TRY(pdt_open(r, '{') && pdt_u64(r, &c->key));
+    TRY(rpdt_open(r, '{') && rpdt_u64(r, &c->key));
     ENUM(r, IMAGE_FIT, "image fit", &c->fit);
     TRY(option_color(r, &c->has_tint, &c->tint) && option_color(r, &c->has_overlay, &c->overlay));
-    TRY(insets(r, &c->insets) && pdt_f32(r, &c->opacity));
-    return pdt_close(r, '}');
+    TRY(insets(r, &c->insets) && rpdt_f32(r, &c->opacity));
+    return rpdt_close(r, '}');
 }
 
-bool pdt_media_state(PdtReader *r, pam_desktop_media_state *s)
+bool rpdt_media_state(RpdtReader *r, pam_desktop_media_state *s)
 {
     memset(s, 0, sizeof *s);
-    TRY(pdt_open(r, '{'));
+    TRY(rpdt_open(r, '{'));
     s->source = (pam_desktop_str){"", 0};
     if (!take_none(r)) {
         const char *kind;
-        TRY(pdt_open(r, '{') && pdt_atom(r, &kind));
+        TRY(rpdt_open(r, '{') && rpdt_atom(r, &kind));
         if (strcmp(kind, "url") == 0)
             s->source_kind = PAM_DESKTOP_MEDIA_SOURCE_URL;
         else if (strcmp(kind, "file") == 0)
             s->source_kind = PAM_DESKTOP_MEDIA_SOURCE_FILE;
         else
             return fail(r, "bad media source %s", kind);
-        TRY(pdt_str(r, &s->source) && pdt_close(r, '}'));
+        TRY(rpdt_str(r, &s->source) && rpdt_close(r, '}'));
     }
-    TRY(pdt_bool(r, &s->playing));
-    TRY(pdt_open(r, '{') && pdt_u32(r, &s->seek_serial) && pdt_f64(r, &s->seek_position) && pdt_close(r, '}'));
-    TRY(pdt_bool(r, &s->controls) && pdt_bool(r, &s->looping) && pdt_bool(r, &s->muted));
-    TRY(pdt_f32(r, &s->volume) && pdt_f32(r, &s->rate));
+    TRY(rpdt_bool(r, &s->playing));
+    TRY(rpdt_open(r, '{') && rpdt_u32(r, &s->seek_serial) && rpdt_f64(r, &s->seek_position) && rpdt_close(r, '}'));
+    TRY(rpdt_bool(r, &s->controls) && rpdt_bool(r, &s->looping) && rpdt_bool(r, &s->muted));
+    TRY(rpdt_f32(r, &s->volume) && rpdt_f32(r, &s->rate));
     ENUM(r, IMAGE_FIT, "image fit", &s->fit);
-    return pdt_close(r, '}');
+    return rpdt_close(r, '}');
 }
 
-static bool get_str(PdtReader *r, void *out) { return pdt_str(r, out); }
+static bool get_str(RpdtReader *r, void *out) { return rpdt_str(r, out); }
 
-bool pdt_web_view_state(PdtReader *r, pam_desktop_web_view_state *s)
+bool rpdt_web_view_state(RpdtReader *r, pam_desktop_web_view_state *s)
 {
     memset(s, 0, sizeof *s);
-    TRY(pdt_open(r, '{'));
+    TRY(rpdt_open(r, '{'));
     s->source = (pam_desktop_str){"", 0};
-    const char *atom = pdt_peek_atom(r);
+    const char *atom = rpdt_peek_atom(r);
     if (atom && strcmp(atom, "none") == 0) {
         r->at++;
         s->source_kind = PAM_DESKTOP_WEB_SOURCE_NONE;
     } else {
         const char *kind;
-        TRY(pdt_open(r, '{') && pdt_atom(r, &kind));
+        TRY(rpdt_open(r, '{') && rpdt_atom(r, &kind));
         if (strcmp(kind, "url") == 0)
             s->source_kind = PAM_DESKTOP_WEB_SOURCE_URL;
         else if (strcmp(kind, "html") == 0)
             s->source_kind = PAM_DESKTOP_WEB_SOURCE_HTML;
         else
             return fail(r, "bad web source %s", kind);
-        TRY(pdt_str(r, &s->source) && pdt_close(r, '}'));
+        TRY(rpdt_str(r, &s->source) && rpdt_close(r, '}'));
     }
-    TRY(pdt_u32(r, &s->stop) && pdt_bool(r, &s->javascript) && pdt_bool(r, &s->dom_storage));
-    TRY(pdt_str(r, &s->user_agent) && pdt_str(r, &s->injected_script) && pdt_bool(r, &s->inline_media));
+    TRY(rpdt_u32(r, &s->stop) && rpdt_bool(r, &s->javascript) && rpdt_bool(r, &s->dom_storage));
+    TRY(rpdt_str(r, &s->user_agent) && rpdt_str(r, &s->injected_script) && rpdt_bool(r, &s->inline_media));
     TRY(list(r, sizeof(pam_desktop_str), get_str, (const void **)&s->allowed_hosts.items, &s->allowed_hosts.count));
-    TRY(pdt_bool(r, &s->scroll_enabled));
-    return pdt_close(r, '}');
+    TRY(rpdt_bool(r, &s->scroll_enabled));
+    return rpdt_close(r, '}');
 }
 
 /* ---- drawings ------------------------------------------------------------------ */
 
-static bool segment(PdtReader *r, void *out)
+static bool segment(RpdtReader *r, void *out)
 {
     pam_desktop_path_segment *s = out;
     const char *kind;
-    TRY(pdt_open(r, '{') && pdt_atom(r, &kind));
+    TRY(rpdt_open(r, '{') && rpdt_atom(r, &kind));
     if (strcmp(kind, "move") == 0) {
         s->kind = PAM_DESKTOP_SEGMENT_MOVE;
-        TRY(pdt_point(r, &s->points[0]));
+        TRY(rpdt_point(r, &s->points[0]));
     } else if (strcmp(kind, "line") == 0) {
         s->kind = PAM_DESKTOP_SEGMENT_LINE;
-        TRY(pdt_point(r, &s->points[0]));
+        TRY(rpdt_point(r, &s->points[0]));
     } else if (strcmp(kind, "cubic") == 0) {
         s->kind = PAM_DESKTOP_SEGMENT_CUBIC;
-        TRY(pdt_point(r, &s->points[0]) && pdt_point(r, &s->points[1]) && pdt_point(r, &s->points[2]));
+        TRY(rpdt_point(r, &s->points[0]) && rpdt_point(r, &s->points[1]) && rpdt_point(r, &s->points[2]));
     } else if (strcmp(kind, "close") == 0) {
         s->kind = PAM_DESKTOP_SEGMENT_CLOSE;
     } else {
         return fail(r, "bad path segment %s", kind);
     }
-    return pdt_close(r, '}');
+    return rpdt_close(r, '}');
 }
 
-static bool paint(PdtReader *r, pam_desktop_paint *p)
+static bool paint(RpdtReader *r, pam_desktop_paint *p)
 {
     const char *kind;
-    TRY(pdt_open(r, '{') && pdt_atom(r, &kind));
+    TRY(rpdt_open(r, '{') && rpdt_atom(r, &kind));
     if (strcmp(kind, "solid") == 0) {
         p->kind = PAM_DESKTOP_PAINT_SOLID;
-        TRY(pdt_color(r, &p->start));
+        TRY(rpdt_color(r, &p->start));
     } else if (strcmp(kind, "linear-gradient") == 0) {
         p->kind = PAM_DESKTOP_PAINT_LINEAR_GRADIENT;
-        TRY(pdt_point(r, &p->from) && pdt_point(r, &p->to) && pdt_color(r, &p->start) && pdt_color(r, &p->end));
+        TRY(rpdt_point(r, &p->from) && rpdt_point(r, &p->to) && rpdt_color(r, &p->start) && rpdt_color(r, &p->end));
     } else {
         return fail(r, "bad paint %s", kind);
     }
-    return pdt_close(r, '}');
+    return rpdt_close(r, '}');
 }
 
-static bool get_point(PdtReader *r, void *out) { return pdt_point(r, out); }
+static bool get_point(RpdtReader *r, void *out) { return rpdt_point(r, out); }
 
-static bool draw_command(PdtReader *r, void *out)
+static bool draw_command(RpdtReader *r, void *out)
 {
     pam_desktop_draw_command *c = out;
     const char *kind;
-    TRY(pdt_open(r, '{') && pdt_atom(r, &kind));
+    TRY(rpdt_open(r, '{') && rpdt_atom(r, &kind));
     if (strcmp(kind, "path") == 0) {
         c->kind = PAM_DESKTOP_DRAW_PATH;
         TRY(list(r, sizeof(pam_desktop_path_segment), segment, (const void **)&c->u.path.segments,
@@ -897,83 +897,83 @@ static bool draw_command(PdtReader *r, void *out)
         c->u.path.has_fill = !take_none(r);
         if (c->u.path.has_fill)
             TRY(paint(r, &c->u.path.fill));
-        TRY(option_color(r, &c->u.path.has_stroke, &c->u.path.stroke) && pdt_f32(r, &c->u.path.width));
+        TRY(option_color(r, &c->u.path.has_stroke, &c->u.path.stroke) && rpdt_f32(r, &c->u.path.width));
     } else if (strcmp(kind, "text") == 0) {
         c->kind = PAM_DESKTOP_DRAW_TEXT;
-        TRY(pdt_str(r, &c->u.text.text) && pdt_point(r, &c->u.text.baseline) && font_spec(r, &c->u.text.font) &&
-            pdt_color(r, &c->u.text.color));
+        TRY(rpdt_str(r, &c->u.text.text) && rpdt_point(r, &c->u.text.baseline) && font_spec(r, &c->u.text.font) &&
+            rpdt_color(r, &c->u.text.color));
         ENUM(r, TEXT_ALIGN, "text align", &c->u.text.align);
     } else if (strcmp(kind, "rect") == 0) {
         c->kind = PAM_DESKTOP_DRAW_RECT;
-        TRY(pdt_rect(r, &c->u.rect.rect) && pdt_f32(r, &c->u.rect.radius) && pdt_color(r, &c->u.rect.color));
+        TRY(rpdt_rect(r, &c->u.rect.rect) && rpdt_f32(r, &c->u.rect.radius) && rpdt_color(r, &c->u.rect.color));
     } else if (strcmp(kind, "circle") == 0) {
         c->kind = PAM_DESKTOP_DRAW_CIRCLE;
-        TRY(pdt_point(r, &c->u.circle.center) && pdt_f32(r, &c->u.circle.radius) &&
-            pdt_color(r, &c->u.circle.color));
+        TRY(rpdt_point(r, &c->u.circle.center) && rpdt_f32(r, &c->u.circle.radius) &&
+            rpdt_color(r, &c->u.circle.color));
     } else if (strcmp(kind, "line") == 0) {
         c->kind = PAM_DESKTOP_DRAW_LINE;
-        TRY(pdt_point(r, &c->u.line.from) && pdt_point(r, &c->u.line.to) && pdt_f32(r, &c->u.line.width) &&
-            pdt_color(r, &c->u.line.color));
+        TRY(rpdt_point(r, &c->u.line.from) && rpdt_point(r, &c->u.line.to) && rpdt_f32(r, &c->u.line.width) &&
+            rpdt_color(r, &c->u.line.color));
     } else if (strcmp(kind, "stroke") == 0) {
         c->kind = PAM_DESKTOP_DRAW_STROKE;
         TRY(list(r, sizeof(pam_desktop_point), get_point, (const void **)&c->u.stroke.points,
                  &c->u.stroke.point_count));
-        TRY(pdt_f32(r, &c->u.stroke.width) && pdt_color(r, &c->u.stroke.color) && pdt_bool(r, &c->u.stroke.erase));
+        TRY(rpdt_f32(r, &c->u.stroke.width) && rpdt_color(r, &c->u.stroke.color) && rpdt_bool(r, &c->u.stroke.erase));
     } else if (strcmp(kind, "push-group") == 0) {
         c->kind = PAM_DESKTOP_DRAW_PUSH_GROUP;
-        TRY(pdt_rect(r, &c->u.push_group.clip));
+        TRY(rpdt_rect(r, &c->u.push_group.clip));
     } else if (strcmp(kind, "pop-group") == 0) {
         c->kind = PAM_DESKTOP_DRAW_POP_GROUP;
     } else if (strcmp(kind, "bitmap") == 0) {
         c->kind = PAM_DESKTOP_DRAW_BITMAP;
-        TRY(pdt_size(r, &c->u.bitmap.size) && pdt_f32(r, &c->u.bitmap.scale_x) && pdt_f32(r, &c->u.bitmap.scale_y));
+        TRY(rpdt_size(r, &c->u.bitmap.size) && rpdt_f32(r, &c->u.bitmap.scale_x) && rpdt_f32(r, &c->u.bitmap.scale_y));
     } else {
         return fail(r, "bad draw command %s", kind);
     }
-    return pdt_close(r, '}');
+    return rpdt_close(r, '}');
 }
 
-bool pdt_draw_commands(PdtReader *r, const pam_desktop_draw_command **out, size_t *count)
+bool rpdt_draw_commands(RpdtReader *r, const pam_desktop_draw_command **out, size_t *count)
 {
     return list(r, sizeof(pam_desktop_draw_command), draw_command, (const void **)out, count);
 }
 
 /* ---- scroll, windows, shell ------------------------------------------------------ */
 
-bool pdt_scroll_config(PdtReader *r, pam_desktop_scroll_config *c)
+bool rpdt_scroll_config(RpdtReader *r, pam_desktop_scroll_config *c)
 {
     memset(c, 0, sizeof *c);
-    TRY(pdt_open(r, '{') && pdt_bool(r, &c->horizontal) && pdt_bool(r, &c->both) && pdt_bool(r, &c->enabled) &&
-        pdt_bool(r, &c->shows_indicators));
+    TRY(rpdt_open(r, '{') && rpdt_bool(r, &c->horizontal) && rpdt_bool(r, &c->both) && rpdt_bool(r, &c->enabled) &&
+        rpdt_bool(r, &c->shows_indicators));
     TRY(option_f32(r, &c->has_scrollbar_thickness, &c->scrollbar_thickness));
     TRY(option_color(r, &c->has_scrollbar_color, &c->scrollbar_color));
     TRY(option_color(r, &c->has_scrollbar_track, &c->scrollbar_track));
-    TRY(pdt_bool(r, &c->reserved_gutter) && pdt_f32(r, &c->thumb_inset));
-    return pdt_close(r, '}');
+    TRY(rpdt_bool(r, &c->reserved_gutter) && rpdt_f32(r, &c->thumb_inset));
+    return rpdt_close(r, '}');
 }
 
-bool pdt_window_config(PdtReader *r, pam_desktop_window_config *c)
+bool rpdt_window_config(RpdtReader *r, pam_desktop_window_config *c)
 {
     memset(c, 0, sizeof *c);
-    TRY(pdt_open(r, '{') && pdt_str(r, &c->title) && pdt_size(r, &c->size));
+    TRY(rpdt_open(r, '{') && rpdt_str(r, &c->title) && rpdt_size(r, &c->size));
     c->has_min_size = !take_none(r);
     if (c->has_min_size)
-        TRY(pdt_size(r, &c->min_size));
-    TRY(pdt_bool(r, &c->resizable) && pdt_bool(r, &c->decorated));
+        TRY(rpdt_size(r, &c->min_size));
+    TRY(rpdt_bool(r, &c->resizable) && rpdt_bool(r, &c->decorated));
     TRY(option_u32(r, &c->has_parent, &c->parent));
-    TRY(pdt_bool(r, &c->modal) && pdt_bool(r, &c->remember));
-    return pdt_close(r, '}');
+    TRY(rpdt_bool(r, &c->modal) && rpdt_bool(r, &c->remember));
+    return rpdt_close(r, '}');
 }
 
-static bool accelerator(PdtReader *r, pam_desktop_accelerator *a)
+static bool accelerator(RpdtReader *r, pam_desktop_accelerator *a)
 {
-    return pdt_open(r, '{') && modifiers(r, &a->modifiers) && pdt_str(r, &a->key) && pdt_close(r, '}');
+    return rpdt_open(r, '{') && modifiers(r, &a->modifiers) && rpdt_str(r, &a->key) && rpdt_close(r, '}');
 }
 
-static bool menu_node(PdtReader *r, void *out)
+static bool menu_node(RpdtReader *r, void *out)
 {
     pam_desktop_menu_node *n = out;
-    const char *atom = pdt_peek_atom(r);
+    const char *atom = rpdt_peek_atom(r);
     n->id = n->label = (pam_desktop_str){"", 0};
     n->checked = n->role = PAM_DESKTOP_UNSET;
     if (atom && strcmp(atom, "separator") == 0) {
@@ -982,64 +982,64 @@ static bool menu_node(PdtReader *r, void *out)
         return true;
     }
     const char *kind;
-    TRY(pdt_open(r, '{') && pdt_atom(r, &kind));
+    TRY(rpdt_open(r, '{') && rpdt_atom(r, &kind));
     if (strcmp(kind, "item") == 0) {
         n->kind = PAM_DESKTOP_MENU_ITEM;
-        TRY(pdt_str(r, &n->id) && pdt_str(r, &n->label));
+        TRY(rpdt_str(r, &n->id) && rpdt_str(r, &n->label));
         n->has_accelerator = !take_none(r);
         if (n->has_accelerator)
             TRY(accelerator(r, &n->accelerator));
-        TRY(pdt_bool(r, &n->enabled) && option_bool(r, &n->checked));
+        TRY(rpdt_bool(r, &n->enabled) && option_bool(r, &n->checked));
         if (!take_none(r)) {
             int role;
             TRY(name_of(r, MENU_ROLES, G_N_ELEMENTS(MENU_ROLES), "menu role", &role));
             n->role = (int8_t)role;
         }
-        TRY(pdt_bool(r, &n->destructive));
+        TRY(rpdt_bool(r, &n->destructive));
     } else if (strcmp(kind, "submenu") == 0) {
         n->kind = PAM_DESKTOP_MENU_SUBMENU;
-        TRY(pdt_str(r, &n->label) && pdt_bool(r, &n->enabled));
+        TRY(rpdt_str(r, &n->label) && rpdt_bool(r, &n->enabled));
         TRY(list(r, sizeof(pam_desktop_menu_node), menu_node, (const void **)&n->children, &n->child_count));
     } else {
         return fail(r, "bad menu node %s", kind);
     }
-    return pdt_close(r, '}');
+    return rpdt_close(r, '}');
 }
 
-bool pdt_menu(PdtReader *r, pam_desktop_menu *out)
+bool rpdt_menu(RpdtReader *r, pam_desktop_menu *out)
 {
     return list(r, sizeof(pam_desktop_menu_node), menu_node, (const void **)&out->nodes, &out->count);
 }
 
-bool pdt_tray(PdtReader *r, pam_desktop_tray_config *t)
+bool rpdt_tray(RpdtReader *r, pam_desktop_tray_config *t)
 {
     memset(t, 0, sizeof *t);
     t->icon = (pam_desktop_str){"", 0};
-    TRY(pdt_open(r, '{'));
+    TRY(rpdt_open(r, '{'));
     t->has_icon = !take_none(r);
     if (t->has_icon)
-        TRY(pdt_str(r, &t->icon));
-    TRY(pdt_str(r, &t->tooltip) && pdt_menu(r, &t->menu));
-    return pdt_close(r, '}');
+        TRY(rpdt_str(r, &t->icon));
+    TRY(rpdt_str(r, &t->tooltip) && rpdt_menu(r, &t->menu));
+    return rpdt_close(r, '}');
 }
 
-static bool shortcut(PdtReader *r, void *out)
+static bool shortcut(RpdtReader *r, void *out)
 {
     pam_desktop_shortcut *s = out;
-    return pdt_open(r, '{') && pdt_str(r, &s->id) && accelerator(r, &s->accelerator) && pdt_bool(r, &s->global) &&
-           pdt_close(r, '}');
+    return rpdt_open(r, '{') && rpdt_str(r, &s->id) && accelerator(r, &s->accelerator) && rpdt_bool(r, &s->global) &&
+           rpdt_close(r, '}');
 }
 
-bool pdt_shortcuts(PdtReader *r, const pam_desktop_shortcut **out, size_t *count)
+bool rpdt_shortcuts(RpdtReader *r, const pam_desktop_shortcut **out, size_t *count)
 {
     return list(r, sizeof(pam_desktop_shortcut), shortcut, (const void **)out, count);
 }
 
-bool pdt_window_command(PdtReader *r, pam_desktop_window_command *c)
+bool rpdt_window_command(RpdtReader *r, pam_desktop_window_command *c)
 {
     memset(c, 0, sizeof *c);
     c->text = (pam_desktop_str){"", 0};
-    const char *atom = pdt_peek_atom(r);
+    const char *atom = rpdt_peek_atom(r);
     if (atom) {
         static const struct {
             const char *name;
@@ -1057,25 +1057,25 @@ bool pdt_window_command(PdtReader *r, pam_desktop_window_command *c)
         return fail(r, "bad window command %s", atom);
     }
     const char *kind;
-    TRY(pdt_open(r, '{') && pdt_atom(r, &kind));
+    TRY(rpdt_open(r, '{') && rpdt_atom(r, &kind));
     if (strcmp(kind, "set-title") == 0) {
         c->kind = PAM_DESKTOP_WINDOW_SET_TITLE;
-        TRY(pdt_str(r, &c->text));
+        TRY(rpdt_str(r, &c->text));
     } else if (strcmp(kind, "set-size") == 0) {
         c->kind = PAM_DESKTOP_WINDOW_SET_SIZE;
-        TRY(pdt_size(r, &c->size));
+        TRY(rpdt_size(r, &c->size));
     } else if (strcmp(kind, "set-min-size") == 0) {
         c->kind = PAM_DESKTOP_WINDOW_SET_MIN_SIZE;
-        TRY(pdt_size(r, &c->size));
+        TRY(rpdt_size(r, &c->size));
     } else if (strcmp(kind, "set-resizable") == 0) {
         c->kind = PAM_DESKTOP_WINDOW_SET_RESIZABLE;
-        TRY(pdt_bool(r, &c->flag));
+        TRY(rpdt_bool(r, &c->flag));
     } else if (strcmp(kind, "set-full-screen") == 0) {
         c->kind = PAM_DESKTOP_WINDOW_SET_FULL_SCREEN;
-        TRY(pdt_bool(r, &c->flag));
+        TRY(rpdt_bool(r, &c->flag));
     } else if (strcmp(kind, "set-always-on-top") == 0) {
         c->kind = PAM_DESKTOP_WINDOW_SET_ALWAYS_ON_TOP;
-        TRY(pdt_bool(r, &c->flag));
+        TRY(rpdt_bool(r, &c->flag));
     } else if (strcmp(kind, "set-progress") == 0) {
         c->kind = PAM_DESKTOP_WINDOW_SET_PROGRESS;
         TRY(option_f32(r, &c->has_value, &c->progress));
@@ -1085,37 +1085,37 @@ bool pdt_window_command(PdtReader *r, pam_desktop_window_command *c)
     } else {
         return fail(r, "bad window command %s", kind);
     }
-    return pdt_close(r, '}');
+    return rpdt_close(r, '}');
 }
 
-bool pdt_ids(PdtReader *r, const pam_desktop_node_id **out, size_t *count)
+bool rpdt_ids(RpdtReader *r, const pam_desktop_node_id **out, size_t *count)
 {
-    return list(r, sizeof(pam_desktop_node_id), (Getter)pdt_u64, (const void **)out, count);
+    return list(r, sizeof(pam_desktop_node_id), (Getter)rpdt_u64, (const void **)out, count);
 }
 
-bool pdt_option_str(PdtReader *r, bool *has, pam_desktop_str *out)
-{
-    *has = !take_none(r);
-    return !*has || pdt_str(r, out);
-}
-
-bool pdt_option_u64(PdtReader *r, bool *has, uint64_t *out)
+bool rpdt_option_str(RpdtReader *r, bool *has, pam_desktop_str *out)
 {
     *has = !take_none(r);
-    return !*has || pdt_u64(r, out);
+    return !*has || rpdt_str(r, out);
 }
 
-bool pdt_option_u32(PdtReader *r, bool *has, uint32_t *out) { return option_u32(r, has, out); }
-
-bool pdt_option_bool(PdtReader *r, int8_t *out) { return option_bool(r, out); }
-
-bool pdt_option_pair_u32(PdtReader *r, bool *has, uint32_t *a, uint32_t *b)
+bool rpdt_option_u64(RpdtReader *r, bool *has, uint64_t *out)
 {
     *has = !take_none(r);
-    return !*has || (pdt_open(r, '{') && pdt_u32(r, a) && pdt_u32(r, b) && pdt_close(r, '}'));
+    return !*has || rpdt_u64(r, out);
 }
 
-bool pdt_take_none(PdtReader *r) { return take_none(r); }
+bool rpdt_option_u32(RpdtReader *r, bool *has, uint32_t *out) { return option_u32(r, has, out); }
+
+bool rpdt_option_bool(RpdtReader *r, int8_t *out) { return option_bool(r, out); }
+
+bool rpdt_option_pair_u32(RpdtReader *r, bool *has, uint32_t *a, uint32_t *b)
+{
+    *has = !take_none(r);
+    return !*has || (rpdt_open(r, '{') && rpdt_u32(r, a) && rpdt_u32(r, b) && rpdt_close(r, '}'));
+}
+
+bool rpdt_take_none(RpdtReader *r) { return take_none(r); }
 
 /* ---- event writer (BackendEvent) ---------------------------------------------- */
 
@@ -1231,7 +1231,7 @@ static const char *const PHASES[] = {"begin", "update", "end", "cancel"};
 static const char *const POINTER_PHASES[] = {"down", "up", "move", "cancel", "leave"};
 static const char *const BUTTONS[] = {"primary", "secondary", "middle"};
 
-char *pdt_event_line(const pam_desktop_backend_event *e)
+char *rpdt_event_line(const pam_desktop_backend_event *e)
 {
     GString *out = g_string_new("< event");
     const typeof(e->u) *u = &e->u;
