@@ -90,6 +90,43 @@ typedef struct {
 
 static GHashTable *UNHINTED; /* description string -> Extents */
 
+/* The unhinted ascent and descent Pango reports for `exact` (a size of
+   `exact_units`), computed from the face of the font the layout already
+   loaded at the shaping size: a HarfBuzz font of the same face, variation
+   coordinates and scale gives the same extents Pango's metrics take, without
+   a second Fontconfig pattern (each one costs a FcFontSort and a
+   FcFontSetMatch over every installed font). False when the face is not
+   there. */
+static bool face_extents(PangoLayout *layout, const pam_desktop_text_run *run, int exact_units, Extents *out)
+{
+    PangoFontDescription *description = font_description(layout, run);
+    PangoFont *font = pango_context_load_font(pango_layout_get_context(layout), description);
+    pango_font_description_free(description);
+    if (!font)
+        return false;
+    hb_font_t *shaping = pango_font_get_hb_font(font);
+    bool done = false;
+    if (shaping) {
+        hb_font_t *sized = hb_font_create(hb_font_get_face(shaping));
+        unsigned int coord_count = 0;
+        const int *coords = hb_font_get_var_coords_normalized(shaping, &coord_count);
+        if (coord_count)
+            hb_font_set_var_coords_normalized(sized, coords, coord_count);
+        hb_font_set_scale(sized, exact_units, exact_units);
+        hb_font_extents_t extents;
+        hb_font_get_extents_for_direction(sized, HB_DIRECTION_LTR, &extents);
+        hb_font_destroy(sized);
+        out->ascent = (float)extents.ascender / SCALE;
+        out->descent = (float)-extents.descender / SCALE;
+        done = true;
+    }
+    g_object_unref(font);
+    return done;
+}
+
+static Extents loaded_unhinted_extents(PangoLayout *layout, const pam_desktop_text_run *run,
+                                       PangoFontDescription *description);
+
 /* Ascent and descent of a run's font in pixels before hinting rounds them. */
 static Extents unhinted_extents(PangoLayout *layout, const pam_desktop_text_run *run)
 {
@@ -103,6 +140,33 @@ static Extents unhinted_extents(PangoLayout *layout, const pam_desktop_text_run 
         pango_font_description_free(description);
         return *cached;
     }
+    Extents extents;
+    if (face_extents(layout, run, pango_font_description_get_size(description), &extents)) {
+        static int check = -1;
+        if (check < 0)
+            check = g_getenv("PGTK_CHECK_UNHINTED") != NULL;
+        if (check) {
+            Extents loaded = loaded_unhinted_extents(layout, run, pango_font_description_copy(description));
+            fprintf(stderr, "pgtk unhinted %s %s: face %.9g %.9g loaded %.9g %.9g\n",
+                    loaded.ascent == extents.ascent && loaded.descent == extents.descent ? "same" : "DIFFERENT",
+                    key, extents.ascent, extents.descent, loaded.ascent, loaded.descent);
+        }
+        g_hash_table_insert(UNHINTED, key, g_memdup2(&extents, sizeof extents));
+        pango_font_description_free(description);
+        return extents;
+    }
+    g_free(key);
+    return loaded_unhinted_extents(layout, run, description);
+}
+
+/* The Rust port's way: the font loaded again at the exact size through a
+   context whose metrics are unhinted. Takes `description`. */
+static Extents loaded_unhinted_extents(PangoLayout *layout, const pam_desktop_text_run *run,
+                                       PangoFontDescription *description)
+{
+    char *key = pango_font_description_to_string(description);
+    if (!UNHINTED)
+        UNHINTED = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
     Extents extents;
     bool done = false;
     PangoFontMap *map = pango_context_get_font_map(pango_layout_get_context(layout));
