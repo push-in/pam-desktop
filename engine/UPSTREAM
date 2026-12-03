@@ -5,4 +5,4 @@ branch: norust/engine-desktop
 commit: 30dd6d6b6a06dceadbe9e144b4b19820739bc494
 paths: engine/src engine/include engine/Makefile engine/DESKTOP_PROFILE.md engine/tools engine/.gitignore
 tree-sha256: 8eb0f6dca3586666e6d4e4efa347113a54b4ec43c43ad09ef7e99c541396ac60
-# tree-sha256 = sha256 of `find . -type f ! -name UPSTREAM | LC_ALL=C sort | xargs sha256sum` inside engine/
+# tree-sha256 = sha256 of `find . -type f ! -name UPSTREAM ! -path './build*' | LC_ALL=C sort | xargs sha256sum` inside engine/
