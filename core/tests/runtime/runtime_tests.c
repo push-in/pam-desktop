@@ -282,6 +282,20 @@ static void count_wake(void *context) {
     wakes++;
 }
 
+/* A queue that never held an event has no buffer: taking from it must not
+ * touch a NULL source (UBSan found memcpy(dst, NULL, 0) here). */
+static void test_take_all_from_an_empty_queue(void) {
+    pam_desktop_event_queue *queue = pam_desktop_event_queue_new();
+    size_t count = 99;
+    pam_desktop_backend_event *events = pd_event_queue_take_all(queue, &count);
+    CHECK(events != NULL && count == 0);
+    free(events);
+    events = pd_event_queue_take_all(queue, &count);
+    CHECK(count == 0);
+    free(events);
+    pam_desktop_event_queue_free(queue);
+}
+
 static void test_queue_and_inbox(void) {
     pam_desktop_event_queue *queue = pam_desktop_event_queue_new();
     char text[] = "hello";
@@ -602,6 +616,7 @@ int main(void) {
     test_inbox_lines_round_trip();
     test_driving_consumes_inputs_after_their_outputs();
     test_timers_fire_in_order_and_can_be_replaced();
+    test_take_all_from_an_empty_queue();
     test_queue_and_inbox();
     test_worker_frames_with_a_child();
     test_worker_decode_rejects_short_calls();

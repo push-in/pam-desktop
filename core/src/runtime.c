@@ -175,7 +175,9 @@ void pam_desktop_event_queue_push(pam_desktop_event_queue *queue, const pam_desk
 pam_desktop_backend_event *pd_event_queue_take_all(pam_desktop_event_queue *queue, size_t *count) {
     size_t n = queue->len - queue->head;
     pam_desktop_backend_event *events = pd_xmalloc((n ? n : 1) * sizeof *events);
-    memcpy(events, queue->items + queue->head, n * sizeof *events);
+    if (n) {
+        memcpy(events, queue->items + queue->head, n * sizeof *events);
+    }
     queue->head = queue->len = 0;
     *count = n;
     return events;
