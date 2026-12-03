@@ -4,6 +4,8 @@
 #                   xvfb-run -a, never the desktop's session bus)
 #   make replay     the trace replay of the parity proof
 #   make SAN=1 ...  with ASan + UBSan
+#   make RELEASE=1  optimized like the Rust release profile (LTO, no
+#                   interposition, unused sections dropped, stripped)
 # PKG_CONFIG_PATH may point at a sysroot of the GTK 4 -dev packages.
 
 BUILD ?= build
@@ -23,6 +25,15 @@ ENGINE_INCLUDE ?= $(ENGINE_DIR)/include
 ENGINE_LIB = $(BUILD)/engine/libpam_desktop_engine.a
 PACKAGES = gtk4 gtk4-x11 xcb pangoft2 fontconfig harfbuzz gstreamer-1.0 gstreamer-video-1.0 gio-unix-2.0
 CC ?= cc
+AR = ar
+ifeq ($(RELEASE),1)
+CFLAGS ?= -O2
+RELEASE_FLAGS = -flto=auto -fno-semantic-interposition -fno-plt -ffunction-sections -fdata-sections
+CFLAGS += $(RELEASE_FLAGS)
+STRIP ?= -s
+LDFLAGS += -O2 $(RELEASE_FLAGS) -Wl,-O1,--as-needed,--gc-sections $(STRIP)
+AR = gcc-ar
+endif
 CFLAGS ?= -O2 -g
 CFLAGS += -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Wno-missing-field-initializers \
           -Wno-unused-parameter -Werror=implicit-function-declaration -ffp-contract=off -fno-fast-math -fPIC \
@@ -33,6 +44,10 @@ CORE_CFLAGS = -std=c11 -D_GNU_SOURCE -O2 -g -ffp-contract=off -fno-fast-math -fP
               -I$(CORE_DIR)/include -I$(CORE_DIR)/src -I../../include -I$(PIXELS)/include -I$(ENGINE_INCLUDE) \
               -I$(VTERM)/include
 VTERM_CFLAGS = -std=c99 -D_GNU_SOURCE -O2 -g -fPIC -Wno-unused-parameter -I$(VTERM)/include -I$(VTERM)/src
+ifeq ($(RELEASE),1)
+CORE_CFLAGS += $(RELEASE_FLAGS)
+VTERM_CFLAGS += $(RELEASE_FLAGS)
+endif
 ENGINE_SANITIZE =
 ifeq ($(SAN),1)
 ENGINE_SANITIZE = -fsanitize=address,undefined -fno-omit-frame-pointer
@@ -69,7 +84,7 @@ $(BUILD)/core/vterm/%.o: $(VTERM)/src/%.c
 
 $(BUILD)/core/libpam_desktop_core.a: $(CORE_OBJECTS)
 	rm -f $@
-	ar rcs $@ $^
+	$(AR) rcs $@ $^
 
 # _DEFAULT_SOURCE: the engine's font_metrics.c calls realpath() under
 # _POSIX_C_SOURCE alone, where glibc does not declare it (an implicit int
@@ -80,7 +95,7 @@ $(ENGINE_LIB): $(wildcard $(ENGINE_DIR)/src/*.c $(ENGINE_DIR)/src/*.h $(ENGINE_D
 		$(abspath $(ENGINE_LIB))
 
 $(BUILD)/libpam_desktop_gtk.a: $(OBJECTS)
-	ar rcs $@ $^
+	$(AR) rcs $@ $^
 
 $(BUILD)/pixels.o: $(PIXELS)/src/pixels.c
 	@mkdir -p $(dir $@)
