@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "bundle.h"
+#include "core_adapter.h"
 #include "dev_links.h"
 #include "ed25519.h"
 #include "json.h"
@@ -99,6 +100,20 @@ static void file_destroy(pam_secret_store *self) {
     free(self);
 }
 
+/* PAM_RECORDER_CORE=1: `trace` calls the module through the render core's
+ * interface (core_adapter.c), so the fixtures prove the adapter too. The
+ * core's pd_reply is stood in for by the box's pam_reply: its `inbox`
+ * carries the pam_reply * the answer goes to. */
+void pd_reply_send(pd_reply reply, uint8_t status, const uint8_t *payload, size_t len) {
+    pam_reply *box = (pam_reply *)reply.inbox;
+    box->send(box, status, payload, len);
+}
+
+void pd_reply_drop(pd_reply reply) {
+    pam_reply *box = (pam_reply *)reply.inbox;
+    box->drop(box);
+}
+
 static int trace(int argc, char **argv) {
     const char *data = argv[1];
     const char *application = argc > 2 ? argv[2] : "dev.pam.recorder";
@@ -116,6 +131,8 @@ static int trace(int argc, char **argv) {
         fprintf(stderr, "unknown module %s\n", argv[0]);
         return 1;
     }
+    const char *through_core = getenv("PAM_RECORDER_CORE");
+    pd_host_module *core = through_core && *through_core ? pam_core_module(module) : NULL;
     pam_buf payload = {0}, answer = {0};
     for (char *line; (line = read_line()); free(line)) {
         char *space = strchr(line, ' ');
@@ -126,7 +143,12 @@ static int trace(int argc, char **argv) {
         }
         unhex(hex, &payload);
         pam_reply_box *box = pam_reply_box_new();
-        module->call(module, line, payload.data, payload.length, pam_reply_box_reply(box));
+        if (core) {
+            pd_reply reply = {(pd_inbox *)pam_reply_box_reply(box), 1, 1};
+            core->call(core, pd_str_make(line, strlen(line)), payload.data, payload.length, reply);
+        } else {
+            module->call(module, line, payload.data, payload.length, pam_reply_box_reply(box));
+        }
         uint8_t status;
         answer.length = 0;
         if (pam_reply_box_wait(box, 30000, &status, &answer)) {
@@ -139,7 +161,8 @@ static int trace(int argc, char **argv) {
         pam_reply_box_free(box);
         fflush(stdout);
     }
-    module->destroy(module);
+    if (core) core->free(core);
+    else module->destroy(module);
     pam_buf_free(&payload);
     pam_buf_free(&answer);
     return 0;
