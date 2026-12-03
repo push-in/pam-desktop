@@ -282,7 +282,7 @@ static void push_menu_event(pam_desktop_backend_event_kind kind, NSString *_Null
 }
 
 /* Registers an item that reports `id` and returns its tag. */
-- (NSInteger)register:(NSString *)id enabled:(bool)is_enabled checkable:(bool)is_checkable
+- (NSInteger)registerItem:(NSString *)id enabled:(bool)is_enabled checkable:(bool)is_checkable
 {
     [ids addObject:id];
     [enabled addObject:@(is_enabled)];
@@ -359,7 +359,7 @@ static void add_node(NSMenu *menu, const pam_desktop_menu_node *node, PABMenuTar
     } else {
         NSString *reported = role == PAM_DESKTOP_MENU_ROLE_PREFERENCES ? @"role:preferences" : ns_string(node->id);
         item = menu_item(label, @selector(menuAction:), has_accelerator, modifiers, key);
-        item.tag = [target register:reported enabled:node->enabled checkable:node->checked != PAM_DESKTOP_UNSET];
+        item.tag = [target registerItem:reported enabled:node->enabled checkable:node->checked != PAM_DESKTOP_UNSET];
         item.target = target;
     }
     if (node->checked != PAM_DESKTOP_UNSET)
