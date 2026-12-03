@@ -11,7 +11,7 @@
 # PIXELS points at the C pam-desktop-pixels of stage 2 (include/ and src/).
 PIXELS ?= ../../pixels
 CC ?= clang
-AR ?= ar
+LIBTOOL ?= libtool
 
 ifeq ($(SAN),1)
 OUT ?= build-san
@@ -73,7 +73,7 @@ $(OUT)/libnoscreen.dylib: replay/noscreen.m
 
 $(OUT)/libpam_desktop_appkit.a: $(OBJ)
 	rm -f $@
-	$(AR) rcs $@ $^
+	$(LIBTOOL) -static -o $@ $^  # ar cannot write a universal archive
 
 $(OUT)/appkit_tests: tests/appkit_tests.m $(REPLAY_CORE) $(OUT)/libpam_desktop_appkit.a
 	$(CC) $(OBJCFLAGS_ALL) -Ireplay $^ -o $@ $(LDFLAGS_ALL)

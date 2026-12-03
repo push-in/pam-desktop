@@ -29,11 +29,25 @@ Floats are compiled with `-ffp-contract=off` so they round like Rust.
 
 ## Parity proof
 
-    cargo build --offline -p pam-desktop-appkit --example trace_replay
-    for t in traces/*.pdt; do  # not the .proxy.pdt ones
-      target/debug/examples/trace_replay $t rust.png 1500 - rust.events
-      build/trace_replay                 $t c.png    1500 - c.events
-      cmp rust.png c.png && cmp rust.events c.events
-    done
+    cargo +stable build -p pam-desktop-appkit --example trace_replay   # rustc >= 1.92
+    make PIXELS=...                       # build/trace_replay, build/libnoscreen.dylib
+    tools/proof.sh target/debug/examples/trace_replay build/trace_replay traces out
 
-Both replays need a WindowServer connection (a logged-in GUI session).
+`tools/proof.sh` replays every trace (not the `.proxy.pdt` ones) with both
+backends, captures the main window in process (the layer tree rendered into a
+bitmap) and compares the PNGs and the event logs byte for byte, then the
+events again with `tools/compare_events.py` (clock values masked, runs of
+image-loaded/failed sorted: the decoder threads finish in any order).
+`tools/inputs/<trace>.input` adds pointer input after the capture.
+
+On a Mac without a display (the headless build VM) `NSScreen.screens` is
+empty and AppKit shrinks every window it orders front to its minimum size;
+`build/libnoscreen.dylib` (`replay/noscreen.m`), injected into both replays,
+keeps the frames as asked. Trace asset paths point at the Linux checkout:
+rewrite them to a copy of `examples/` before replaying.
+
+Results on macOS 26.7.1 x86_64 (headless VM): PNG 27/27, events 20/27 byte
+for byte and 27/27 masked (the 7 others differ only in pointer times and the
+order async image decodes finish), unit tests 13/13, ASan + UBSan replay
+27/27 clean, `leaks --atExit` 0 leaks on 26/27 (webview: 4 leaks of 128 bytes
+inside WebKit now and then, the Rust reference shows the same).
