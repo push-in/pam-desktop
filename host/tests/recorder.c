@@ -12,7 +12,9 @@
 
 #include "bundle.h"
 #include "core_adapter.h"
+#ifdef __linux__
 #include "dev_links.h"
+#endif
 #include "ed25519.h"
 #include "json.h"
 #include "manifest.h"
@@ -23,6 +25,10 @@
 #include "secure_storage.h"
 #include "sqlite_module.h"
 #include "tar_gz.h"
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 #include "updater.h"
 #include "util.h"
 #include "websocket_module.h"
@@ -511,7 +517,9 @@ static int command(const char *name, int argc, char **argv) {
             const char *pins[1] = {parts[0]};
             unhex(parts[3], &bytes);
             pam_target target;
-            pam_target_current(&target);
+            /* No runtime target on Windows: replay the Linux one, so the
+             * answers can be compared with the Linux/Rust recordings. */
+            if (!pam_target_current(&target)) target = (pam_target){"linux-x86_64", 1, 1};
             pam_authorization authorization;
             char *error = strcmp(parts[0], "-")
                               ? pam_authorize_manifest(bytes.data, bytes.length, pins, 1, parts[1], target,
@@ -642,7 +650,11 @@ static int command(const char *name, int argc, char **argv) {
                 unhex(handler, &bytes);
                 value = pam_strndup((const char *)bytes.data, bytes.length);
             }
+#ifdef __linux__
             char *result = pam_dev_set_default(contents, mime, value);
+#else
+            char *result = pam_strdup(""); /* dev_links is Linux only */
+#endif
             print_hex((const uint8_t *)result, strlen(result));
             printf("\n");
             free(result);
@@ -757,7 +769,11 @@ static int command(const char *name, int argc, char **argv) {
         } else if (!strcmp(name, "exec-arg")) {
             unhex(line, &bytes);
             char *value = pam_strndup((const char *)bytes.data, bytes.length);
+#ifdef __linux__
             char *result = pam_dev_desktop_exec_arg(value);
+#else
+            char *result = pam_strdup("");
+#endif
             print_hex((const uint8_t *)result, strlen(result));
             printf("\n");
             free(result);
@@ -774,6 +790,10 @@ static int command(const char *name, int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+#ifdef _WIN32
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+#endif
 #ifdef SIGPIPE
     signal(SIGPIPE, SIG_IGN); /* like the host, like every Rust program */
 #endif

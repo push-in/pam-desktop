@@ -62,20 +62,51 @@ After the merge `SSH_DIR` defaults to `modules/ssh` and `CORE_DIR` to `../core`.
 | Check | Result |
 |---|---|
 | unit tests (`make test`, and `make asan`) | host 116, json 45, net 174, windows 212, core adapter 68 checks; 0 failures, ASan/UBSan clean |
-| Rust × C fixtures (`compare.py`, all commands) | 36 613 / 36 613 identical |
+| Rust × C fixtures (`compare.py`, all commands) | 37 108 / 37 108 identical |
 | Rust × C through the core adapter (sqlite, secure, secure-interop) | 370 / 370 identical |
 | ssh module through the adapter × through 7b's stand-ins (`make ssh-test`, `make ssh-asan`) | 92 / 92 lines identical, ASan/UBSan clean |
 | host + ssh modules through the real core's `pd_reply`, inbox and terminal hub (`make core-test`) | 25 / 25 checks |
 | newest glibc symbol of `pam-desktop-host` (`make glibc`) | GLIBC_2.34 (limit 2.35) |
 | secure-storage interop with a real Secret Service | Rust → C and C → Rust |
 
+## The host binary, Rust × C
+
+`pam-desktop --version` (process start to exit), same machine, 3 rounds, median. Linux: 900 runs each, peak RSS from `/usr/bin/time`. Windows: under Wine 10.7 (no Windows machine here), 3 × 20 runs, the time includes Wine's process start; RSS is the Wine process. Rust: `cargo build --release` (Linux, glibc); `x86_64-pc-windows-gnu` release with its `WebView2Loader.dll` (161 kB) beside it. C: `-O2 -flto`, stripped; `make windows`.
+
+| Platform | Size Rust → C | Startup Rust → C | Peak RSS Rust → C |
+|---|---|---|---|
+| Linux x86_64 | 15.2 MB → 1.79 MB | 5.10 ms → 0.52 ms | 11.8 MiB → 2.1 MiB |
+| Windows x64 (Wine) | 10.1 MB (+0.16 MB DLL) → 1.95 MB | 55–56 ms → 37–42 ms | 48 MiB → 28 MiB |
+
+These rows are `pam-desktop-host` alone (no render backend), measured before the release flags became `-O3`. The full `pam-desktop` (core, backend and host) against the Rust 2.3.1 release is compared in [docs/parity.md](../docs/parity.md).
+
 ## Windows
 
-`make windows` builds the whole host for Windows with mingw-w64 except `dev_links.c` (Linux only): zlib 1.3.1's inflate is vendored (Windows has no zlib), TLS goes through SChannel (`curl_windows.c`, `stream_windows.c`, over Winsock), secrets through the Credential Manager (`keychain_windows.c`). `make windows-test` runs `json_test`, `windows_test`, `core_adapter_test`, `host_test` and `net_test` under Wine; `tests/windows-build.sh` does the same in a container. The `pam-desktop.exe` executable, with the core and the Win32 backend, is linked by `make windows` at the repository root.
+The whole host builds for Windows x64 with mingw-w64 (`make windows`, all of `src/` but `dev_links.c`, which is Linux only in Rust too) into `build-windows/`: `pam-desktop-host.exe` (windowed subsystem, stripped, static, no DLL beyond the system's and the UCRT), the tests and `recorder.exe`. What each Rust dependency became:
 
-Steps on a real Windows 10/11 x64 machine:
+| Rust on Windows | C |
+|---|---|
+| ureq + native-tls (SChannel) | `http_client.c` (resolve, connect, timeouts, redirects, error wording) over `curl_windows.c`, a small libcurl subset (HTTP/1.1 framing) on `stream_windows.c` = SChannel. Not WinHTTP: the client already does the connection itself and needs ureq's exact failures, which WinHTTP hides. Gap: no proxy. Rust's ureq takes one from `ALL_PROXY`/`HTTPS_PROXY`/`HTTP_PROXY` (on Linux the C client hands those requests to libcurl); on Windows the C client ignores them and connects directly |
+| tungstenite + rustls (native roots) | `websocket_module.c` on Winsock and the same SChannel stream; the trust store is the Windows one in both |
+| keyring 3.6.3 windows-native | `keychain_windows.c`: Credential Manager generic credentials, target `<account>.<service>`, UTF-16LE blob; entries written by the Rust host are read and the other way round |
+| updater (`tasklist`, `Expand-Archive`, `pam-desktop-update.exe`, rename retries) | `updater.c` with the same commands through `process.c` (CreateProcessW, Rust's argument quoting, hidden windows) |
+| flate2 / tar | `tar_gz.c` with zlib 1.3.1's inflate vendored (`vendor/zlib`, `Z_SOLO`) |
+| `std::process`, `std::fs`, `io::Error` | `process.c`, `util.c` (UTF-8 paths through the wide API; errors as `<FormatMessageW text> (os error N)`, like Rust) |
 
-1. Install MSYS2, open the *MINGW64* shell, `pacman -S --needed mingw-w64-x86_64-gcc make`.
-2. `cd host && make windows WINDOWS_CC=gcc WINDOWS_AR=ar` (or cross-build on Linux with `make windows` and copy `host/build-windows/*.exe`).
-3. Run each `build-windows\*_test.exe` from `cmd.exe`; each ends with a `N tests, M checks, F failures` line. A failure prints the file, the line and the check.
-4. Report the Windows build number (`ver`) with the summary lines.
+Cross build and tests (Linux, throwaway container with mingw-w64, make, wine, xvfb-run):
+
+```sh
+docker run --rm --network none --cpus=4 --memory=4g -v "$PWD:/src:ro" IMAGE sh /src/tests/windows-build.sh
+```
+
+Under Wine 10 (Alpine container): `json_test` 45, `windows_test` 235 (Credential Manager and child processes included), `core_adapter_test` 68, `host_test` 110, `net_test` 174 checks, 0 failures (HTTP client over real sockets, redirects, uploads, timeouts, cancel, the updates module and WebSockets against local servers). `recorder.exe` replays the inputs of the pure commands of `compare.py` (json, floats, wiremap, versions, feed, apply-options, authorize, release-tag, affirmative): 36 039 / 36 039 lines identical to the Linux recorder, which equals Rust's. TLS against a real server, `apply-update` end to end and the bundle launcher were not exercised under Wine.
+
+On a real Windows 10/11 x64 machine, copy `host/build-windows/` and run from `cmd.exe`:
+
+1. `json_test.exe`, `windows_test.exe`, `core_adapter_test.exe`, `host_test.exe`, `net_test.exe`: each ends with `N tests, M checks, 0 failures` (the counts above). A failure prints the file, line and check.
+2. `pam-desktop-host.exe --version` prints `pam-desktop 2.3.1` in the console it was started from.
+3. Report `ver` and the five summary lines.
+
+Building on Windows itself: MSYS2 *UCRT64* shell, `pacman -S --needed mingw-w64-ucrt-x86_64-gcc make`, then `make windows WINDOWS_CC=gcc WINDOWS_AR=ar`.
+
+The `pam-desktop.exe` executable, with the core and the Win32 backend, is linked by `make windows` at the repository root (release flags: `-O3`, LTO, stripped).

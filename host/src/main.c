@@ -11,6 +11,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
+#include <fcntl.h>
+#include <io.h>
 #include <stdlib.h>
 
 /* The arguments as UTF-8 (std::env::args on Windows reads the UTF-16
@@ -42,6 +44,9 @@ int main(int argc, char **argv) {
 #endif
 #ifdef _WIN32
     argv = utf8_arguments(&argc, argv);
+    /* Rust writes "\n" as is: no text-mode CRLF translation. */
+    _setmode(_fileno(stdout), _O_BINARY);
+    _setmode(_fileno(stderr), _O_BINARY);
 #endif
     return pam_host_main(argc, argv);
 }
