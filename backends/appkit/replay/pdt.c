@@ -889,6 +889,10 @@ static bool paint(PdtReader *r, pam_desktop_paint *p)
 
 static bool get_point(PdtReader *r, void *out) { return pdt_point(r, out); }
 
+/* Called through Getter: a cast of pdt_u64 is undefined behaviour
+   (-fsanitize=function). */
+static bool get_u64(PdtReader *r, void *out) { return pdt_u64(r, out); }
+
 static bool draw_command(PdtReader *r, void *out)
 {
     pam_desktop_draw_command *c = out;
@@ -1094,7 +1098,7 @@ bool pdt_window_command(PdtReader *r, pam_desktop_window_command *c)
 
 bool pdt_ids(PdtReader *r, const pam_desktop_node_id **out, size_t *count)
 {
-    return list(r, sizeof(pam_desktop_node_id), (Getter)pdt_u64, (const void **)out, count);
+    return list(r, sizeof(pam_desktop_node_id), get_u64, (const void **)out, count);
 }
 
 bool pdt_option_str(PdtReader *r, bool *has, pam_desktop_str *out)
