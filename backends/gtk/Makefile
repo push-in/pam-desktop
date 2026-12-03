@@ -112,8 +112,10 @@ replay: $(BUILD)/pam-desktop-gtk-replay
 
 # Own D-Bus + own X: the tests must never touch the desktop's session bus
 # (on 2026-12-02 they ran out the bus's 1024 fds and took the GNOME session down twice).
+# SAN=1: LeakSanitizer ignores fontconfig's and Xlib's process-lifetime caches.
+TEST_ENV = $(if $(filter 1,$(SAN)),LSAN_OPTIONS=suppressions=$(abspath tests/lsan.supp):print_suppressions=0)
 test: $(BUILD)/pam-desktop-gtk-tests
-	env -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS dbus-run-session -- xvfb-run -a $(BUILD)/pam-desktop-gtk-tests
+	env -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS $(TEST_ENV) dbus-run-session -- xvfb-run -a $(BUILD)/pam-desktop-gtk-tests
 
 clean:
 	rm -rf $(BUILD)
