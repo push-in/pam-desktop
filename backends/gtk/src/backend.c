@@ -2,6 +2,7 @@
    crates/pam-desktop-gtk/src/backend.rs. */
 #include "gtk_backend.h"
 #include "../include/pam_desktop_gtk.h"
+#include "pd_trace.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -2797,7 +2798,38 @@ typedef struct {
     PgtkBackend *backend;
     pam_desktop_runtime *runtime;
     bool failed;
+    pd_tracing_backend tracing; /* PAM_DESKTOP_TRACE: wraps the backend */
+    GApplication *application;
 } Run;
+
+/* PAM_DESKTOP_TRACE_CAPTURE (trace.rs schedule_capture): renders the main
+   window PAM_DESKTOP_TRACE_CAPTURE_AFTER ms (3000) after the start, marks
+   the trace (`< capture`) and quits. */
+static void capture_now(gpointer data)
+{
+    Run *run = data;
+    const char *png = g_getenv("PAM_DESKTOP_TRACE_CAPTURE");
+    char *error = NULL;
+    if (!pam_desktop_gtk_capture_window(run->backend, PAM_DESKTOP_MAIN_WINDOW, png, &error)) {
+        fprintf(stderr, "pam-desktop: capture failed: %s\n", error ? error : "");
+        g_free(error);
+    }
+    pd_trace_capture_marker();
+    g_application_quit(run->application);
+}
+
+static void schedule_capture(Run *run)
+{
+    const char *png = g_getenv("PAM_DESKTOP_TRACE_CAPTURE");
+    if (!png || !*png)
+        return;
+    const char *after = g_getenv("PAM_DESKTOP_TRACE_CAPTURE_AFTER");
+    char *end = NULL;
+    unsigned long ms = after ? strtoul(after, &end, 10) : 3000;
+    if (!after || end == after || *end)
+        ms = 3000;
+    pgtk_timeout_once_full((guint)ms, capture_now, run, NULL);
+}
 
 static gboolean pump_once(gpointer data)
 {
@@ -2845,9 +2877,23 @@ static void application_activate(GApplication *application, gpointer data)
     pgtk_prepare_display();
     run->events = pam_desktop_event_queue_new();
     run->backend = pam_desktop_gtk_backend_new(GTK_APPLICATION(application), run->events);
+    pam_desktop_backend backend = pam_desktop_gtk_backend(run->backend);
+    /* PAM_DESKTOP_TRACE: a `.pdt` trace of this run (docs/trace-format.md). */
+    const char *trace = g_getenv("PAM_DESKTOP_TRACE");
+    bool traced = trace && *trace;
+    if (traced) {
+        if (!pd_trace_record_to(trace, config)) {
+            run->failed = true;
+            g_application_quit(application);
+            return;
+        }
+        run->tracing.inner = backend;
+        backend = pd_tracing_backend_make(&run->tracing);
+    }
     char error[512] = {0};
-    run->runtime = pam_desktop_runtime_start(pam_desktop_gtk_backend(run->backend), run->events, config, wake_pump,
-                                             NULL, error, sizeof error);
+    run->runtime = pam_desktop_runtime_start(backend, run->events, config, wake_pump, NULL, error, sizeof error);
+    if (run->runtime && traced)
+        schedule_capture(run);
     if (run->runtime) {
         pam_desktop_pump();
     } else {
@@ -2875,13 +2921,14 @@ int pam_desktop_gtk_run(const char *application_id, pam_desktop_runtime_config *
         g_object_unref(application);
         return 0;
     }
-    Run run = {config, NULL, NULL, NULL, false};
+    Run run = {.config = config, .application = G_APPLICATION(application)};
     g_signal_connect(application, "open", G_CALLBACK(application_open), &run);
     g_signal_connect(application, "activate", G_CALLBACK(application_activate), &run);
     char *arguments[1] = {NULL};
     int status = g_application_run(G_APPLICATION(application), 0, arguments);
     if (run.runtime)
         pam_desktop_runtime_free(run.runtime);
+    pd_trace_finish();
     pam_desktop_gtk_backend_free(run.backend);
     if (run.events)
         pam_desktop_event_queue_free(run.events);

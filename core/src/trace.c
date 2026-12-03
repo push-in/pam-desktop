@@ -7,9 +7,11 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 #include "pd_trace_hooks.h"
+#include "pd_runtime.h"
 
 /* ---- clock ------------------------------------------------------------------------------ */
 
@@ -923,4 +925,37 @@ pd_inbound *pd_trace_take_inbox(pd_inbound *real) {
     fwrite(lines.ptr, 1, lines.len, s->out);
     pd_string_free(&lines);
     return head;
+}
+
+bool pd_trace_record_to(const char *path, const struct pam_desktop_runtime_config *config) {
+    FILE *out = fopen(path, "wb");
+    if (!out) {
+        fprintf(stderr, "pam-desktop: cannot write the trace %s\n", path);
+        return false;
+    }
+    setvbuf(out, NULL, _IOFBF, 1 << 20); /* BufWriter::with_capacity(1 << 20) */
+    pd_trace_header header;
+    pd_trace_header_init(&header);
+    pd_window_config_free(&header.window);
+    header.window = config->window;
+    header.window.title = pd_str_dup(config->window.title.ptr ? config->window.title.ptr : "",
+                                     config->window.title.len);
+    header.platform.len = 0;
+    pd_string_push(&header.platform, config->platform, strlen(config->platform));
+    header.development = config->development;
+#define COPY(field, value)                                                                                         \
+    do {                                                                                                           \
+        header.field.len = 0;                                                                                      \
+        const char *v = (value);                                                                                   \
+        if (v) pd_string_push(&header.field, v, strlen(v));                                                        \
+    } while (0)
+    COPY(app_version, config->app_version);
+    COPY(build_number, config->build_number);
+    header.has_launch_url = config->launch_url != NULL;
+    COPY(launch_url, config->launch_url);
+    COPY(assets, config->directories.assets);
+#undef COPY
+    pd_trace_start_recording(out, true, &header);
+    pd_trace_header_free(&header);
+    return true;
 }

@@ -169,6 +169,12 @@ void pd_trace_start_recording(FILE *out, bool owns, const pd_trace_header *heade
 /* Starts driving `script` (taken). */
 void pd_trace_start_driving(FILE *out, bool owns, const pd_trace_header *header, pd_trace_script *script);
 void pd_trace_finish(void);
+struct pam_desktop_runtime_config;
+/* `Header::of(config)` and start_recording into a new file at `path`
+ * (buffered, closed by pd_trace_finish): what PAM_DESKTOP_TRACE does in a
+ * backend's run. False, with a message on stderr, when the file cannot be
+ * created. */
+bool pd_trace_record_to(const char *path, const struct pam_desktop_runtime_config *config);
 
 bool pd_trace_active(void);
 bool pd_trace_driving(void);
