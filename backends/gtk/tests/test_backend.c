@@ -356,7 +356,13 @@ void test_text_tracked_labels_fit_their_measured_width(void)
     g_object_unref(layout);
     g_object_unref(widget);
 
-    GtkApplication *app = gtk_application_new("com.pamdesktop.gtk-window-state-test", G_APPLICATION_FLAGS_NONE);
+    /* A fresh id when PGTK_TEST_REPEAT runs this again: GTK keeps the last
+       application exported until its main loop runs. */
+    static int runs;
+    char *id = runs++ ? g_strdup_printf("com.pamdesktop.gtk-window-state-test.r%d", runs)
+                      : g_strdup("com.pamdesktop.gtk-window-state-test");
+    GtkApplication *app = gtk_application_new(id, G_APPLICATION_FLAGS_NONE);
+    g_free(id);
     GError *error = NULL;
     CHECK_MSG(g_application_register(G_APPLICATION(app), NULL, &error), "register isolated test application: %s",
               error ? error->message : "");

@@ -71,8 +71,12 @@ $(BUILD)/core/libpam_desktop_core.a: $(CORE_OBJECTS)
 	rm -f $@
 	ar rcs $@ $^
 
+# _DEFAULT_SOURCE: the engine's font_metrics.c calls realpath() under
+# _POSIX_C_SOURCE alone, where glibc does not declare it (an implicit int
+# that truncates the pointer; an error with GCC 14).
 $(ENGINE_LIB): $(wildcard $(ENGINE_DIR)/src/*.c $(ENGINE_DIR)/src/*.h $(ENGINE_DIR)/include/*.h)
 	$(MAKE) -C $(ENGINE_DIR) PROFILE=desktop BUILD=$(abspath $(BUILD))/engine SANITIZE="$(ENGINE_SANITIZE)" \
+		CFLAGS="-g -D_DEFAULT_SOURCE" \
 		$(abspath $(ENGINE_LIB))
 
 $(BUILD)/libpam_desktop_gtk.a: $(OBJECTS)

@@ -69,16 +69,22 @@ static int run(const Test *test, const char *filter, int *passed, int *total)
 int main(int argc, char **argv)
 {
     const char *filter = argc > 1 ? argv[1] : NULL;
+    /* PGTK_TEST_REPEAT=n runs every test n times: a leak of ours grows with
+       n, GTK's and fontconfig's one-time caches do not. */
+    const char *repeat_text = getenv("PGTK_TEST_REPEAT");
+    int repeat = repeat_text && atoi(repeat_text) > 0 ? atoi(repeat_text) : 1;
     int passed = 0, total = 0;
-    for (size_t i = 0; i < sizeof PLAIN / sizeof *PLAIN; i++)
-        run(&PLAIN[i], filter, &passed, &total);
+    for (int r = 0; r < repeat; r++)
+        for (size_t i = 0; i < sizeof PLAIN / sizeof *PLAIN; i++)
+            run(&PLAIN[i], filter, &passed, &total);
     bool needs_gtk = false;
     for (size_t i = 0; WITH_GTK[i].name; i++)
         needs_gtk |= !filter || strstr(WITH_GTK[i].name, filter);
     if (needs_gtk) {
         gtk_init();
-        for (size_t i = 0; WITH_GTK[i].name; i++)
-            run(&WITH_GTK[i], filter, &passed, &total);
+        for (int r = 0; r < repeat; r++)
+            for (size_t i = 0; WITH_GTK[i].name; i++)
+                run(&WITH_GTK[i], filter, &passed, &total);
     }
     printf("test result: %s. %d passed; %d failed\n", passed == total ? "ok" : "FAILED", passed,
            total - passed);
