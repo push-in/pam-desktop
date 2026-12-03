@@ -7748,5 +7748,6 @@ require __DIR__.'/secure_storage_failures.php';
 require __DIR__.'/grid_tracks.php';
 require __DIR__.'/terminal_element.php';
 require __DIR__.'/template_gaps.php';
+require __DIR__.'/tooling.php';
 
 echo "Pam Desktop PHP SDK tests passed.\n";

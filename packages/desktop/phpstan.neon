@@ -61,6 +61,16 @@ parameters:
         - src/System/ToastType.php
         - src/System/ToastPosition.php
         - src/Plugin/MovedToPlugin.php
+        # The tooling of `pam-desktop` (init, build, update-key, publish-update).
+        - src/Tooling/Application.php
+        - src/Tooling/Cli.php
+        - src/Tooling/Manifest.php
+        - src/Tooling/Scaffold.php
+        - src/Tooling/Build
+        - src/Tooling/Json
+        - src/Tooling/Support
+        - src/Tooling/Updates
+        - src/Tooling/Windows
     tmpDir: ../../target/phpstan
     parallel:
         maximumNumberOfProcesses: 3
