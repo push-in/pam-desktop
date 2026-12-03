@@ -3,15 +3,11 @@
  * the Rust code does when the platform feature is missing (no control, no
  * player, no dialog): the core sees "unsupported", never a crash.
  *
- *   share.rs        DataTransferManager            -> false
  *   printing.rs     XPS print dialog               -> FAILED "not ported"
  */
 #include "w32.h"
 
-/* ---- share.rs, printing.rs ----------------------------------------- */
-
-bool share_share(w32_app *app, window_id window, const pam_desktop_share_request *request) { return false; }
-void share_shutdown(void) {}
+/* ---- printing.rs ----------------------------------------- */
 
 void printing_print(HWND parent, const pam_desktop_print_document *document, pam_desktop_print_done done,
                     void *context)
