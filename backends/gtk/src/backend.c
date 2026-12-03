@@ -121,9 +121,10 @@ struct PgtkBackend {
     PangoLayout *measure_layout;
     FrameState *frame;
     GHashTable *textures; /* image key -> GdkTexture* */
+    /* The pending wake and its source; both cleared as it fires, before the
+       core runs (which may schedule the next wake from inside it). */
     guint wake_source;
-    /* Set when the pending wake already ran (its source id is then stale). */
-    bool *wake_fired;
+    struct Wake *wake_pending;
     PgtkShell *shell;
     PgtkSystemWatch *system;
     bool forced_appearance;
@@ -219,7 +220,6 @@ PgtkBackend *pam_desktop_gtk_backend_new(GtkApplication *application, pam_deskto
     self->frame = g_new0(FrameState, 1);
     self->frame->refs = 1;
     self->textures = g_hash_table_new_full(key_hash, key_equal, g_free, g_object_unref);
-    self->wake_fired = g_new0(bool, 1);
     self->shell = pgtk_shell_new(application, events);
     self->system = pgtk_system_watch_new(events);
     return self;
@@ -246,10 +246,8 @@ void pam_desktop_gtk_backend_free(PgtkBackend *self)
     g_clear_object(&self->measure_layout);
     frame_unref(self->frame);
     g_hash_table_unref(self->textures);
-    if (self->wake_source && !*self->wake_fired)
+    if (self->wake_pending)
         g_source_remove(self->wake_source);
-    else
-        g_free(self->wake_fired);
     pgtk_shell_free(self->shell);
     pgtk_system_watch_free(self->system);
     g_clear_object(&self->last_press.device);
@@ -2193,46 +2191,44 @@ static void begin_window_drag(void *data, pam_desktop_window_id window)
                                 self->last_press.x, self->last_press.y, self->last_press.time);
 }
 
-typedef struct {
+typedef struct Wake {
     PgtkBackend *self;
-    bool *fired;
 } Wake;
+
+/* Forgets `wake` as the pending one: it fired or its source is going. */
+static void wake_settle(Wake *wake)
+{
+    if (wake->self->wake_pending == wake) {
+        wake->self->wake_pending = NULL;
+        wake->self->wake_source = 0;
+    }
+}
 
 static void wake(gpointer data)
 {
     Wake *wake = data;
-    *wake->fired = true;
+    /* Settled first: the push may run the core, which may schedule again. */
+    wake_settle(wake);
     pam_desktop_backend_event event = {.kind = PAM_DESKTOP_EVENT_WAKE};
     pam_desktop_event_queue_push(wake->self->events, &event);
 }
 
 static void wake_free(gpointer data)
 {
-    Wake *wake = data;
-    /* The flag belongs to the backend while its source is pending; a
-       replaced or fired source leaves it to the next one. */
-    if (wake->self->wake_fired != wake->fired)
-        g_free(wake->fired);
-    g_free(wake);
+    wake_settle(data);
+    g_free(data);
 }
 
 static void schedule_wake(void *data, uint32_t delay_ms)
 {
     PgtkBackend *self = data;
-    if (self->wake_source) {
-        /* Removing a source that already ran is an error in GLib. */
-        bool *previous = self->wake_fired;
-        self->wake_fired = g_new0(bool, 1);
-        if (!*previous)
-            g_source_remove(self->wake_source);
-        else
-            g_free(previous);
-        self->wake_source = 0;
-    }
-    *self->wake_fired = false;
+    /* Only a source that has not run yet is removed (an error in GLib
+       otherwise); its wake_free settles it. */
+    if (self->wake_pending)
+        g_source_remove(self->wake_source);
     Wake *pending = g_new0(Wake, 1);
     pending->self = self;
-    pending->fired = self->wake_fired;
+    self->wake_pending = pending;
     self->wake_source = pgtk_timeout_once_full(delay_ms, wake, pending, wake_free);
 }
 
