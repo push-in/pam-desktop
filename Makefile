@@ -4,6 +4,7 @@
 #
 #   make                  build/pam-desktop: release flags (-O3, LTO, stripped)
 #   make DEBUG=1          build-debug/pam-desktop (-O1 -g, no LTO, symbols kept)
+#   make windows          build/pam-desktop.exe (mingw-w64 cross build, same flags)
 #   make test             unit tests of the core, host, ssh module and pixels
 #   make asan             the same under ASan + UBSan + LSan
 #   make corpus           the C trace driver on the trace corpus (CORPUS=dir)
@@ -58,6 +59,22 @@ $(BUILD)/pam-desktop: FORCE
 		BACKEND_MAKEFLAGS="$(RELEASE_FLAG)" app
 	cp $(ABS_BUILD)/host/pam-desktop $@
 
+# pam-desktop.exe for Windows x86_64, cross-built with mingw-w64 (Linux, or
+# MSYS2's MINGW64 shell with WINDOWS_PREFIX=). Same release flags; GCC's
+# LTO needs the gcc-ar wrapper for the archives. arm64: llvm-mingw,
+# WINDOWS_PREFIX=aarch64-w64-mingw32- WINDOWS_COMPILER=clang (thin LTO).
+WINDOWS_PREFIX ?= x86_64-w64-mingw32-
+WINDOWS_COMPILER ?= gcc
+WINDOWS_LTO = $(if $(filter clang,$(WINDOWS_COMPILER)),-flto=thin,-flto=auto -ffat-lto-objects)
+WINDOWS_AR = $(WINDOWS_PREFIX)$(if $(filter clang,$(WINDOWS_COMPILER)),llvm-ar,gcc-ar)
+WINDOWS_OPTFLAGS = $(if $(filter 1,$(DEBUG)),-O1 -g,-O3 $(WINDOWS_LTO))
+windows:
+	@mkdir -p $(BUILD)
+	$(SUBMAKE) -C host WINDOWS_BUILD=$(ABS_BUILD)/windows WINDOWS_CC=$(WINDOWS_PREFIX)$(WINDOWS_COMPILER) \
+		WINDOWS_AR=$(WINDOWS_AR) WINDOWS_OPT="$(WINDOWS_OPTFLAGS)" \
+		WINDOWS_LDFLAGS="-mwindows $(WINDOWS_OPTFLAGS) $(if $(filter 1,$(DEBUG)),,-s)" windows-app
+	cp $(ABS_BUILD)/windows/pam-desktop.exe $(BUILD)/pam-desktop.exe
+
 test:
 	$(SUBMAKE) -C core BUILD=$(ABS_BUILD)/test/core test
 	$(SUBMAKE) -C host BUILD=$(ABS_BUILD)/test/host test
@@ -92,4 +109,4 @@ clean:
 	rm -rf build build-debug
 
 FORCE:
-.PHONY: all test asan corpus package check-engine clean FORCE
+.PHONY: all windows test asan corpus package check-engine clean FORCE
