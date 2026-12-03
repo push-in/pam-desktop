@@ -73,7 +73,7 @@ directory and follow the instructions of that commit.
 `build/pam-desktop` (`-O3`, LTO, stripped) against the 2.3.1 release binary,
 same machine, under Xvfb with a private D-Bus and no portal, each run in a
 fresh state directory and a 3 GB memory cgroup, C and Rust alternating, after
-one warm-up run of each. Medians of 7 runs (vscode: 15).
+one warm-up run of each. Medians of 7 runs (vscode and terminal: 15).
 
 - *first frame*: exec to the first mapped top-level window wider than 200 px
   (polled every 2 ms through Xlib).
@@ -86,21 +86,33 @@ one warm-up run of each. Medians of 7 runs (vscode: 15).
 
 | App | First frame ms | Content ms | Idle RSS MB | Idle RSS +PHP MB | CPU host s | CPU +PHP s |
 | --- | --- | --- | --- | --- | --- | --- |
-| slack | **498** / 569 | **558** / 621 | **224** / 230 | **285** / 289 | **0.98** / 1.15 | **1.20** / 1.38 |
-| spotify | **431** / 498 | **483** / 550 | **227** / 233 | **283** / 289 | **0.92** / 1.11 | **1.10** / 1.28 |
-| trello | **416** / 532 | **469** / 590 | **228** / 234 | **284** / 290 | **0.75** / 0.86 | **0.96** / 1.09 |
-| vscode | **572** / 588 | 699 / **691** | **231** / 239 | **293** / 301 | 0.97 / 0.97 | **1.31** / 1.29 (mean **1.34** / 1.37) |
-| terminal | **212** / 215 | **449** / 468 | **204** / 208 | **254** / 259 | **0.28** / 0.30 | **0.39** / 0.41 |
-| counter | **207** / 225 | **414** / 426 | **194** / 197 | **245** / 248 | **0.21** / 0.23 | **0.32** / 0.33 |
+| slack | **445** / 539 | **498** / 596 | **224** / 230 | **284** / 291 | **0.93** / 1.13 | **1.16** / 1.35 |
+| spotify | **399** / 484 | **451** / 537 | **228** / 230 | **284** / 286 | **0.94** / 1.10 | **1.11** / 1.26 |
+| trello | **371** / 438 | **442** / 490 | **227** / 234 | **283** / 290 | **0.74** / 0.79 | **0.94** / 0.96 |
+| vscode | **515** / 593 | **641** / 696 | **226** / 234 | **294** / 302 | **0.95** / 1.03 | **1.30** / 1.39 |
+| terminal | **175** / 206 | **428** / 451 | **204** / 208 | **255** / 259 | **0.27** / 0.28 | **0.378** / 0.385 |
+| counter | **216** / 254 | **451** / 457 | **194** / 198 | **245** / 250 | **0.22** / 0.28 | **0.34** / 0.40 |
 
-C / Rust; bold is the lower. Two cells do not favour C, both within noise:
-vscode's content (one 50 ms poll step in 15 runs' medians; first frame,
-which is not quantized, favours C) and vscode's CPU with the worker (the PHP
-worker's own time varies by ±0.2 s between runs; the host's share is equal
-at the median and lower on average). Under callgrind the same vscode script
-costs the C host 8.40 G instructions against 8.62 G for Rust, with C's run
-paying for the cold Mesa shader cache (0.85 G in llvmpipe); the host's own
-code is 0.17 G against 0.34 G.
+C / Rust; bold is the lower. The terminal's CPU depends on the SSH server
+container as well: one 15-run series taken while the machine was shared
+had a slow mode (+50 ms, +0.08 s) in about half of the C runs and a quarter
+of the Rust ones; 20 runs of each start mode on a quiet machine, and the
+series above, have none.
+
+What moved vscode, whose content and CPU had tied: the host started PHP only
+once the window existed, and PHP (interpreter, extensions, framework) takes
+about as long to start as the toolkit takes to open the window. The worker
+now starts before the toolkit and receives the window's boot environment over
+the channel (`PAM_BOOT_DEFERRED`, message 0x07). And GTK set `LC_NUMERIC`
+from the environment, so under pt_BR the C host sent
+`{"width":1,40,...}` to PHP; numbers are formatted as Rust does again. On the
+bridge itself there was little to cut: before the vscode content the worker
+writes three times (the first tree and its calls, 188 KB in one write; a
+69-byte call; a 54 KB patch once the explorer list reports its layout) and
+the host sends a few small events. PHP's boot is class loading (184 classes
+from the OPcache file cache, which the host already enables), and the 360 ms
+between the first tree and that layout event are the host's, mostly
+Fontconfig font sorting for 61 font descriptions (82 for Rust).
 
 | Artifact | C | Rust 2.3.1 |
 | --- | --- | --- |
