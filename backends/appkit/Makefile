@@ -22,7 +22,7 @@ else
 OUT ?= build
 ARCHS ?= -arch arm64 -arch x86_64
 SANFLAGS =
-OPT ?= -O2 -g
+OPT ?= -O3 -g
 endif
 
 # -ffp-contract=off: no FMA contraction, every float operation rounds like
@@ -74,6 +74,21 @@ $(OUT)/libnoscreen.dylib: replay/noscreen.m
 $(OUT)/libpam_desktop_appkit.a: $(OBJ)
 	rm -f $@
 	$(LIBTOOL) -static -o $@ $^  # ar cannot write a universal archive
+
+# The library the pam-desktop executable links (host/Makefile, BACKEND=appkit):
+# the backend without core_shim.c and pixels.c, which the real core
+# provides, and with pam_desktop_font_families over the shared engine. The
+# executable is built per architecture (ARCHS="-arch arm64" or x86_64).
+ENGINE_INCLUDE ?= ../../engine/include
+APP_OBJ = $(patsubst src/%.m,$(OUT)/src/%.o,$(OBJC_SRC)) $(OUT)/src/values.o $(OUT)/shim/engine_families.o
+
+$(OUT)/shim/engine_families.o: shim/engine_families.c include/backend_assumed.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_ALL) -I$(ENGINE_INCLUDE) -c $< -o $@
+
+$(OUT)/libpam_desktop_appkit_app.a: $(APP_OBJ)
+	rm -f $@
+	$(LIBTOOL) -static -o $@ $^
 
 $(OUT)/appkit_tests: tests/appkit_tests.m $(REPLAY_CORE) $(OUT)/libpam_desktop_appkit.a
 	$(CC) $(OBJCFLAGS_ALL) -Ireplay $^ -o $@ $(LDFLAGS_ALL)

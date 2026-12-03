@@ -234,7 +234,21 @@ EXE ?=
 BACKEND_MAKEFLAGS ?=
 CORE_MAKEFLAGS ?=
 GTK_PACKAGES = gtk4 gtk4-x11 xcb pangoft2 fontconfig harfbuzz gstreamer-1.0 gstreamer-video-1.0 gio-unix-2.0
-APP_LIBS = $(if $(filter gtk,$(BACKEND)),$(shell pkg-config --libs $(GTK_PACKAGES)),)
+APPKIT_FRAMEWORKS = -framework AppKit -framework QuartzCore -framework CoreText -framework CoreImage \
+	-framework Metal -framework AVFoundation -framework AVKit -framework CoreMedia -framework WebKit \
+	-framework UserNotifications -framework UniformTypeIdentifiers -framework ImageIO
+APP_LIBS = $(if $(filter gtk,$(BACKEND)),$(shell pkg-config --libs $(GTK_PACKAGES)),) \
+	$(if $(filter appkit,$(BACKEND)),$(APPKIT_FRAMEWORKS) -fobjc-arc -mmacosx-version-min=12.0,)
+# Apple's linker revisits archives by itself and has no --start-group.
+ifeq ($(shell uname -s),Darwin)
+GROUP_START =
+GROUP_END =
+BACKEND_LIB = $(BACKEND_BUILD)/libpam_desktop_appkit_app.a
+BACKEND_MAKEFLAGS += OUT=$(BACKEND_BUILD) ARCHS="-arch $(shell uname -m)"
+else
+GROUP_START = -Wl,--start-group
+GROUP_END = -Wl,--end-group
+endif
 
 $(BACKEND_LIB): FORCE
 	$(MAKE) -C $(BACKEND_DIR) BUILD=$(BACKEND_BUILD) OUT=$(BACKEND_BUILD) CORE_DIR=$(abspath $(CORE_DIR)) \
@@ -252,8 +266,8 @@ APP_OBJECTS = $(CORE_BUILD)/host/backend_link.o $(CORE_BUILD)/host/core_adapter.
 	$(CORE_BUILD)/host/ssh_core_adapter.o $(SSH_OBJECTS)
 
 $(BUILD)/pam-desktop$(EXE): src/main.c APP_CORE_LIBS $(BACKEND_LIB) $(APP_OBJECTS) $(LIBRARY) $(SSH_VENDOR)
-	$(CC) $(CFLAGS_ALL) src/main.c $(APP_OBJECTS) -Wl,--start-group $(LIBRARY) $(BACKEND_LIB) $(CORE_LIBS) \
-		$(SSH_VENDOR) -Wl,--end-group -o $@ $(LDFLAGS_ALL) $(APP_LIBS) $(LDLIBS)
+	$(CC) $(CFLAGS_ALL) src/main.c $(APP_OBJECTS) $(GROUP_START) $(LIBRARY) $(BACKEND_LIB) $(CORE_LIBS) \
+		$(SSH_VENDOR) $(GROUP_END) -o $@ $(LDFLAGS_ALL) $(APP_LIBS) $(LDLIBS)
 
 app: $(BUILD)/pam-desktop$(EXE)
 
