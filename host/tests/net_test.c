@@ -578,7 +578,15 @@ static void checks_and_downloads_a_bounded_signed_loopback_release(void) {
     release.published_at = pam_strdup("2026-12-01T00:00:00Z");
     release.artifact_count = 1;
     release.artifacts = pam_xcalloc(1, sizeof *release.artifacts);
-    release.artifacts[0] = (pam_artifact){1, pam_strdup(
+    release.artifacts[0] = (pam_artifact){
+#if defined(_WIN32)
+                                          2, /* the platform this host runs on */
+#elif defined(__APPLE__)
+                                          3,
+#else
+                                          1,
+#endif
+                                          pam_strdup(
 #if defined(__aarch64__)
                                                  "aarch64"
 #else

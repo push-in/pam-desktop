@@ -220,8 +220,10 @@ static void large_values_are_encrypted_on_disk_under_a_keychain_key(void) {
     long at = fake_find(f.store, account);
     CHECK(at >= 0 && pam_starts_with(f.store->secrets[at], "k:"));
     char *entry = at >= 0 ? pam_strdup(f.store->secrets[at]) : pam_strdup("");
+#ifndef _WIN32 /* owner-only, as Rust's #[cfg(unix)] check */
     struct stat status;
     CHECK(stat(file, &status) == 0 && (status.st_mode & 0777) == 0600);
+#endif
     CHECK(set_ok(&f, "blob", large));
     at = fake_find(f.store, account);
     CHECK(at >= 0 && strcmp(f.store->secrets[at], entry));
@@ -473,6 +475,53 @@ static void rejects_unsafe_relative_paths(void) {
     }
 }
 
+#ifdef __APPLE__
+/* keyring 3.6.3 (apple-native) items: generic passwords of the user's
+ * default keychain, service = application id, account, UTF-8 data; what
+ * `security` (and so the Rust host) writes is read back and the other way
+ * round. Opt-in (PAM_TEST_KEYCHAIN=1): it writes to the default keychain. */
+static char *security_read(const char *account) {
+    char *command = pam_format("/usr/bin/security find-generic-password -s pam-s7-test.example -a %s -w 2>/dev/null",
+                               account);
+    FILE *pipe = popen(command, "r");
+    free(command);
+    if (!pipe) return NULL;
+    char line[256] = {0};
+    char *got = fgets(line, sizeof line, pipe);
+    pclose(pipe);
+    if (!got) return NULL;
+    line[strcspn(line, "\n")] = 0;
+    return pam_strdup(line);
+}
+
+static void macos_keychain_items_are_keyrings(void) {
+    if (!getenv("PAM_TEST_KEYCHAIN")) {
+        fprintf(stderr, "  (skipped: set PAM_TEST_KEYCHAIN=1 to use the default keychain)\n");
+        return;
+    }
+    pam_secret_store *store = pam_keychain_new("pam-s7-test.example");
+    char *secret = NULL;
+    size_t length = 0;
+    store->remove(store, "account");
+    store->remove(store, "other");
+    CHECK(store->get(store, "account", &secret, &length) == PAM_SECRET_NOT_FOUND);
+    CHECK(store->set(store, "account", "first", 5) == PAM_SECRET_OK);
+    CHECK(store->set(store, "account", "second value", 12) == PAM_SECRET_OK); /* modified in place */
+    char *read = security_read("account");
+    CHECK_STR(read, "second value");
+    free(read);
+    CHECK(system("/usr/bin/security add-generic-password -U -s pam-s7-test.example -a other -w 'from rust'") == 0);
+    CHECK(store->get(store, "other", &secret, &length) == PAM_SECRET_OK);
+    CHECK_STR(secret, "from rust");
+    free(secret);
+    CHECK(store->remove(store, "other") == PAM_SECRET_OK);
+    CHECK(store->remove(store, "account") == PAM_SECRET_OK);
+    CHECK(store->remove(store, "account") == PAM_SECRET_OK);
+    CHECK(store->get(store, "account", &secret, &length) == PAM_SECRET_NOT_FOUND);
+    store->destroy(store);
+}
+#endif
+
 int main(void) {
     RUN(small_values_live_in_the_keychain);
     RUN(large_values_are_encrypted_on_disk_under_a_keychain_key);
@@ -492,5 +541,8 @@ int main(void) {
     RUN(application_ids_are_reverse_dns);
     RUN(development_paths_stay_inside_the_project);
     RUN(rejects_unsafe_relative_paths);
+#ifdef __APPLE__
+    RUN(macos_keychain_items_are_keyrings);
+#endif
     TEST_END();
 }
