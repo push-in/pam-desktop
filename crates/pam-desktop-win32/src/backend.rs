@@ -659,7 +659,7 @@ impl Backend for Win32Backend {
 }
 
 /// Process-wide setup that must precede the first window.
-fn prepare_process(application_id: &str) {
+pub(crate) fn prepare_process(application_id: &str) {
     // SAFETY: process and thread initialization calls without preconditions
     // beyond running on the thread that will own the windows.
     unsafe {
