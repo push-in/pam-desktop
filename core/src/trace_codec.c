@@ -154,35 +154,64 @@ void pdt_hex(pdt_writer *w, const uint8_t *bytes, size_t len) {
     out->ptr[out->len] = '\0';
 }
 
+/* Fixed-width lowercase hex and decimal without snprintf: these run for
+ * every number of a trace line. */
+static void hex_fixed(char *out, uint64_t value, int digits) {
+    static const char hex[] = "0123456789abcdef";
+    for (int i = digits - 1; i >= 0; i--) {
+        out[i] = hex[value & 15];
+        value >>= 4;
+    }
+}
+
+static char *decimal_u64(char *end, uint64_t value) {
+    *--end = '\0';
+    do {
+        *--end = (char)('0' + value % 10);
+        value /= 10;
+    } while (value);
+    return end;
+}
+
 void pdt_u64(pdt_writer *w, uint64_t value) {
     char buffer[24];
-    snprintf(buffer, sizeof buffer, "%" PRIu64, value);
-    pdt_atom(w, buffer);
+    pdt_atom(w, decimal_u64(buffer + sizeof buffer, value));
 }
 
 void pdt_i64(pdt_writer *w, int64_t value) {
     char buffer[24];
-    snprintf(buffer, sizeof buffer, "%" PRId64, value);
-    pdt_atom(w, buffer);
+    if (value >= 0) {
+        pdt_atom(w, decimal_u64(buffer + sizeof buffer, (uint64_t)value));
+        return;
+    }
+    char *start = decimal_u64(buffer + sizeof buffer, (uint64_t)0 - (uint64_t)value);
+    *--start = '-';
+    pdt_atom(w, start);
 }
 
 void pdt_bool(pdt_writer *w, bool value) { pdt_atom(w, value ? "1" : "0"); }
 
 void pdt_f32(pdt_writer *w, float value) {
-    char buffer[16];
-    snprintf(buffer, sizeof buffer, "#%08" PRIx32, pd_f32_bits(value));
+    char buffer[10];
+    buffer[0] = '#';
+    hex_fixed(buffer + 1, pd_f32_bits(value), 8);
+    buffer[9] = '\0';
     pdt_atom(w, buffer);
 }
 
 void pdt_f64(pdt_writer *w, double value) {
-    char buffer[24];
-    snprintf(buffer, sizeof buffer, "##%016" PRIx64, pd_f64_bits(value));
+    char buffer[19];
+    buffer[0] = buffer[1] = '#';
+    hex_fixed(buffer + 2, pd_f64_bits(value), 16);
+    buffer[18] = '\0';
     pdt_atom(w, buffer);
 }
 
 void pdt_color(pdt_writer *w, pam_desktop_color color) {
-    char buffer[16];
-    snprintf(buffer, sizeof buffer, "%%%02x%02x%02x%02x", color.r, color.g, color.b, color.a);
+    char buffer[10];
+    buffer[0] = '%';
+    hex_fixed(buffer + 1, ((uint64_t)color.r << 24) | ((uint64_t)color.g << 16) | ((uint64_t)color.b << 8) | color.a, 8);
+    buffer[9] = '\0';
     pdt_atom(w, buffer);
 }
 
