@@ -88,5 +88,6 @@ int main(int argc, char **argv)
     }
     printf("test result: %s. %d passed; %d failed\n", passed == total ? "ok" : "FAILED", passed,
            total - passed);
+    fflush(stdout); /* LeakSanitizer ends the process with _exit */
     return passed == total ? 0 : 1;
 }
