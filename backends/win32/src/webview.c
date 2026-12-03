@@ -647,6 +647,51 @@ static void *handler_new(int kind, node_id id, HWND container)
 /* ---- creation ------------------------------------------------------------------------------------ */
 
 typedef HRESULT(STDAPICALLTYPE *create_environment_fn)(LPCWSTR, LPCWSTR, void *, void *);
+/* EmbeddedBrowserWebView.dll's entry point, what the static loader calls:
+   (check for a running instance, runtime type 0 = installed, user data
+   folder, options, completion handler). */
+typedef HRESULT(STDAPICALLTYPE *create_internal_fn)(BOOL, int, LPCWSTR, void *, void *);
+
+/* The Evergreen runtime's client DLL, found the way Microsoft's static
+   loader (which the Rust backend linked) finds it: the EdgeUpdate client
+   key of the WebView2 runtime, machine-wide (32-bit view) then per user,
+   "location"\"pv"\EBWebView\<arch>\EmbeddedBrowserWebView.dll. NULL
+   when no runtime is installed. */
+static HMODULE load_runtime_client(void)
+{
+    static const WCHAR KEY[] = L"SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+#if defined(_M_ARM64) || defined(__aarch64__)
+    static const WCHAR ARCH[] = L"arm64";
+#elif defined(_WIN64)
+    static const WCHAR ARCH[] = L"x64";
+#else
+    static const WCHAR ARCH[] = L"x86";
+#endif
+    static const struct {
+        HKEY root;
+        DWORD flags;
+    } places[] = {{HKEY_LOCAL_MACHINE, RRF_SUBKEY_WOW6432KEY}, {HKEY_CURRENT_USER, 0}};
+    for (size_t i = 0; i < sizeof places / sizeof *places; i++) {
+        WCHAR version[64], location[MAX_PATH];
+        DWORD version_size = sizeof version, location_size = sizeof location;
+        if (RegGetValueW(places[i].root, KEY, L"pv", RRF_RT_REG_SZ | places[i].flags, NULL, version, &version_size) !=
+                ERROR_SUCCESS ||
+            RegGetValueW(places[i].root, KEY, L"location", RRF_RT_REG_SZ | places[i].flags, NULL, location,
+                         &location_size) != ERROR_SUCCESS ||
+            !version[0] || !wcscmp(version, L"0.0.0.0"))
+            continue;
+        WCHAR path[MAX_PATH * 2];
+        if (_snwprintf(path, sizeof path / sizeof *path, L"%ls\\%ls\\EBWebView\\%ls\\EmbeddedBrowserWebView.dll",
+                       location, version, ARCH) < 0)
+            continue;
+        path[sizeof path / sizeof *path - 1] = 0;
+        HMODULE client = LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+        if (client)
+            return client;
+    }
+    SetLastError(ERROR_FILE_NOT_FOUND);
+    return NULL;
+}
 
 /* Starts creating the shared environment; views in `waiting` continue when
    it completes. `autoplay` lets media play without a user gesture (a
@@ -654,11 +699,21 @@ typedef HRESULT(STDAPICALLTYPE *create_environment_fn)(LPCWSTR, LPCWSTR, void *,
 static void create_environment(w32_app *app, bool autoplay)
 {
     HRESULT started;
-    HMODULE loader = LoadLibraryW(L"WebView2Loader.dll");
+    /* A WebView2Loader.dll next to the executable wins (the parity runs
+       use one); otherwise the runtime is found as the static loader does,
+       so pam-desktop.exe ships alone, as the Rust one did. */
+    HMODULE loader = LoadLibraryExW(L"WebView2Loader.dll", NULL, LOAD_LIBRARY_SEARCH_APPLICATION_DIR);
     create_environment_fn create =
         loader ? (create_environment_fn)(void (*)(void))GetProcAddress(loader, "CreateCoreWebView2EnvironmentWithOptions")
                : NULL;
+    create_internal_fn internal = NULL;
     if (!create) {
+        HMODULE client = load_runtime_client();
+        internal = client ? (create_internal_fn)(void (*)(void))GetProcAddress(
+                                client, "CreateWebViewEnvironmentWithOptionsInternal")
+                          : NULL;
+    }
+    if (!create && !internal) {
         started = HRESULT_FROM_WIN32(GetLastError());
         if (SUCCEEDED(started))
             started = E_FAIL;
@@ -672,7 +727,7 @@ static void create_environment(w32_app *app, bool autoplay)
         settings->language = _wcsdup(L"");
         settings->version = _wcsdup(TARGET_BROWSER_VERSION);
         /* A null browser folder selects the installed Evergreen runtime. */
-        started = create(NULL, folder, settings, done);
+        started = create ? create(NULL, folder, settings, done) : internal(TRUE, 0, folder, settings, done);
         options_release(settings);
         handler_release(done);
         free(folder);

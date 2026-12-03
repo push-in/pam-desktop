@@ -69,7 +69,13 @@ The steps of a run:
 The Rust twin is a pinned reference binary, the `trace_replay` example of
 the removed Rust crate ([Parity](../../docs/parity.md)). It does exactly the
 same, so the two runs compare byte for byte. Keep `WebView2Loader.dll` next
-to it. Then compare the two runs:
+to it (the Rust replay links it dynamically). The C side needs no DLL: when
+none is next to the executable, `webview.c` finds the runtime the way
+Microsoft's static loader does (the EdgeUpdate client key of the WebView2
+runtime, then `EmbeddedBrowserWebView.dll`'s
+`CreateWebViewEnvironmentWithOptionsInternal`), so `pam-desktop.exe` ships
+alone, as the Rust 2.3.1 one did. Under Wine both fail with the same
+"File not found." Then compare the two runs:
 
 ```
 cmp c.png rust.png
