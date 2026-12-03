@@ -29,5 +29,6 @@ mod util;
 mod view;
 mod webview;
 mod window;
+pub mod trace;
 
 pub use backend::{AppKitBackend, run};

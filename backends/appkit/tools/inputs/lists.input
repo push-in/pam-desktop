@@ -1,0 +1,1 @@
+move:400,300; scroll:400,300,-120; sleep:0.3; scroll:400,300,60; sleep:0.3; click:300,200; sleep:0.3
