@@ -1,12 +1,26 @@
 /*
  * backend_assumed.h: core helpers the GTK backend calls that are not part of
  * pam_desktop_backend.h (docs/backend-abi.md, "Helpers that backends call on
- * core values"). They belong to the C core headers of stages 5a/5e/5f/5h
- * and to the engine header (stage 1); until those land, these are the
- * signatures assumed here, and shim/core_shim.c implements them from the
- * Rust originals. Reconcile when the real headers exist.
+ * core values").
+ *
+ * Real implementations, used read-only from the other stages' worktrees
+ * (Makefile CORE5F/CORE5H):
+ * - stage 5f pd_backend_helpers.h: color, style, backdrop, inline boxes,
+ *   spacers, web view navigation and bridge script;
+ * - stage 5h pd_i18n.h: i18n (`pam_desktop_i18n_text`, `_menu_label`).
+ *
+ * Still assumed here, implemented by shim/core_shim.c from the Rust
+ * originals until their stages land:
+ * - engine font_family.rs (stage 1): `pam_desktop_font_families`;
+ * - system.rs `locale_tag` (stage 5h module_system.c, which needs the
+ *   whole module set): `pd_locale_tag`, what i18n falls back to.
  */
 #ifndef PAM_DESKTOP_BACKEND_ASSUMED_H
+/* Before the guard macro: pd_i18n.h declares the i18n names only when this
+   header has not (the declarations it once assumed). */
+#include "pd_backend_helpers.h"
+#include "pd_i18n.h"
+
 #define PAM_DESKTOP_BACKEND_ASSUMED_H
 
 #include "pam_desktop_backend.h"
@@ -14,29 +28,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/* ---- i18n.rs (stage 5h) ------------------------------------------------ */
-
-/* `i18n::Text`, in its declaration order. */
-typedef enum pam_desktop_text_id {
-    PAM_DESKTOP_TEXT_OK, PAM_DESKTOP_TEXT_SEARCH, PAM_DESKTOP_TEXT_OPEN_LINK,
-    PAM_DESKTOP_TEXT_COPY, PAM_DESKTOP_TEXT_COPY_TEXT, PAM_DESKTOP_TEXT_COPY_FILE,
-    PAM_DESKTOP_TEXT_COPY_FILES, PAM_DESKTOP_TEXT_SEND_BY_EMAIL, PAM_DESKTOP_TEXT_OPEN_WITH,
-    PAM_DESKTOP_TEXT_SHOW_IN_FOLDER, PAM_DESKTOP_TEXT_ERROR_TITLE, PAM_DESKTOP_TEXT_ERROR_MESSAGE,
-    PAM_DESKTOP_TEXT_TRY_AGAIN, PAM_DESKTOP_TEXT_ABOUT, PAM_DESKTOP_TEXT_ABOUT_APP,
-    PAM_DESKTOP_TEXT_HIDE, PAM_DESKTOP_TEXT_HIDE_APP, PAM_DESKTOP_TEXT_HIDE_OTHERS,
-    PAM_DESKTOP_TEXT_SHOW_ALL, PAM_DESKTOP_TEXT_QUIT, PAM_DESKTOP_TEXT_QUIT_APP,
-    PAM_DESKTOP_TEXT_UNDO, PAM_DESKTOP_TEXT_REDO, PAM_DESKTOP_TEXT_CUT, PAM_DESKTOP_TEXT_PASTE,
-    PAM_DESKTOP_TEXT_SELECT_ALL, PAM_DESKTOP_TEXT_MINIMIZE, PAM_DESKTOP_TEXT_ZOOM,
-    PAM_DESKTOP_TEXT_ENTER_FULL_SCREEN, PAM_DESKTOP_TEXT_CLOSE, PAM_DESKTOP_TEXT_WINDOW,
-    PAM_DESKTOP_TEXT_EDIT, PAM_DESKTOP_TEXT_SERVICES, PAM_DESKTOP_TEXT_SETTINGS
-} pam_desktop_text_id;
-
-/* `i18n::text`: static UTF-8. */
-const char *pam_desktop_i18n_text(pam_desktop_text_id text);
-/* `i18n::menu_label(label, role, app)`: `role` is PAM_DESKTOP_UNSET or a
- * pam_desktop_menu_role, `app` NULL for None. malloc'ed (free()). */
-char *pam_desktop_i18n_menu_label(const char *label, int8_t role, const char *app);
 
 /* ---- engine font_family.rs (stage 1) ------------------------------------ */
 
@@ -57,83 +48,11 @@ void pam_desktop_font_families(const char *list,
                                             const char *name, size_t len),
                                void *data);
 
-/* ---- color.rs, style.rs (stage 5a) ---------------------------------------- */
+/* ---- system.rs locale_tag (stage 5h) ------------------------------------ */
 
-/* `Color::lerp` (premultiplied) and `Color::with_alpha`. */
-pam_desktop_color pam_desktop_color_lerp(pam_desktop_color from, pam_desktop_color to, float t);
-pam_desktop_color pam_desktop_color_with_alpha(pam_desktop_color color, float alpha);
-/* `Radii::clamped(size)` and `Radii::outset(amount)`. */
-pam_desktop_radii pam_desktop_radii_clamped(pam_desktop_radii radii, pam_desktop_size size);
-pam_desktop_radii pam_desktop_radii_outset(pam_desktop_radii radii, float amount);
-/* `Gradient::line(size)`: false for radial and conic gradients. */
-bool pam_desktop_gradient_line(const pam_desktop_gradient *gradient, pam_desktop_size size,
-                               pam_desktop_point *start, pam_desktop_point *end);
-/* `Gradient::radii(size)`: false unless radial. */
-bool pam_desktop_gradient_radii(const pam_desktop_gradient *gradient, pam_desktop_size size,
-                                float *horizontal, float *vertical);
-/* `Gradient::color_at(offset)`. */
-pam_desktop_color pam_desktop_gradient_color_at(const pam_desktop_gradient *gradient, float offset);
-/* `Shadow::bounds(rect)`. */
-pam_desktop_rect pam_desktop_shadow_bounds(const pam_desktop_shadow *shadow, pam_desktop_rect rect);
-
-/* ---- backdrop.rs (stage 5a, over pam_desktop_pixels of stage 2) ---------- */
-
-/* `backdrop::skia_over(source, under)`: Skia's 8-bit blend, opaque result. */
-pam_desktop_color pam_desktop_backdrop_skia_over(pam_desktop_color source, pam_desktop_color under);
-/* `backdrop::backdrop_fill(decoration)`: false when there is none. */
-bool pam_desktop_backdrop_fill(const pam_desktop_decoration *decoration, pam_desktop_color *fill);
-/* `backdrop::composite(pixels, width, height, stride, sigma, fill, boxes,
- * scale)` (`fill` NULL for None); pixels are 4-byte, `stride` per row. */
-void pam_desktop_backdrop_composite(uint8_t *pixels, size_t width, size_t height, size_t stride,
-                                    float sigma, const pam_desktop_color *fill,
-                                    const pam_desktop_backdrop_box *boxes, size_t box_count,
-                                    float scale);
-
-/* ---- text.rs (stage 5a): inline boxes ------------------------------------ */
-
-/* `SPACER_OPEN` '(' and `SPACER_CLOSE` U+2060 (WORD JOINER). */
-#define PAM_DESKTOP_SPACER_OPEN 0x28u
-#define PAM_DESKTOP_SPACER_CLOSE 0x2060u
-
-/* `InlineBox::{edge_above, edge_below, line_box_height, leading, trailing}`. */
-float pam_desktop_inline_box_edge_above(const pam_desktop_inline_box *inline_box);
-float pam_desktop_inline_box_edge_below(const pam_desktop_inline_box *inline_box);
-float pam_desktop_inline_box_line_box_height(const pam_desktop_inline_box *inline_box);
-float pam_desktop_inline_box_leading(const pam_desktop_inline_box *inline_box);
-float pam_desktop_inline_box_trailing(const pam_desktop_inline_box *inline_box);
-
-/* `text::Spacer`. */
-typedef struct pam_desktop_spacer {
-    size_t run;         /* inserted before this run (run_count: the end) */
-    uint32_t character; /* PAM_DESKTOP_SPACER_OPEN or _CLOSE */
-    float width;
-    size_t box_index;
-} pam_desktop_spacer;
-
-/* `TextBlock::spacers()`: writes at most `2 * box_count` spacers to `out`,
- * returns how many. */
-size_t pam_desktop_text_block_spacers(const pam_desktop_text_block *block, pam_desktop_spacer *out);
-
-/* `text::SpacerMap`. */
-typedef struct pam_desktop_spacer_map {
-    uint32_t *offsets;
-    size_t count;
-} pam_desktop_spacer_map;
-
-/* `TextBlock::spacer_map()`; free with pam_desktop_spacer_map_free. */
-pam_desktop_spacer_map pam_desktop_text_block_spacer_map(const pam_desktop_text_block *block);
-void pam_desktop_spacer_map_free(pam_desktop_spacer_map *map);
-uint32_t pam_desktop_spacer_map_layout_index(const pam_desktop_spacer_map *map, uint32_t offset,
-                                             bool after);
-uint32_t pam_desktop_spacer_map_paragraph_index(const pam_desktop_spacer_map *map, uint32_t layout);
-
-/* ---- webview.rs (stage 5a) ------------------------------------------------ */
-
-/* `webview::BRIDGE_SCRIPT`, with `__PAM_POST__` where the platform's post
-   function goes. */
-extern const char PAM_DESKTOP_WEBVIEW_BRIDGE_SCRIPT[];
-/* `webview::navigation_allowed(allowed_hosts, url)`. */
-bool pam_desktop_webview_navigation_allowed(const pam_desktop_str_list *allowed_hosts, const char *url);
+/* The process locale as a BCP 47 tag (`pt-BR`), `en-US` when unknown;
+ * malloc'ed (free()). */
+char *pd_locale_tag(void);
 
 #ifdef __cplusplus
 }
