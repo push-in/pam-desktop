@@ -233,7 +233,7 @@ BACKEND_LIB ?= $(BACKEND_BUILD)/libpam_desktop_$(BACKEND).a
 EXE ?=
 BACKEND_MAKEFLAGS ?=
 CORE_MAKEFLAGS ?=
-GTK_PACKAGES = gtk4 gtk4-x11 xcb pangoft2 fontconfig harfbuzz gstreamer-1.0 gstreamer-video-1.0 gio-unix-2.0
+GTK_PACKAGES = gtk4 gtk4-x11 xcb pangoft2 fontconfig harfbuzz libpng gstreamer-1.0 gstreamer-video-1.0 gio-unix-2.0
 APPKIT_FRAMEWORKS = -framework AppKit -framework QuartzCore -framework CoreText -framework CoreImage \
 	-framework Metal -framework AVFoundation -framework AVKit -framework CoreMedia -framework WebKit \
 	-framework UserNotifications -framework UniformTypeIdentifiers -framework ImageIO
