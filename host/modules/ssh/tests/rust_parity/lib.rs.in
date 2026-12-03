@@ -1,3 +1,0 @@
-//! Scratch only: the host's ssh module without the rest of the host (no GTK).
-#[path = "../../pam-desktop-host/src/modules/ssh/mod.rs"]
-pub mod ssh;

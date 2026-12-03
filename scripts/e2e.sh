@@ -15,7 +15,7 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 apps=${PAM_E2E_DIR:-${RUNNER_TEMP:-/tmp}/pam-e2e}
 [ -d "$apps" ] || apps=$root/examples
-host=${PAM_DESKTOP_HOST:-$root/target/debug/pam-desktop}
+host=${PAM_DESKTOP_HOST:-$root/build/pam-desktop}
 [ -x "$host" ] || host="$host.exe"
 examples=("$@")
 if [ ${#examples[@]} -eq 0 ]; then

@@ -1,4 +1,5 @@
-/target/
+/build/
+/build-debug/
 /packages/*/vendor/
 /examples/*/vendor/
 /.idea/
@@ -10,7 +11,7 @@
 # Compiled component caches, anywhere in the tree
 .pam/
 .pam-desktop/
-/target-*/
+
 .env
 .env.*
 !.env.example
