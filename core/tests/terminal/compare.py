@@ -5,12 +5,18 @@ case, the first differing line.
 
     python3 compare.py <recorder> <driver> <case>...
 """
+import resource
 import subprocess
 import sys
 
 
+def limit():
+    # Cap each side at 2 GiB of address space (alacritty can allocate without bound).
+    resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))
+
+
 def run(program, case):
-    result = subprocess.run([program, case], capture_output=True, timeout=600)
+    result = subprocess.run([program, case], capture_output=True, timeout=600, preexec_fn=limit)
     return result.returncode, result.stdout, result.stderr
 
 

@@ -9,6 +9,7 @@ Prints the seeds whose outputs differ; the failing case stays in <dir>.
 """
 import os
 import random
+import resource
 import subprocess
 import sys
 
@@ -81,18 +82,29 @@ def case(rng, directory, seed):
     return path
 
 
+def limit():
+    # alacritty's resize loops can allocate until memory runs out (20 GB in
+    # seconds on 03/12): cap every child at 2 GiB of address space.
+    resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))
+
+
 def main():
     recorder, driver, directory, first, count = sys.argv[1:6]
     os.makedirs(directory, exist_ok=True)
     failed = panics = 0
     for seed in range(int(first), int(first) + int(count)):
         path = case(random.Random(seed), directory, seed)
-        c = subprocess.run([driver, path], capture_output=True, timeout=60)
+        c = subprocess.run([driver, path], capture_output=True, timeout=60, preexec_fn=limit)
         try:
-            rust = subprocess.run([recorder, path], capture_output=True, timeout=20)
+            rust = subprocess.run([recorder, path], capture_output=True, timeout=20, preexec_fn=limit)
         except subprocess.TimeoutExpired:
             panics += 1
             print(f"seed {seed}: rust never returns, C exit {c.returncode}: {path}")
+            continue
+        if rust.returncode < 0 and c.returncode == 0:
+            # alacritty ran out of the 2 GiB cap (allocation failure aborts).
+            panics += 1
+            print(f"seed {seed}: rust exhausts memory (signal {-rust.returncode}), C defined: {path}")
             continue
         if rust.returncode == 101 and c.returncode == 0:
             # alacritty panicked; the C port must stay defined. Same output
