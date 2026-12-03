@@ -27,28 +27,41 @@ static GetFormat get_format(void)
     return address;
 }
 
-/* The opaque pixels of `texture` as rows of RGBA; NULL when any pixel is
-   translucent (GTK's own unpremultiply then decides the colors). */
-static guchar *opaque_rgba(GdkTexture *texture, int width, int height)
+/* A premultiplied channel made straight the way GTK does before it saves a
+   PNG (through floats, rounded half up), so translucent pixels come out as
+   GTK writes them on 4.6 and 4.18. */
+static guchar straight(guint32 channel, guint32 alpha)
+{
+    float value = ((float)channel / 255.0f) / ((float)alpha / 255.0f) * 255.0f + 0.5f;
+    return value >= 255.0f ? 255 : (guchar)value;
+}
+
+/* The pixels of `texture` as rows of straight RGBA. */
+static guchar *rgba(GdkTexture *texture, int width, int height)
 {
     size_t stride = (size_t)width * 4;
     guchar *data = g_try_malloc(stride * (size_t)height);
     if (!data)
         return NULL;
-    /* Cairo ARGB32: one native-endian 32-bit word per pixel. */
+    /* Cairo ARGB32: one native-endian 32-bit word per pixel, premultiplied. */
     gdk_texture_download(texture, data, stride);
     guint32 *pixel = (guint32 *)data;
     for (size_t i = 0, n = (size_t)width * (size_t)height; i < n; i++) {
-        guint32 value = pixel[i];
-        if (value >> 24 != 0xff) {
-            g_free(data);
-            return NULL;
-        }
+        guint32 value = pixel[i], alpha = value >> 24;
+        guint32 red = (value >> 16) & 0xff, green = (value >> 8) & 0xff, blue = value & 0xff;
         guchar *out = (guchar *)&pixel[i];
-        out[0] = (guchar)(value >> 16);
-        out[1] = (guchar)(value >> 8);
-        out[2] = (guchar)value;
-        out[3] = 0xff;
+        if (alpha == 0xff) {
+            out[0] = (guchar)red;
+            out[1] = (guchar)green;
+            out[2] = (guchar)blue;
+        } else if (alpha == 0) {
+            out[0] = out[1] = out[2] = 0;
+        } else {
+            out[0] = straight(red, alpha);
+            out[1] = straight(green, alpha);
+            out[2] = straight(blue, alpha);
+        }
+        out[3] = (guchar)alpha;
     }
     return data;
 }
@@ -94,7 +107,7 @@ bool pgtk_save_capture_png(GdkTexture *texture, const char *path)
     int width = gdk_texture_get_width(texture), height = gdk_texture_get_height(texture);
     if (width <= 0 || height <= 0)
         return false;
-    guchar *data = opaque_rgba(texture, width, height);
+    guchar *data = rgba(texture, width, height);
     if (!data)
         return false;
     FILE *file = fopen(path, "wb");
