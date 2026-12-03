@@ -1563,7 +1563,9 @@ static void decode_image(Decode *decode)
         int stride = gdk_pixbuf_get_rowstride(pixbuf);
         decode->stride = stride > 0 ? (size_t)stride : 0;
         decode->alpha = gdk_pixbuf_get_has_alpha(pixbuf);
-        decode->pixels = gdk_pixbuf_read_pixel_bytes(pixbuf);
+        /* The pixbuf's own pixels, not a copy: one decoded image in memory, not two. */
+        decode->pixels = g_bytes_new_with_free_func(gdk_pixbuf_read_pixels(pixbuf), gdk_pixbuf_get_byte_length(pixbuf),
+                                                    g_object_unref, g_object_ref(pixbuf));
     }
     g_object_unref(loader);
 }
