@@ -1,2 +1,4 @@
 build/
 build-asan/
+build-windows/
+build-release/
