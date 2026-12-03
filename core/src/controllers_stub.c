@@ -187,46 +187,6 @@ bool pd_interaction_activate(pd_ctx *ctx, uint64_t id, pd_action *action) {
     return false;
 }
 
-pd_controller *pd_inputs_new(const pd_controller_env *env) {
-    return pd_xcalloc(1, 1);
-}
-
-void pd_inputs_free(pd_controller *self) {
-    free(self);
-}
-
-void pd_inputs_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change) {
-}
-
-void pd_inputs_after_commit(pd_controller *self, pd_ctx *ctx) {
-}
-
-void pd_inputs_retry_autofocus(pd_controller *self) {
-}
-
-void pd_inputs_flush_before_press(pd_controller *self, pd_ctx *ctx) {
-}
-
-void pd_inputs_on_focus(pd_controller *self, pd_ctx *ctx, uint64_t id, bool focused) {
-}
-
-void pd_inputs_on_event(pd_controller *self, pd_ctx *ctx, uint64_t id, const pam_desktop_input_event *event) {
-}
-
-void pd_inputs_on_timer(pd_controller *self, pd_ctx *ctx, uint64_t id) {
-}
-
-void pd_inputs_set_text(pd_controller *self, pd_ctx *ctx, uint64_t id, pd_str text) {
-}
-
-bool pd_inputs_text(const pd_controller *self, uint64_t id, pd_str *out) {
-    return false;
-}
-
-bool pd_inputs_is_focused(const pd_controller *self, uint64_t id) {
-    return false;
-}
-
 pd_controller *pd_motion_new(const pd_controller_env *env) {
     return pd_xcalloc(1, 1);
 }
@@ -465,49 +425,6 @@ void pd_web_views_on_timer(pd_controller *self, pd_ctx *ctx, uint64_t id) {
 void pd_web_views_on_event(pd_controller *self, pd_ctx *ctx, uint64_t id, const pam_desktop_web_view_event *event) {
 }
 
-pd_controller *pd_selection_new(const pd_controller_env *env) {
-    return pd_xcalloc(1, 1);
-}
-
-void pd_selection_free(pd_controller *self) {
-    free(self);
-}
-
-void pd_selection_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change) {
-}
-
-bool pd_selection_target(const pd_scene *scene, uint64_t hit, uint64_t *out) {
-    return false;
-}
-
-void pd_selection_begin(pd_controller *self, pd_ctx *ctx, uint64_t id, uint32_t index, uint8_t clicks, bool extend) {
-}
-
-void pd_selection_clear(pd_controller *self, pd_ctx *ctx) {
-}
-
-bool pd_selection_is_dragging(const pd_controller *self) {
-    return false;
-}
-
-bool pd_selection_node(const pd_controller *self, uint64_t *id) {
-    return false;
-}
-
-void pd_selection_extend(pd_controller *self, pd_ctx *ctx, uint32_t index) {
-}
-
-void pd_selection_end(pd_controller *self) {
-}
-
-char *pd_selection_text(const pd_controller *self, size_t *len) {
-    *len = 0;
-    return NULL;
-}
-
-void pd_selection_select_all(pd_controller *self, pd_ctx *ctx) {
-}
-
 pd_controller *pd_drag_drop_new(const pd_controller_env *env) {
     return pd_xcalloc(1, 1);
 }
@@ -738,32 +655,6 @@ void pd_windows_on_resized(pd_controller *self, pam_desktop_window_id window, pa
 }
 
 void pd_windows_on_close_requested(pd_controller *self, pd_ctx *ctx, pam_desktop_window_id window) {
-}
-
-pd_controller *pd_text_layouts_new(const pd_controller_env *env) {
-    return pd_xcalloc(1, 1);
-}
-
-void pd_text_layouts_free(pd_controller *self) {
-    free(self);
-}
-
-void pd_text_layouts_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change) {
-}
-
-void pd_text_layouts_evaluate(pd_controller *self, pd_ctx *ctx, pd_measure *measure) {
-}
-
-bool pd_text_layouts_listens(const pd_ctx *ctx, uint64_t id) {
-    return false;
-}
-
-bool pd_text_layouts_press_down(pd_controller *self, const pd_ctx *ctx, uint64_t id, uint32_t index) {
-    return false;
-}
-
-bool pd_text_layouts_press_up(pd_controller *self, pd_ctx *ctx, bool located, uint64_t id, uint32_t index) {
-    return false;
 }
 
 pd_controller *pd_marquees_new(const pd_controller_env *env) {

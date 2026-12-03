@@ -19,6 +19,13 @@
 #include "pd_trace_hooks.h"
 #include "runtime_internal.h"
 
+/* A ported controller: allocated and initialised in place. */
+#define NEW_CONTROLLER(name, init)                                                                               \
+    do {                                                                                                         \
+        runtime->name = pd_xcalloc(1, sizeof *runtime->name);                                                    \
+        init(runtime->name);                                                                                     \
+    } while (0)
+
 /* ---- inbox --------------------------------------------------------------------------- */
 
 pd_inbound *pd_inbound_new(pd_inbound_kind kind) {
@@ -762,14 +769,14 @@ pd_runtime *pd_runtime_new(pam_desktop_backend backend, pd_inbox *inbox, pam_des
     runtime->modals = pd_modals_new(&runtime->controller_env);
     runtime->coverage = pd_coverage_new(&runtime->controller_env);
     runtime->interaction = pd_interaction_new(&runtime->controller_env);
-    runtime->inputs = pd_inputs_new(&runtime->controller_env);
+    NEW_CONTROLLER(inputs, pd_inputs_init);
     runtime->motion = pd_motion_new(&runtime->controller_env);
     runtime->controls = pd_controls_new(&runtime->controller_env);
     runtime->scrolling = pd_scrolling_new(&runtime->controller_env);
     runtime->drawings = pd_drawings_new(&runtime->controller_env);
     runtime->terminals = pd_terminals_new(&runtime->controller_env);
     runtime->web_views = pd_web_views_new(&runtime->controller_env);
-    runtime->selection = pd_selection_new(&runtime->controller_env);
+    NEW_CONTROLLER(selection, pd_text_selection_init);
     runtime->drag_drop = pd_drag_drop_new(&runtime->controller_env);
     runtime->error_overlay = pd_error_overlay_new(&runtime->controller_env);
     runtime->inspector = pd_inspector_new(&runtime->controller_env);
@@ -778,7 +785,7 @@ pd_runtime *pd_runtime_new(pam_desktop_backend backend, pd_inbox *inbox, pam_des
     runtime->gestures = pd_gestures_new(&runtime->controller_env);
     runtime->headers = pd_headers_new(&runtime->controller_env);
     runtime->windows = pd_windows_new(&runtime->controller_env);
-    runtime->text_layouts = pd_text_layouts_new(&runtime->controller_env);
+    NEW_CONTROLLER(text_layouts, pd_text_layouts_init);
     runtime->marquees = pd_marquees_new(&runtime->controller_env);
     runtime->shared_elements = pd_shared_elements_new(&runtime->controller_env);
     runtime->shell = pd_shell_new(&runtime->controller_env);
@@ -803,6 +810,15 @@ pd_runtime *pd_runtime_new(pam_desktop_backend backend, pd_inbox *inbox, pam_des
     return runtime;
 }
 
+/* A ported controller: its deinit, then the allocation of NEW_CONTROLLER. */
+#define DROP_CONTROLLER(name, deinit)                                                                            \
+    do {                                                                                                         \
+        if (runtime->name) {                                                                                     \
+            deinit(runtime->name);                                                                               \
+            free(runtime->name);                                                                                 \
+        }                                                                                                        \
+    } while (0)
+
 #define FREE_CONTROLLER(name)                                                                                    \
     do {                                                                                                         \
         if (runtime->name) {                                                                                     \
@@ -824,7 +840,7 @@ void pd_runtime_drop(pd_runtime *runtime) {
     FREE_CONTROLLER(modals);
     FREE_CONTROLLER(coverage);
     FREE_CONTROLLER(interaction);
-    FREE_CONTROLLER(inputs);
+    DROP_CONTROLLER(inputs, pd_inputs_free);
     FREE_CONTROLLER(motion);
     FREE_CONTROLLER(controls);
     FREE_CONTROLLER(scrolling);
@@ -833,7 +849,7 @@ void pd_runtime_drop(pd_runtime *runtime) {
     FREE_CONTROLLER(terminals);
     FREE_CONTROLLER(media);
     FREE_CONTROLLER(web_views);
-    FREE_CONTROLLER(selection);
+    DROP_CONTROLLER(selection, pd_text_selection_free);
     FREE_CONTROLLER(drag_drop);
     FREE_CONTROLLER(error_overlay);
     FREE_CONTROLLER(inspector);
@@ -842,7 +858,7 @@ void pd_runtime_drop(pd_runtime *runtime) {
     FREE_CONTROLLER(gestures);
     FREE_CONTROLLER(headers);
     FREE_CONTROLLER(windows);
-    FREE_CONTROLLER(text_layouts);
+    DROP_CONTROLLER(text_layouts, pd_text_layouts_free);
     FREE_CONTROLLER(marquees);
     FREE_CONTROLLER(shared_elements);
     FREE_CONTROLLER(shell);
@@ -1044,7 +1060,7 @@ static void settle(pd_runtime *runtime) {
             pd_terminals_on_change(runtime->terminals, &ctx, change);
             pd_media_on_change(runtime->media, &ctx, change);
             pd_web_views_on_change(runtime->web_views, &ctx, change);
-            pd_selection_on_change(runtime->selection, &ctx, change);
+            pd_text_selection_on_change(runtime->selection, &ctx, change);
             pd_observers_on_change(runtime->observers, &ctx, change);
             pd_gestures_on_change(runtime->gestures, &ctx, change);
             pd_windows_on_change(runtime->windows, &ctx, change);
@@ -1091,7 +1107,7 @@ static void settle(pd_runtime *runtime) {
         pd_ctx ctx = pd_runtime_ctx(runtime);
         pd_coverage_evaluate(runtime->coverage, &ctx);
         pd_observers_evaluate(runtime->observers, &ctx);
-        pd_text_layouts_evaluate(runtime->text_layouts, &ctx, &measure);
+        pd_text_layouts_evaluate(runtime->text_layouts, &ctx, measure);
         pd_marquees_evaluate(runtime->marquees, &ctx, &measure);
         pd_terminals_evaluate(runtime->terminals, &ctx, &measure);
     }
@@ -2020,32 +2036,32 @@ static bool select_text(pd_runtime *runtime, const pam_desktop_pointer_event *po
     case PAM_DESKTOP_POINTER_DOWN: {
         uint64_t hit = 0, target = 0;
         bool has_target = pd_scene_hit_test(&runtime->scene, to_point(pointer->position), &hit) &&
-                          pd_selection_target(&runtime->scene, hit, &target);
+                          pd_text_selection_target(&runtime->scene, hit, &target);
         uint32_t index = 0;
         bool has_index = has_target && index_at(runtime, pointer, target, &index);
         pd_ctx ctx = pd_runtime_ctx(runtime);
         if (has_target && has_index) {
-            pd_selection_begin(runtime->selection, &ctx, target, index, pointer->click_count, pointer->modifiers.shift);
+            pd_text_selection_begin(runtime->selection, &ctx, target, index, pointer->click_count, pointer->modifiers.shift);
             return true;
         }
-        pd_selection_clear(runtime->selection, &ctx);
+        pd_text_selection_clear(runtime->selection, &ctx);
         return false;
     }
     case PAM_DESKTOP_POINTER_MOVE:
-        if (pd_selection_is_dragging(runtime->selection)) {
+        if (pd_text_selection_is_dragging(runtime->selection)) {
             uint64_t node = 0;
             uint32_t index = 0;
-            if (pd_selection_node(runtime->selection, &node) && index_at(runtime, pointer, node, &index)) {
+            if (pd_text_selection_node(runtime->selection, &node) && index_at(runtime, pointer, node, &index)) {
                 pd_ctx ctx = pd_runtime_ctx(runtime);
-                pd_selection_extend(runtime->selection, &ctx, index);
+                pd_text_selection_extend(runtime->selection, &ctx, index);
             }
             return true;
         }
         return false;
     case PAM_DESKTOP_POINTER_UP:
     case PAM_DESKTOP_POINTER_CANCEL:
-        if (pd_selection_is_dragging(runtime->selection)) {
-            pd_selection_end(runtime->selection);
+        if (pd_text_selection_is_dragging(runtime->selection)) {
+            pd_text_selection_end(runtime->selection);
             return true;
         }
         return false;
@@ -2107,7 +2123,7 @@ static bool key_is_ignore_case(const pam_desktop_key_event *key, const char *nam
 
 static bool selection_key(pd_runtime *runtime, const pam_desktop_key_event *key) {
     uint64_t node;
-    if (!pd_selection_node(runtime->selection, &node)) {
+    if (!pd_text_selection_node(runtime->selection, &node)) {
         return false;
     }
 #if defined(__APPLE__)
@@ -2116,28 +2132,26 @@ static bool selection_key(pd_runtime *runtime, const pam_desktop_key_event *key)
     bool command = key->modifiers.control;
 #endif
     if (command && key_is_ignore_case(key, "c")) {
-        size_t len = 0;
-        char *text = pd_selection_text(runtime->selection, &len);
-        if (!text) {
+        pd_string text = {0};
+        if (!pd_text_selection_text(runtime->selection, &text)) {
             return false;
         }
-        pam_desktop_str value = {text, len};
+        pam_desktop_str value = {text.ptr ? text.ptr : "", text.len};
         runtime->backend.vtable->clipboard_set_text(runtime->backend.self, value);
-        free(text);
+        pd_string_free(&text);
         return true;
     }
     if (command && key_is_ignore_case(key, "a")) {
         pd_ctx ctx = pd_runtime_ctx(runtime);
-        pd_selection_select_all(runtime->selection, &ctx);
+        pd_text_selection_select_all(runtime->selection, &ctx);
         return true;
     }
     if (key_is_ignore_case(key, "escape")) {
-        size_t len = 0;
-        char *text = pd_selection_text(runtime->selection, &len);
-        if (text) {
-            free(text);
+        pd_string text = {0};
+        if (pd_text_selection_text(runtime->selection, &text)) {
+            pd_string_free(&text);
             pd_ctx ctx = pd_runtime_ctx(runtime);
-            pd_selection_clear(runtime->selection, &ctx);
+            pd_text_selection_clear(runtime->selection, &ctx);
             return true;
         }
     }

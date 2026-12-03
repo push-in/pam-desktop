@@ -42,6 +42,8 @@ CORE_LIB = $(BUILD)/libpam_desktop_core.a
 TEST_SOURCES = $(wildcard tests/unit/*.c)
 RUNTIME_TEST_SOURCES = $(wildcard tests/runtime/*.c)
 PARITY_SOURCES = tests/parity/driver.c tests/parity/trace.c
+TEXT_UNIT_SOURCES = tests/text/unit_text.c tests/text/harness.c
+TEXT_DRIVER_SOURCES = tests/text/driver.c tests/text/harness.c
 
 all: $(CORE_LIB) $(BUILD)/trace_driver$(EXE)
 
@@ -95,23 +97,41 @@ $(BUILD)/parity_driver: $(PARITY_SOURCES) $(CORE_LIB) $(ENGINE_LIB)
 $(BUILD)/parity_driver_san: $(PARITY_SOURCES) $(SAN_OBJECTS) $(ENGINE_SAN_LIB)
 	$(CC) $(CFLAGS_BASE) -O1 -g $(SAN) -Itests -o $@ $(PARITY_SOURCES) $(SAN_OBJECTS) $(ENGINE_SAN_LIB) $(LIBS)
 
+# stage 5e: inputs, selection and text layouts (tests/text, run_parity.sh)
+$(BUILD)/text_unit: $(TEXT_UNIT_SOURCES) tests/text/harness.h $(CORE_LIB) $(ENGINE_LIB)
+	$(CC) $(CFLAGS_BASE) $(CFLAGS) -Itests/text -o $@ $(TEXT_UNIT_SOURCES) $(CORE_LIB) $(ENGINE_LIB) $(LIBS)
+
+$(BUILD)/text_unit_san: $(TEXT_UNIT_SOURCES) tests/text/harness.h $(SAN_OBJECTS) $(ENGINE_SAN_LIB)
+	$(CC) $(CFLAGS_BASE) -O1 -g $(SAN) -Itests/text -o $@ $(TEXT_UNIT_SOURCES) $(SAN_OBJECTS) $(ENGINE_SAN_LIB) $(LIBS)
+
+$(BUILD)/text_driver: $(TEXT_DRIVER_SOURCES) tests/text/harness.h $(CORE_LIB) $(ENGINE_LIB)
+	$(CC) $(CFLAGS_BASE) $(CFLAGS) -Itests/text -o $@ $(TEXT_DRIVER_SOURCES) $(CORE_LIB) $(ENGINE_LIB) $(LIBS)
+
+$(BUILD)/text_driver_san: $(TEXT_DRIVER_SOURCES) tests/text/harness.h $(SAN_OBJECTS) $(ENGINE_SAN_LIB)
+	$(CC) $(CFLAGS_BASE) -O1 -g $(SAN) -Itests/text -o $@ $(TEXT_DRIVER_SOURCES) $(SAN_OBJECTS) $(ENGINE_SAN_LIB) $(LIBS)
+
 # ---- targets ---------------------------------------------------------------------------
 
-test: $(BUILD)/unit_tests $(BUILD)/runtime_tests$(EXE)
+test: $(BUILD)/unit_tests $(BUILD)/runtime_tests$(EXE) $(BUILD)/text_unit
 	$(BUILD)/unit_tests
+	$(BUILD)/text_unit
 	$(RUN) $(BUILD)/runtime_tests$(EXE)
 
 runtime-test: $(BUILD)/trace_driver$(EXE) $(BUILD)/runtime_tests$(EXE)
 	$(RUN) $(BUILD)/runtime_tests$(EXE)
 
-asan: $(BUILD)/unit_tests_san $(BUILD)/runtime_tests_san $(BUILD)/parity_driver_san $(BUILD)/trace_driver_san
+asan: $(BUILD)/unit_tests_san $(BUILD)/runtime_tests_san $(BUILD)/parity_driver_san $(BUILD)/trace_driver_san \
+		$(BUILD)/text_unit_san $(BUILD)/text_driver_san
 	$(RUN_SAN) $(BUILD)/unit_tests_san
+	$(RUN_SAN) $(BUILD)/text_unit_san
+	python3 tests/text/gen_cases.py include/pd_keys.h 7 300 > $(BUILD)/asan_text_cases.txt
+	env -u LC_ALL -u LC_NUMERIC LANG=pt_BR.UTF-8 $(RUN_SAN) $(BUILD)/text_driver_san < $(BUILD)/asan_text_cases.txt > $(BUILD)/asan_text_out.txt
 	$(RUN_SAN) $(BUILD)/runtime_tests_san
 	python3 tests/parity/gen_cases.py include/pd_keys.h 7 3000 > $(BUILD)/asan_cases.txt
 	$(RUN_SAN) $(BUILD)/parity_driver_san < $(BUILD)/asan_cases.txt > $(BUILD)/asan_out.txt
 	@echo "parity driver under ASan/UBSan: clean"
 
-parity: $(BUILD)/parity_driver $(BUILD)/parity_driver_san
+parity: $(BUILD)/parity_driver $(BUILD)/parity_driver_san $(BUILD)/text_driver $(BUILD)/text_driver_san
 
 clean:
 	rm -rf $(BUILD)

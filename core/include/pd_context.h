@@ -227,6 +227,7 @@ typedef struct pd_host_commands {
 
 void pd_host_commands_push(pd_host_commands *commands, const pd_host_command *command);
 void pd_host_command_free(pd_host_command *command);
+void pd_host_commands_clear(pd_host_commands *commands);
 void pd_host_commands_free(pd_host_commands *commands);
 /* Hands one command to the backend (the runtime's flush). */
 void pd_host_command_apply(pam_desktop_backend *backend, const pd_host_command *command);
@@ -247,6 +248,12 @@ typedef struct pd_ctx {
 void pd_ctx_emit(pd_ctx *ctx, uint64_t node, uint16_t kind, const uint8_t *payload, size_t len);
 /* Emits only when the node carries the handler marker property. */
 bool pd_ctx_emit_if(pd_ctx *ctx, uint64_t node, uint16_t marker, uint16_t kind, const uint8_t *payload, size_t len);
+/* The same, taking a malloc'd `payload` (or NULL when `len` is 0): stored as
+ * is, or freed when the node does not handle the event. */
+void pd_ctx_emit_owned(pd_ctx *ctx, uint64_t node, uint16_t kind, uint8_t *payload, size_t len);
+bool pd_ctx_emit_if_owned(pd_ctx *ctx, uint64_t node, uint16_t marker, uint16_t kind, uint8_t *payload, size_t len);
+/* Queues `command`, taking its owned fields. */
+void pd_ctx_push_command(pd_ctx *ctx, const pd_host_command *command);
 
 /* What a controller measures text with (the backend's `measure_text`). */
 struct pd_text_block;

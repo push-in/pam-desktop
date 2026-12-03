@@ -200,19 +200,6 @@ bool pd_interaction_on_key(pd_controller *self, pd_ctx *ctx, const pam_desktop_k
 /* `Interaction::activate` (an associated function). */
 bool pd_interaction_activate(pd_ctx *ctx, uint64_t id, pd_action *action);
 
-PD_CONTROLLER(inputs);
-void pd_inputs_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
-void pd_inputs_after_commit(pd_controller *self, pd_ctx *ctx);
-void pd_inputs_retry_autofocus(pd_controller *self);
-void pd_inputs_flush_before_press(pd_controller *self, pd_ctx *ctx);
-void pd_inputs_on_focus(pd_controller *self, pd_ctx *ctx, uint64_t id, bool focused);
-void pd_inputs_on_event(pd_controller *self, pd_ctx *ctx, uint64_t id, const pam_desktop_input_event *event);
-void pd_inputs_on_timer(pd_controller *self, pd_ctx *ctx, uint64_t id);
-void pd_inputs_set_text(pd_controller *self, pd_ctx *ctx, uint64_t id, pd_str text);
-/* Borrowed; false when the node is not a known input. */
-bool pd_inputs_text(const pd_controller *self, uint64_t id, pd_str *out);
-bool pd_inputs_is_focused(const pd_controller *self, uint64_t id);
-
 PD_CONTROLLER(motion);
 void pd_motion_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
 void pd_motion_after_commit(pd_controller *self, pd_ctx *ctx);
@@ -287,20 +274,6 @@ void pd_web_views_after_commit(pd_controller *self, pd_ctx *ctx);
 void pd_web_views_on_timer(pd_controller *self, pd_ctx *ctx, uint64_t id);
 void pd_web_views_on_event(pd_controller *self, pd_ctx *ctx, uint64_t id, const pam_desktop_web_view_event *event);
 
-PD_CONTROLLER(selection);
-void pd_selection_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
-/* `TextSelection::target` (an associated function). */
-bool pd_selection_target(const pd_scene *scene, uint64_t hit, uint64_t *out);
-void pd_selection_begin(pd_controller *self, pd_ctx *ctx, uint64_t id, uint32_t index, uint8_t clicks, bool extend);
-void pd_selection_clear(pd_controller *self, pd_ctx *ctx);
-bool pd_selection_is_dragging(const pd_controller *self);
-bool pd_selection_node(const pd_controller *self, uint64_t *id);
-void pd_selection_extend(pd_controller *self, pd_ctx *ctx, uint32_t index);
-void pd_selection_end(pd_controller *self);
-/* malloc'd, NULL when nothing is selected. */
-char *pd_selection_text(const pd_controller *self, size_t *len);
-void pd_selection_select_all(pd_controller *self, pd_ctx *ctx);
-
 PD_CONTROLLER(drag_drop);
 void pd_drag_drop_reset(pd_controller *self);
 bool pd_drag_drop_on_pointer(pd_controller *self, pd_ctx *ctx, const pam_desktop_pointer_event *pointer);
@@ -369,14 +342,6 @@ pd_surface_size *pd_windows_take_resized(pd_controller *self, size_t *count);
 bool pd_windows_root_of(const pd_controller *self, pam_desktop_window_id window, uint64_t *root);
 void pd_windows_on_resized(pd_controller *self, pam_desktop_window_id window, pam_desktop_size size);
 void pd_windows_on_close_requested(pd_controller *self, pd_ctx *ctx, pam_desktop_window_id window);
-
-PD_CONTROLLER(text_layouts);
-void pd_text_layouts_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
-void pd_text_layouts_evaluate(pd_controller *self, pd_ctx *ctx, pd_measure *measure);
-/* `TextLayouts::listens` (an associated function). */
-bool pd_text_layouts_listens(const pd_ctx *ctx, uint64_t id);
-bool pd_text_layouts_press_down(pd_controller *self, const pd_ctx *ctx, uint64_t id, uint32_t index);
-bool pd_text_layouts_press_up(pd_controller *self, pd_ctx *ctx, bool located, uint64_t id, uint32_t index);
 
 PD_CONTROLLER(marquees);
 void pd_marquees_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);

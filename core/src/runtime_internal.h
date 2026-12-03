@@ -8,8 +8,11 @@
 #include "pd_context.h"
 #include "pd_controllers_assumed.h"
 #include "pd_driver.h"
+#include "pd_inputs.h"
 #include "pd_runtime.h"
 #include "pd_scene.h"
+#include "pd_selection.h"
+#include "pd_textlayout.h"
 #include "pd_wiremap.h"
 
 /* runtime_modules.rs `Settings`. */
@@ -74,9 +77,14 @@ struct pam_desktop_runtime {
     const char *platform;
     struct pd_animator *animator;
     pd_timers timers;
-    pd_controller *navigation, *tabs, *modals, *coverage, *interaction, *inputs, *motion, *controls,
-        *scrolling, *images, *drawings, *terminals, *media, *web_views, *selection, *drag_drop, *error_overlay,
-        *inspector, *toasts, *observers, *gestures, *headers, *windows, *text_layouts, *marquees,
+    /* The ported controllers (a pointer each, see NEW_CONTROLLER in runtime.c)... */
+    pd_inputs *inputs;
+    pd_text_selection *selection;
+    pd_text_layouts *text_layouts;
+    /* ...and the stand-ins of the ones still to come (pd_controllers_assumed.h). */
+    pd_controller *navigation, *tabs, *modals, *coverage, *interaction, *motion, *controls,
+        *scrolling, *images, *drawings, *terminals, *media, *web_views, *drag_drop, *error_overlay,
+        *inspector, *toasts, *observers, *gestures, *headers, *windows, *marquees,
         *shared_elements, *shell;
     pd_controller_env controller_env;
     pd_module_entry *modules;
