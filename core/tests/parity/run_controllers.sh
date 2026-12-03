@@ -2,7 +2,7 @@
 # Parity check of the stage 5d controllers (interaction, gestures, scrolling,
 # motion, animator) against crates/pam-desktop-ui.
 #   tests/parity/run_controllers.sh RECORDER DRIVER OUTDIR [SEEDS] [COUNT]
-# RECORDER: the built recorder (recorder/, cargo build --release --offline)
+# RECORDER: the pinned Rust reference recorder (docs/parity.md)
 # DRIVER:   build/parity_driver (make parity)
 # COUNT sessions per seed (gen_controllers.py). Writes sessions-<seed>.txt,
 # rust-<seed>.txt and c-<seed>.txt to OUTDIR; PD_ECHO=1 interleaves the

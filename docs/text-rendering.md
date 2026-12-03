@@ -7,17 +7,17 @@ first; [macOS](#macos-appkit) is at the end.
 
 ## Layout and positions (GTK)
 
-Every text view owns one Pango layout (`crates/pam-desktop-gtk/src/text.rs`).
+Every text view owns one Pango layout (`backends/gtk/src/text.c`).
 Runs carry their font, colour, background, underline, strikethrough and
 letter-spacing as Pango attributes; inline boxes are characters shaped as
 empty glyphs; ellipsis is Pango's. The view places the layout from the
-engine's exact geometry (`TextGeometry`: wrap width, exact left/top offsets
-and height, baselines snapped like Blink) in `TextState::place`
-(`view.rs`). Glyph x positions are sub-pixel (Pango units, 1/1024 px).
+engine's exact geometry (`pam_desktop_text_geometry`: wrap width, exact left/top offsets
+and height, baselines snapped like Blink) in `text_place`
+(`view.c`). Glyph x positions are sub-pixel (Pango units, 1/1024 px).
 
 On Linux the font face is sized like Chromium's: Skia sets the FreeType
 size in 26.6 fixed point, truncated, so a 12.48px (0.78rem) run is shaped
-and drawn from a 12.46875px face (`text::face_size`), about 0.1% narrower
+and drawn from a 12.46875px face (`pgtk_text_face_size`), about 0.1% narrower
 than the exact size; a long line otherwise drifts a pixel from Chromium's.
 Font metrics (ascent, descent, `line-height: normal`, the average character
 width of fields) keep the exact size, as Skia's do.
@@ -63,8 +63,8 @@ for the fonts used (DejaVu, Liberation: outline TrueType fonts).
 
 ## Default: Chromium glyph atlas
 
-`crates/pam-desktop-gtk/src/glyphs.rs`, with the rasterizer in
-`crates/pam-desktop-gtk/src/aaa.rs` (Skia's `SkScan_AAAPath`,
+`backends/gtk/src/glyphs.c`, with the rasterizer in
+`backends/gtk/src/aaa.c` (Skia's `SkScan_AAAPath`,
 `SkAnalyticEdge` and the edge builder ported step by step; its tests
 compare masks with Skia's, byte for byte):
 
@@ -75,7 +75,7 @@ compare masks with Skia's, byte for byte):
   Pango font's own scaled font: same size, hinting and options); cairo's
   cubic elevation of TrueType curves is undone back to the 26.6 quadratic
   control point. The outline is moved by the quarter-pixel x phase, filled
-  by `aaa::fill` and corrected with Skia's table for the text colour.
+  by `aaa_fill` and corrected with Skia's table for the text colour.
   Outlines with real cubics (CFF fonts) are rasterized by cairo instead.
 - The mask is stored premultiplied in the text colour.
 - Glyphs live in one atlas per process, shared by every view and window.
@@ -127,7 +127,7 @@ rasterized and cached by GSK's own glyph cache (GL/Vulkan) or by cairo
 
 ### Layout and positions
 
-TextKit lays every paragraph out (`crates/pam-desktop-appkit/src/text.rs`),
+TextKit lays every paragraph out (`backends/appkit/src/text.m`),
 one shared layout manager for measuring, drawing and hit testing.
 
 ### Default: Core Graphics glyphs
@@ -149,8 +149,8 @@ other positions (it keeps fewer than four phases above 11 px) and
 antialiases those phases differently, so almost every glyph edge of
 Chromium's text came out different.
 
-`GlyphPlacer` (the layout manager subclass) intercepts TextKit's glyph runs
-and `crates/pam-desktop-appkit/src/glyphs.rs` reproduces that pipeline:
+`PABGlyphPlacer` (the layout manager subclass) intercepts TextKit's glyph runs
+and `backends/appkit/src/glyphs.m` reproduces that pipeline:
 
 - As on Linux, the font that shapes and draws `size` px text is sized to
   the CSS size truncated to 1/64 px (`face_size`): Chromium on macOS lays

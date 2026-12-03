@@ -123,8 +123,8 @@ hardware composited.
 
 ## Bundles
 
-- Directories tagged as caches with a `CACHEDIR.TAG` (Cargo targets under
-  any name, for instance) stay out of the bundle; a stray Cargo target had
+- Directories tagged as caches with a `CACHEDIR.TAG` (build caches under
+  any name, for instance) stay out of the bundle; a stray build cache had
   made one bundle 400 MB.
 - With the PAM runtime, the build asks PHP through the runtime's own
   launcher, from a neutral directory, for its version and shared extensions,

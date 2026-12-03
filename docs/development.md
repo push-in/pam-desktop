@@ -1,8 +1,33 @@
 # Development
 
-This page covers the tools you use while building an application or working on the host: the error overlay, screenshots on a virtual display, the test suites, static analysis, continuous integration and the debugging switches.
+This page covers the tools you use while building an application or working on the host: building the host, the error overlay, screenshots on a virtual display, the test suites, static analysis, continuous integration and the debugging switches.
 
 Hot reload and state preservation are described in [Getting started](getting-started.md#hot-reload).
+
+## Building the host
+
+The host is C11: the render core (`core/`), the shared C layout engine vendored from pam-native (`engine/`), the backdrop and shadow compositing (`pixels/`), the runtime and its modules (`host/`, with the SSH module in `host/modules/ssh`) and one backend per system (`backends/gtk`, `backends/appkit`, `backends/win32`) behind the vtable in `include/pam_desktop_backend.h`. No Rust toolchain is needed. The top-level `Makefile` drives everything:
+
+| Command | Result |
+| --- | --- |
+| `make` | `build/pam-desktop`, the release host: `-O3`, LTO, stripped. GTK 4 backend on Linux, AppKit on macOS. |
+| `make DEBUG=1` | `build-debug/pam-desktop`: `-O1 -g`, no LTO, symbols kept. |
+| `make windows` | `build/pam-desktop.exe`, cross-built with mingw-w64 with the same flags. |
+| `make test` | Unit tests of the core, the host, the SSH module and the pixels. |
+| `make asan` | The same under ASan, UBSan and LSan. |
+| `make corpus CORPUS=dir` | The C trace driver over a trace corpus; see [Trace format](trace-format.md). |
+| `make package VERSION=x.y.z TARGET=<triple>` | The release archive (`scripts/package-host.sh`), in `build/dist`. |
+| `make check-engine` | Fails when `engine/` no longer matches `engine/UPSTREAM`. |
+
+`JOBS` sets the parallelism of every sub-make (4 by default). `PKG_CONFIG_PATH` may point at a sysroot with the GTK 4 development packages.
+
+What each system needs to build:
+
+- **Linux** (Ubuntu names): `build-essential pkg-config python3 zlib1g-dev libgtk-4-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev`. WebKitGTK 6 (`libwebkitgtk-6.0-4`) is not needed to build: the host loads it at run time, the first time a `WebView` is shown.
+- **macOS**: the Xcode command line tools (Apple clang). The host targets macOS 12 or later.
+- **Windows**: mingw-w64 GCC for x64, or llvm-mingw for arm64. From Linux, `make windows` uses `x86_64-w64-mingw32-gcc`; for arm64 add `WINDOWS_PREFIX=aarch64-w64-mingw32- WINDOWS_COMPILER=clang`. On Windows itself, build from an MSYS2 MINGW64 (or CLANGARM64) shell with `make windows WINDOWS_PREFIX=` (and `WINDOWS_COMPILER=clang` on arm64).
+
+`build/pam-desktop --version` prints the version, which lives in `host/src/host.h` (`PAM_DESKTOP_VERSION`). Point the Composer launcher at a local build with `PAM_DESKTOP_HOST=build/pam-desktop`.
 
 ## The error overlay
 
@@ -83,7 +108,7 @@ In `pam-desktop dev`, F12 (or Ctrl+Shift+I) turns the inspector on. The element 
 `scripts/shot.sh` runs an application on a private X display and captures its window, so nothing appears on your real screen. It is how the examples are checked.
 
 ```bash
-cargo build -p pam-desktop-host
+make
 
 scripts/shot.sh examples/counter /tmp/counter.png
 scripts/shot.sh examples/controls /tmp/controls.png 520x600 4
@@ -113,7 +138,7 @@ What the script does:
 - starts `Xvfb` on display `:99` if it is not running (set `PAM_SHOT_DISPLAY` for another display);
 - disables the desktop portals (`GDK_DEBUG=no-portals`, `GTK_USE_PORTAL=0`) so that file dialogs stay on the virtual display; dark mode then comes from the GTK settings, not from the portal;
 - gives the application fresh data, cache and state directories, so every capture starts clean;
-- runs `target/debug/pam-desktop run <app dir>` (set `PAM_SHOT_MODE=dev` for development mode) with `PAM_DESKTOP_WINDOW` set to the requested size;
+- runs `build/pam-desktop run <app dir>` (`PAM_DESKTOP_HOST` names another host; set `PAM_SHOT_MODE=dev` for development mode) with `PAM_DESKTOP_WINDOW` set to the requested size;
 - captures the window with ImageMagick's `import`, stops the host and prints the first lines of its log.
 
 It needs `Xvfb`, `xdpyinfo`, `xdotool` and ImageMagick.
@@ -123,7 +148,7 @@ It needs `Xvfb`, `xdpyinfo`, `xdotool` and ImageMagick.
 `scripts/visual.sh` captures every example with `shot.sh`, some of them after a click or a scroll, and compares the captures with a baseline:
 
 ```bash
-cargo build -p pam-desktop-host
+make
 scripts/visual.sh record            # on a commit you trust
 # change the code, build again
 scripts/visual.sh check             # all scenarios, about two minutes
@@ -168,7 +193,7 @@ The four clones each have one in `examples/<name>/tests/e2e.json`. `scripts/e2e-
 
 ```bash
 scripts/e2e-setup.sh                         # PAM_E2E_COMPOSER="pam composer" with an older system PHP
-PAM_DESKTOP_HOST=target/debug/pam-desktop scripts/e2e.sh
+PAM_DESKTOP_HOST=build/pam-desktop scripts/e2e.sh
 e2e slack: passed (1s)
 e2e spotify: passed (1s)
 …
@@ -178,21 +203,24 @@ CI runs them on Linux, macOS and Windows.
 
 ## Tests
 
-### Rust
+### C
 
 ```bash
-cargo test --locked --workspace
+make test        # core, host, ssh module and pixels
+make asan        # the same under ASan, UBSan and LSan
+make -C backends/gtk test       # GTK backend (own dbus-run-session and xvfb-run)
+make -C backends/appkit test    # AppKit backend, on macOS
+make -C backends/win32 test     # Win32 backend (Wine, or MSYS2 on Windows)
 ```
 
-- `pam-desktop-wire` and `pam-desktop-engine` test the frame formats, layout and the tree diff.
-- `pam-desktop-ui` tests the render core against a backend that records every command (`testing.rs`). They need no display and no PHP.
-- `pam-desktop-host` tests the host modules and the command line: SQLite, secure storage, the HTTP client against a loopback server, the application paths, the manifest, `init`, packaging and updates.
+- `core/` tests the render core (layout through the shared engine, the tree diff, text, the terminal) against a backend that records every command. They need no display and no PHP.
+- `pixels/` tests the CPU compositing of backdrop blur, translucent fills and box shadows.
+- `host/` tests the host runtime and modules and the command line: SQLite, secure storage, the HTTP client against a loopback server, the application paths, the manifest, `init`, packaging and updates.
+- `host/modules/ssh/` tests the SSH module; its end-to-end test against OpenSSH is described in [its README](../host/modules/ssh/README.md).
 
-The backend of the current system is built with the workspace; the other two compile to nothing. To test two crates with a bound on the parallel build jobs:
+`JOBS` sets the parallel build jobs of every sub-make (4 by default): `make JOBS=2 test`.
 
-```bash
-cargo test -j4 -p pam-desktop-ui -p pam-desktop-host
-```
+Comparing with the old Rust host and re-running the parity harnesses is described in [Parity](parity.md).
 
 ### PHP
 
@@ -249,13 +277,6 @@ pam-desktop check: 3 diagnostics (12 components in 2 roots).
 
 It exits 0 when there is nothing to report and 1 otherwise, so a CI step can run it before the slower suites. `--json` prints `{"ok", "components", "roots", "diagnostics": [{"file", "line", "column", "code", "message"}]}` instead; `--src=<dir>` (repeatable) checks those directories instead of the entry's roots, and `--entry=<file>` names another entry file.
 
-### Formatting and lints
-
-```bash
-cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-```
-
 ### Testing your own components
 
 The package ships helpers in `Pam\Desktop\Testing`. `mount()` runs a component through its real lifecycle without a host:
@@ -281,13 +302,14 @@ Two workflows live in `.github/workflows/`. **Neither has run yet**: what follow
 
 Runs on pushes to `main`, on pull requests, by hand, and as a job of the release workflow.
 
-The Linux job (Ubuntu 24.04, PHP 8.5, `libgtk-4-dev`, `libwebkitgtk-6.0-4`, `gstreamer1.0-plugins-good`, `xvfb`, `xdotool`) runs these checks, which you can run locally in the same order:
+The Linux job (Ubuntu 24.04, PHP 8.5, the C toolchain, `libgtk-4-dev`, the GStreamer development packages, `libwebkitgtk-6.0-4`, `gstreamer1.0-plugins-good`, `xvfb`, `xdotool`) runs these checks, which you can run locally in the same order:
 
 ```bash
-cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace
-cargo check --locked -p pam-desktop-host --no-default-features
+make check-engine
+xvfb-run -a make test
+xvfb-run -a make asan
+dbus-run-session -- xvfb-run -a make -C backends/gtk -j4 test
+make
 
 composer validate --strict composer.json
 composer validate --strict packages/desktop/composer.json
@@ -302,16 +324,18 @@ scripts/test-host-cache.sh
 
 It then runs `composer install` at the root, builds the host, starts `examples/counter` under `xvfb-run` and waits for a window named "PAM Desktop counter", and packs the host twice with `scripts/package-host.sh` to check that both archives are identical.
 
-The Linux baseline job runs on Ubuntu 22.04 (glibc 2.35, GTK 4.6, the oldest supported system): `cargo clippy` and `cargo test` of the GTK backend and the host, a host build, and `scripts/check-glibc.sh target/debug/pam-desktop 2.35`, which fails when the host needs a newer glibc. The backend is built against GTK 4.6 (`gtk4` feature `v4_6`); a GTK function newer than that is declared in `crates/pam-desktop-gtk/src/compat.rs`, looked up at run time, and needs a GTK 4.6 fallback.
+The Linux baseline job runs on Ubuntu 22.04 (glibc 2.35, GTK 4.6, the oldest supported system): the GTK backend tests, a host build, and `scripts/check-glibc.sh build/pam-desktop 2.35`, which fails when the host needs a newer glibc. The backend is built against GTK 4.6; a GTK function newer than that is declared in `backends/gtk/src/compat.c`, looked up at run time, and needs a GTK 4.6 fallback.
 
-A second job runs on a macOS runner and on a Windows runner: `cargo clippy`, `cargo test --locked --workspace`, `cargo build --locked -p pam-desktop-host` and the PHP suite. It starts no application.
+The Windows cross job builds `pam-desktop.exe` with mingw-w64 on Ubuntu (`make windows`) and runs the Win32 backend, host and core tests under Wine.
+
+A last job runs on a macOS runner and on a Windows runner (MSYS2 MINGW64): the AppKit or Win32 backend tests, a host build (`make`, or `make windows WINDOWS_PREFIX=`), the PHP suite and the end-to-end scripts of the four clones.
 
 ### `release.yml`
 
 Runs when a tag `v*` is pushed:
 
-1. Fails unless the tag is the version in `Cargo.toml` and the `HOST_VERSION` of `packages/desktop/bin/pam-desktop`.
-2. Builds the host in release mode for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin` and `x86_64-pc-windows-msvc`. The Linux hosts are built on Ubuntu 22.04 (glibc 2.35, GTK 4.6), the oldest supported system, and the build fails if a host needs a newer glibc.
+1. Fails unless the tag is the version in `host/src/host.h` (`PAM_DESKTOP_VERSION`) and the `HOST_VERSION` of `packages/desktop/bin/pam-desktop`.
+2. Builds the host with `make` (release flags) for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin` and `x86_64-apple-darwin`, and with `make windows` in MSYS2 for `x86_64-pc-windows-msvc` (mingw-w64 GCC) and `aarch64-pc-windows-msvc` (llvm-mingw); the Windows archives keep the `msvc` names the launcher downloads. The Linux hosts are built on Ubuntu 22.04 (glibc 2.35, GTK 4.6), the oldest supported system, and the build fails if a host needs a newer glibc.
 3. Packs each one with `scripts/package-host.sh` and attests the archive and its checksum.
 4. Runs the checks of `ci.yml` beside the builds.
 5. Once the checks and every build passed, publishes `pam-desktop-<version>-<target>.tar.gz` and its `.sha256` on the GitHub release of the tag. These are the files `vendor/bin/pam-desktop` downloads.
@@ -319,8 +343,12 @@ Runs when a tag `v*` is pushed:
 ### Packing a host by hand
 
 ```bash
+make package VERSION=x.y.z TARGET=x86_64-unknown-linux-gnu
+# or, for any binary:
 scripts/package-host.sh <host binary> <output directory> <version> <target>
 ```
+
+`make package` builds `build/pam-desktop` and writes the archive to `build/dist`.
 
 The script writes `pam-desktop-<version>-<target>.tar.gz` and its `.sha256` in the output directory. The archive holds `pam-desktop-<version>-<target>/bin/pam-desktop` (`pam-desktop.exe` for a Windows target) next to `LICENSE` and `NOTICE`, with fixed owners, modes and dates (`SOURCE_DATE_EPOCH`, zero by default), so the same binary always gives the same archive. A binary that runs on the build machine must report the version it is packed as.
 

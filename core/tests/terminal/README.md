@@ -2,12 +2,13 @@
 
 The C terminal (`core/include/pd_terminal.h`) must leave the same state as
 the Rust one (alacritty_terminal 0.26 driven by vte 0.15, with the
-listener and paint code of `crates/pam-desktop-ui/src/terminal.rs`) for the
+listener and paint code of the Rust core's `terminal.rs`) for the
 same bytes. Both sides read the same case files and print a normalized
 snapshot; the outputs are compared byte for byte.
 
-- `recorder/`: the Rust side (standalone crate, not a workspace member).
-  `build.rs` copies the paint items of `terminal.rs` verbatim.
+- The Rust side is the pinned reference recorder
+  (`pam-desktop-terminal-recorder`, and `terminals` for the controller); its
+  sources were removed with the Rust host. See [Parity](../../../docs/parity.md).
 - `driver.c`: the C side.
 - `compare.py`: runs both on each case, prints `ok` or the first differing
   line.
@@ -29,7 +30,7 @@ snapshot; the outputs are compared byte for byte.
   `modules/terminal.rs`.
 - `controller/`: the Terminals controller (`core/include/pd_terminals.h`)
   against Rust's `Terminals`. `controller/driver.c` is the C side,
-  `recorder/src/bin/terminals.rs` the Rust side; `controller/scripts/*.ctl`
+  the pinned `terminals` recorder the Rust side; `controller/scripts/*.ctl`
   are hand-written scripts, `tools/gen_controller.py` writes seeded ones
   and `tools/controller_diff.py` runs both sides and compares.
 
@@ -38,19 +39,18 @@ snapshot; the outputs are compared byte for byte.
 ```sh
 cd core
 S=/some/scratch
+R=/path/to/pinned/reference   # the pinned Rust recorders, docs/parity.md
 python3 tests/terminal/tools/gen_streams.py
-CARGO_TARGET_DIR=$S/target cargo build --offline --release \
-    --manifest-path tests/terminal/recorder/Cargo.toml
 make BUILD=$S/build all test asan
 cd tests/terminal
-python3 compare.py $S/target/release/pam-desktop-terminal-recorder $S/build/terminal_driver cases/*.case
-python3 tools/fuzz_diff.py $S/target/release/pam-desktop-terminal-recorder $S/build/terminal_driver $S/fuzz 1 3000
+python3 compare.py $R/pam-desktop-terminal-recorder $S/build/terminal_driver cases/*.case
+python3 tools/fuzz_diff.py $R/pam-desktop-terminal-recorder $S/build/terminal_driver $S/fuzz 1 3000
 
 # the controller
 cd ../..
 make BUILD=$S/build $S/build/terminals_driver
 cd tests/terminal
-python3 tools/controller_diff.py $S/target/release/terminals $S/build/terminals_driver \
+python3 tools/controller_diff.py $R/terminals $S/build/terminals_driver \
     controller/scripts/*.ctl --seeds 0:500
 ```
 

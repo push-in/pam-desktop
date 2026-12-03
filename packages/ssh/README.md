@@ -1,6 +1,6 @@
 # PAM Desktop SSH
 
-SSH sessions for PAM Desktop applications: remote commands, SFTP with uploads and downloads, local port forwarding and interactive shells. Connections, encryption and transfers run in the host (russh, pure Rust crypto, no OpenSSL) on threads that exist only while a session is open; PHP hears results and events and never polls.
+SSH sessions for PAM Desktop applications: remote commands, SFTP with uploads and downloads, local port forwarding and interactive shells. Connections, encryption and transfers run in the host (libssh2 and Mbed TLS, vendored, no OpenSSL) on threads that exist only while a session is open; PHP hears results and events and never polls.
 
 ```php
 use Pam\DesktopSsh\{ExecResult, HostKeyMismatch, Shell, SftpListing, Ssh, SshException, SshOptions, SshSession};
@@ -57,4 +57,4 @@ When a native terminal element is attached to `Shell::channel()` (through the ho
 
 16 sessions; per session 8 commands at once, 8 shells, 16 forwards and 4 transfers. Commands, writes and reads are bounded by the 1 MiB module message (960 KiB of bytes); listings by 5000 entries. Methods, events and limits in full: [SSH](../../docs/ssh.md).
 
-Validation: `php packages/ssh/tests/run.php` from the framework repository, and the host's Rust tests, including an end-to-end test against OpenSSH in a container (see the docs).
+Validation: `php packages/ssh/tests/run.php` from the framework repository, and the host's SSH module tests (`make -C host/modules/ssh test`), including an end-to-end test against OpenSSH in a container (see the docs).

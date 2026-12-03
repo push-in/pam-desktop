@@ -61,7 +61,7 @@ The paths the application cannot start without (`vendor`, `composer.json`,
 hold them) cannot be excluded. The build also leaves out `.git`, `.pam`,
 `.pam-desktop` (the state of development runs), `.pamignore`, `.env`, `.env.*`,
 `dist`, `node_modules`, `target`, any directory tagged as a cache with a
-`CACHEDIR.TAG` (Cargo targets under any name, for instance), the output
+`CACHEDIR.TAG` (build caches under any name, for instance), the output
 directory itself and the nested
 `vendor` directories of vendored packages. `type=path` repositories and the
 local paths Composer recorded for them are removed from the bundled
@@ -169,7 +169,7 @@ on Linux and macOS the PAM runtime is installed when none exists, after
 consent (a prompt in a terminal, or `--yes` / `PAM_DESKTOP_AUTO_INSTALL=1`
 for CI): its archive must match the size and SHA-256 of the PAM release
 manifest, whose Ed25519 signature is checked against the pinned PAM release
-key, and it is unpacked in Rust (see
+key, and it is unpacked by the host itself (see
 [How the host finds PHP](getting-started.md#how-the-host-finds-php-and-the-package)).
 PAM has no Windows release, so on Windows the order is `PAM_DESKTOP_PHP`, the
 PHP that PAM Desktop installed, `php.exe` on `PATH`, and, when there is none
@@ -227,9 +227,10 @@ of the shipped extensions and bundles only the DLLs beside PHP they load (the
 official archive also carries glib, enchant, libpq and phpdbg, which most
 applications never load), plus the Visual C++ runtime DLLs PHP needs, copied
 from `System32` of the build machine (app-local deployment, so the machine
-the application is installed on needs no redistributable). A host built
-with the GNU toolchain loads `WebView2Loader.dll`, which must sit beside it;
-the MSVC toolchain links it statically.
+the application is installed on needs no redistributable). The host is
+built with mingw-w64 and loads `WebView2Loader.dll` at run time, the first
+time a `WebView` is shown; without it beside the host (or on the DLL search
+path) a `WebView` reports an error through `onError`.
 
 **The launcher** starts `pam-desktop run` on the bundled project with
 `PAM_DESKTOP_PHP` pointing at the bundled PHP, and exports
@@ -338,17 +339,16 @@ The host binary of a release is fetched by the Composer launcher
 published SHA-256 and keeps it in the cache of the user. `PAM_DESKTOP_HOST`
 points the launcher at a local binary instead, with no download.
 
-Building from this repository, the optional parts of the backends are Cargo
-features of `pam-desktop-host`, all enabled by default: `webview` (embedded
-web pages through WebView2 on Windows), `tray` (the
-tray icon on Linux) and `hotkeys` (global shortcuts on Linux), next to
-`sqlite`. A leaner host is built with, for
-example, `cargo build -p pam-desktop-host --no-default-features --features
-tray,sqlite`.
+Building from this repository, `make` writes the release host to
+`build/pam-desktop` (`make windows` writes `build/pam-desktop.exe`), and
+`make package VERSION=x.y.z TARGET=<triple>` packs it the way a release does.
+The host has no build options: WebView, the tray, global shortcuts, SQLite
+and SSH are always built in. See
+[Development](development.md#building-the-host).
 
 ## Verified on Linux
 
-Release host (`cargo build --release`), built and packaged on Ubuntu 24.04
+Release host (the Rust host of that date, built in release mode), built and packaged on Ubuntu 24.04
 (x86_64) with the PAM runtime as PHP, on 2026-11-08. The test application was
 a real point-of-sale application (an `index.php`, ~2 MB of PHP and templates,
 four Composer packages, a link scheme for OAuth). Everything below ran in a
@@ -363,7 +363,7 @@ local test server.
 | `appimage` | 39 MiB, built with the official `appimagetool` (it needs `file` on `PATH`); runs with `APPIMAGE_EXTRACT_AND_RUN=1` where FUSE is missing |
 | `rpm` | not exercised (no `rpmbuild` on the build machine) |
 
-Checked in the bundle: no `.git`, `.env*`, `tests`, `target`, Cargo caches or
+Checked in the bundle: no `.git`, `.env*`, `tests`, `target`, build caches or
 `evidence`; no symbolic links; nothing writable by others; directories,
 launchers and binaries 0755, the rest 0644 (root-owned in the `.deb`). Two
 things the build does not decide for you: files at the project root that only

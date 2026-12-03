@@ -1,5 +1,12 @@
 # PAM Desktop without Rust
 
+> **Status: complete.** Stage 10 is done: the Rust sources (`crates/`,
+> the Cargo and toolchain files, the Rust recorders) were removed, and CI and
+> the release workflow build and test the C host. This page is kept as the
+> historical plan and record of the port. Build and test instructions live in
+> [Development](development.md); comparing with the old Rust host is
+> described in [Parity](parity.md).
+
 Status: plan (branch `norust/plan`). Nothing is ported yet. This document is
 the plan and, once work starts, the running record of the port.
 

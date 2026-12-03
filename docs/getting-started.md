@@ -7,7 +7,7 @@ This page takes you from an empty directory to a running application, then expla
 - PHP 8.5 and Composer, or the [PAM CLI](https://github.com/push-in/pam), which brings both (`pam composer ...`, `pam desktop ...`). Ubuntu 24.04 and older package PHP 8.3 or older.
 - On Debian and Ubuntu: `sudo apt install libgtk-4-1 gstreamer1.0-plugins-base gstreamer1.0-plugins-good`. Every command of the host needs GTK, `init` included.
 - On Linux, to run a released host: glibc 2.35 or newer, GTK 4.6 or newer and the GStreamer plugins for media (Ubuntu 22.04 and later); WebKitGTK 6 (`libwebkitgtk-6.0-4`, Ubuntu 24.04 and later) only for applications that show a `WebView`. The released host is built on Ubuntu 22.04.
-- To build the host from a checkout instead: a Rust toolchain, 1.92 or newer (`rust-toolchain.toml` selects the stable channel) and, on Linux, `libgtk-4-dev`.
+- To build the host from a checkout instead: a C11 compiler and `make` (no Rust toolchain) and, on Linux, `build-essential pkg-config python3 zlib1g-dev libgtk-4-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev`. See [Development](development.md#building-the-host).
 
 [Platforms](platforms.md) has the details for each system.
 
@@ -95,14 +95,14 @@ To work on PAM Desktop itself, or to run the examples, build the host from the r
 git clone https://github.com/push-in/pam-desktop.git
 cd pam-desktop
 composer install
-cargo build -p pam-desktop-host
-target/debug/pam-desktop dev examples/counter
+make
+build/pam-desktop dev examples/counter
 ```
 
 `composer install` writes the `vendor/autoload.php` that the examples load. A project of your own uses that host through the launcher:
 
 ```bash
-PAM_DESKTOP_HOST=/path/to/pam-desktop/target/debug/pam-desktop vendor/bin/pam-desktop dev
+PAM_DESKTOP_HOST=/path/to/pam-desktop/build/pam-desktop vendor/bin/pam-desktop dev
 ```
 
 ## The command line

@@ -1,6 +1,6 @@
 # Win32 backend in C (stage 9)
 
-C port of `crates/pam-desktop-win32`. It implements the vtable of
+C port of the Rust crate `pam-desktop-win32` (now removed). It implements the vtable of
 `include/pam_desktop_backend.h`, and every function keeps the name of its
 Rust counterpart (`render_window`, `window_proc`, `paint_view`, …).
 
@@ -22,11 +22,13 @@ the SDK. A call goes through `D2(Interface, object, Method, args…)`.
 We chose this over a C++ shim for three reasons:
 
 - There is no C++ runtime and no second compiler.
-- The ABI is the COM ABI, the same one the Rust crate uses.
-- The header is regenerated mechanically:
+- The ABI is the COM ABI, the same one the Rust crate used.
+- The header is regenerated mechanically (it is checked in; regenerating
+  needs a copy of the sources of the `windows` 0.62.2 crate, for their
+  metadata, and the mingw-w64 headers):
 
 ```
-W=~/.cargo/registry/src/*/windows-0.62.2/src/Windows/Win32/Graphics/Direct2D
+W=<windows-0.62.2 crate sources>/src/Windows/Win32/Graphics/Direct2D
 python3 tools/gen_d2d1_vtbl.py $W/mod.rs $W/Common/mod.rs <mingw include>/all.h > include/d2d1_vtbl.h
 ```
 
@@ -64,19 +66,10 @@ The steps of a run:
    messages (see `replay/scripts/counter-clicks.input`).
 5. It logs every backend event as an `< event …` line.
 
-The Rust twin is the temporary `crates/pam-desktop-win32/src/trace.rs`,
-run through `examples/trace_replay.rs`. It does exactly the same, so the
-two runs compare byte for byte. Cross-build it offline:
-
-```
-PATH=<dir with x86_64-w64-mingw32-* wrappers that docker exec into the container>:$PATH \
-CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
-CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-L native=<copy of windows_x86_64_gnu-0.52.6/lib>" \
-cargo build --offline -p pam-desktop-win32 --example trace_replay --target x86_64-pc-windows-gnu
-```
-
-Copy `WebView2Loader.dll` (from the `webview2-com-sys` build dir) next to
-the Rust executable. Then compare the two runs:
+The Rust twin is a pinned reference binary, the `trace_replay` example of
+the removed Rust crate ([Parity](../../docs/parity.md)). It does exactly the
+same, so the two runs compare byte for byte. Keep `WebView2Loader.dll` next
+to it. Then compare the two runs:
 
 ```
 cmp c.png rust.png
@@ -86,26 +79,24 @@ python3 tools/compare_events.py c.events rust.events    # time_ms masked
 ## Pixel parity on a Windows runner or VM (later step)
 
 1. On Windows 10 1809+ or 11 x64, install:
-   - Rust stable with the `x86_64-pc-windows-gnu` target;
    - MSYS2, with `pacman -S mingw-w64-ucrt-x86_64-gcc make python`, or
      llvm-mingw.
 
    Have the WebView2 runtime present, as it is on Windows 11.
 2. Build the C side:
    `make -C backends/win32 CC=x86_64-w64-mingw32-gcc AR=x86_64-w64-mingw32-ar`.
-3. Build the Rust side:
-   `cargo build --release -p pam-desktop-win32 --example trace_replay --target x86_64-pc-windows-gnu`.
-   Copy `WebView2Loader.dll` next to it.
+3. Take the Rust side from the pinned reference set
+   ([Parity](../../docs/parity.md)), with `WebView2Loader.dll` next to it.
 4. Run the unit tests: `backends\win32\build\w32_tests.exe`. Every check
    must pass, including `test_draws_svg_upright`, which is skipped under
    Wine.
-5. For every `.pdt` under `crates/pam-desktop-ui/tests/traces` (and the
-   recorded app traces), run both replays at 100 %, 150 % and 200 % display
+5. For every `.pdt` of the reference trace corpus
+   ([Parity](../../docs/parity.md)), run both replays at 100 %, 150 % and 200 % display
    scale. Use the same arguments for both, with `settle-ms` 1000 and the
    matching `replay/scripts/*.input` when there is one:
    ```
    build\trace_replay.exe T.pdt c.png 1000 S.input c.events
-   target\...\examples\trace_replay.exe T.pdt rust.png 1000 S.input rust.events
+   <reference>\trace_replay.exe T.pdt rust.png 1000 S.input rust.events
    fc /b c.png rust.png
    python tools\compare_events.py c.events rust.events
    ```
@@ -116,16 +107,16 @@ python3 tools/compare_events.py c.events rust.events    # time_ms masked
    GPU. Both backends then fall back to `D3D_DRIVER_TYPE_WARP`
    (`device_new`).
 7. arm64: build the C side with llvm-mingw
-   `make CC=aarch64-w64-mingw32-clang AR=llvm-ar`. Build Rust for
-   `aarch64-pc-windows-gnullvm`. Repeat steps 4 and 5 on a Windows arm64
-   machine.
+   `make CC=aarch64-w64-mingw32-clang AR=llvm-ar`. Repeat steps 4 and 5 on
+   a Windows arm64 machine (step 5 needs an arm64 Rust replay in the
+   reference set).
 8. ASan: build with llvm-mingw `CFLAGS="-O1 -g -fsanitize=address"`. Run
    `w32_tests.exe` and the replays on Windows. The ASan runtime for mingw
    is clang only; it is not in the Wine image.
 
 ## Results under Wine (2026-12-02, all modules ported)
 
-Every Rust module now has its C counterpart (no stubs left):
+Every Rust module has its C counterpart (no stubs left):
 `input.c`, `shell.c` (menu bar, accelerators, popup menus, alerts, file
 dialogs, tray, toasts and badges, hot keys), `media.c` (Media Foundation
 engine), `webview.c` (WebView2 through its C COM vtables,
@@ -133,7 +124,8 @@ engine), `webview.c` (WebView2 through its C COM vtables,
 (UI Automation fragment providers as C COM objects), `instance.c`,
 `share.c` (WinRT `DataTransferManager`), `printing.c`. Accelerator labels
 upper-case keys with Rust's own `char::to_uppercase` table
-(`src/upper_table.h`, generated by `tools/gen_upper_table.rs`; all
+(`src/upper_table.h`, generated by a Rust tool that went with the Rust
+sources; all
 1,112,064 scalar values checked against Rust, `ß` → `SS`).
 
 | Check | Result |

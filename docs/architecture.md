@@ -1,6 +1,6 @@
 # Architecture
 
-PAM Desktop is two processes and a contract. A PHP worker describes the interface; a Rust host lays it out, keeps a retained scene and drives the views of the platform through one trait, `Backend`. This page explains how the pieces fit, for people who want to debug an application, port a backend or change the host.
+PAM Desktop is two processes and a contract. A PHP worker describes the interface; a C host lays it out, keeps a retained scene and drives the views of the platform through one vtable, `pam_desktop_backend`. This page explains how the pieces fit, for people who want to debug an application, port a backend or change the host.
 
 ```text
 ┌──────────────────────┐   stdin: events, module results   ┌───────────────────────────────────────────┐
@@ -14,7 +14,7 @@ PAM Desktop is two processes and a contract. A PHP worker describes the interfac
 
 ## Processes
 
-The host is the `pam-desktop` binary (`crates/pam-desktop-host`). It opens the first window, then starts the worker:
+The host is the `pam-desktop` binary (`host/`). It opens the first window, then starts the worker:
 
 ```text
 <php> packages/desktop/bin/pam-desktop-worker <entry script>
@@ -82,7 +82,7 @@ A failure payload is not a map: it is the message, as UTF-8 text.
 
 ## Frames
 
-`crates/pam-desktop-wire` defines three binary formats, all at protocol version 1.
+The wire protocol (`engine/src/protocol.c`, with the keys in `core/include/pd_keys.h`) defines three binary formats, all at protocol version 1.
 
 | Magic | Name | Direction | Content |
 | --- | --- | --- | --- |
@@ -162,21 +162,24 @@ The desktop table:
 
 Before starting the worker the host exports the highest identifiers it implements in `PAM_RENDERER_CONTRACT`. The PHP package never sends an extension identifier that the host did not declare; [Compatibility](compatibility.md) says what happens instead and which feature needs which identifier.
 
-## The crates
+## The components
 
-| Crate | Role |
+The host is C11. Each part is a directory of the repository:
+
+| Directory | Role |
 | --- | --- |
-| `pam-desktop-wire` | Encoding and decoding of frames, patches and mutation batches; the property, event and node kind tables; the protocol handshake. |
-| `pam-desktop-engine` | Keeps the last tree, applies patches, runs layout (flexbox, grids, text measured through a callback) and emits mutation batches. |
-| `pam-desktop-ui` | The platform-neutral render core: the worker channel, the scene, one controller per feature, the modules that need only the standard library, and the `Backend` trait. |
-| `pam-desktop-gtk`, `pam-desktop-appkit`, `pam-desktop-win32` | One implementation of `Backend` each. |
-| `pam-desktop-host` | The binary: command line, `pam-desktop.json`, `init`, application directories, the HTTP client with a TLS stack, SQLite, the keychain, packaging and updates. It starts the backend of the system it was built for. |
+| `engine/` | The shared C layout engine of PAM Native (desktop profile), vendored unchanged: encoding and decoding of frames, patches and mutation batches; keeps the last tree, applies patches, runs layout (flexbox, grids, text measured through a callback) and emits mutation batches. |
+| `core/` | The platform-neutral render core: the worker channel, the scene, one controller per feature, the modules that need no platform library, the property, event and node kind tables (`pd_keys.h`) and the trace recorder. |
+| `pixels/` | Chromium's CPU compositing of `backdrop-filter: blur()` boxes, their fill and shadows, shared by the backends. |
+| `include/` | `pam_desktop_backend.h`, the backend vtable. |
+| `backends/gtk`, `backends/appkit`, `backends/win32` | One implementation of the vtable each. |
+| `host/` | The binary: command line, `pam-desktop.json`, `init`, application directories, the HTTP client, SQLite, the keychain, WebSocket, packaging and updates; `host/modules/ssh` is the SSH module. It starts the backend of the system it was built for. |
 
-The wire and engine crates started as a copy of PAM Native's and are licensed under Apache 2.0; the rest is MIT. See `NOTICE`.
+The wire protocol and the engine started as a copy of PAM Native's and are licensed under Apache 2.0; the rest is MIT. See `NOTICE`.
 
 ## The render core
 
-Everything in the core runs on the UI thread. `runtime.rs` is the glue: one pass of `drain` applies all the work that is queued, then flushes the scene to the backend and the outgoing events to the worker, once.
+Everything in the core runs on the UI thread. `core/src/runtime.c` is the glue: one pass of `drain` applies all the work that is queued, then flushes the scene to the backend and the outgoing events to the worker, once.
 
 ```text
 backend events ─┐
@@ -190,11 +193,11 @@ inbox (threads) ┘
 4. Every **controller** sees each change and reacts. Controllers may change the scene themselves (add chrome, set overrides), so the runtime repeats until the scene is quiet.
 5. The **scene** pushes the minimal set of commands to the backend: frames, decorations, text, layers, children.
 6. Events produced for PHP during the pass are sent, followed by one flush marker.
-7. A backend may report events from inside a `Backend` call made during the pass (a scroll that lands, a focus that moves). `drain` then runs another pass for them, up to eight passes in a row.
+7. A backend may report events from inside a backend call made during the pass (a scroll that lands, a focus that moves). `drain` then runs another pass for them, up to eight passes in a row.
 
 ### The scene
 
-`scene.rs` holds every node the engine mounted, plus the nodes the core creates for its own chrome (tab bars, modal backdrops, headers, toasts, error reports). Core-made nodes have ids with the top bit set, so they never collide with PHP ids.
+`core/src/scene.c` holds every node the engine mounted, plus the nodes the core creates for its own chrome (tab bars, modal backdrops, headers, toasts, error reports). Core-made nodes have ids with the top bit set, so they never collide with PHP ids.
 
 For each node the scene resolves ready-to-paint state from the properties: a `Decoration` (background, borders, radii, shadow), a `LayerState` (opacity, transform, clipping), text and image content. Three mechanisms let controllers change how a node looks without touching its properties:
 
@@ -206,38 +209,38 @@ For each node the scene resolves ready-to-paint state from the properties: a `De
 
 Each feature is one module with the same shape: `on_change` for scene changes, `after_commit` once a batch is applied, and handlers for the events it cares about. A controller never calls a backend. It changes the scene, queues events for PHP, or queues a host command.
 
-| Module | Owns |
+| Module (`core/src/`) | Owns |
 | --- | --- |
-| `interaction.rs` | Hit testing; the press state machine (press, long press, double tap, retention); hover; state styles; focus and key events. |
-| `inputs.rs`, `input_format.rs` | The controlled-value protocol of text inputs; masks and currency. |
-| `motion.rs`, `animator.rs` | Implicit transitions, presets, keyframes, programs, shimmer, on one frame-clock sampler. |
-| `scrolling.rs` | Scroll events, programmatic scrolling, sticky headers, list windowing, sections, refresh. |
-| `gestures.rs` | Gesture detectors, drag contracts, native transforms. |
-| `images.rs` | Source resolution, downloads, the disk cache, shared decoded images, load events. |
-| `media.rs` | Source resolution, the media cache, the play gate, progress, clock and bar bindings. |
-| `webview.rs` | Page source, navigation policy, load timeout, bridge events. |
-| `drawing.rs` | `Canvas` and `DrawingCanvas` as lists of draw commands. |
-| `terminal.rs` | `Terminal`: a VT emulator fed by the terminal hub, painted as draw commands; keys, selection, scrollback. |
-| `selection.rs`, `dragdrop.rs` | Text selection with the pointer; dragging text between elements. |
-| `controls.rs` | The switch and the activity indicator, drawn by the host. |
-| `presenter/navigation.rs`, `header.rs`, `tabs.rs`, `modal.rs`, `coverage.rs` | Stack transitions, the header, the tab bar, modals and sheets, route covered and focused events. |
-| `windows.rs` | Secondary windows. |
-| `accessibility.rs` | Role, name, state and actions of a node. |
-| `observers.rs` | Intersect, resize and mutate observers. |
-| `error_overlay.rs`, `toast.rs`, `chrome.rs` | Host chrome: error reports and toasts. |
-| `runtime_shell.rs`, `shell.rs` | The `desktop` module: menus, tray, shortcuts, dialogs, notifications, window commands. |
-| `modules/*`, `runtime_modules.rs` | Storage, files, HTTP, image prefetch, timers, system information, device status (`probe.rs`), links; calls that need the window or the backend. |
-| `watch.rs` | The development file watcher. |
+| `interaction.c` | Hit testing; the press state machine (press, long press, double tap, retention); hover; state styles; focus and key events. |
+| `inputs.c`, `input_format.c` | The controlled-value protocol of text inputs; masks and currency. |
+| `motion.c`, `animator.c` | Implicit transitions, presets, keyframes, programs, shimmer, on one frame-clock sampler. |
+| `scrolling.c` | Scroll events, programmatic scrolling, sticky headers, list windowing, sections, refresh. |
+| `gestures.c` | Gesture detectors, drag contracts, native transforms. |
+| `images.c` | Source resolution, downloads, the disk cache, shared decoded images, load events. |
+| `media.c` | Source resolution, the media cache, the play gate, progress, clock and bar bindings. |
+| `webview.c` | Page source, navigation policy, load timeout, bridge events. |
+| `drawing.c` | `Canvas` and `DrawingCanvas` as lists of draw commands. |
+| `terminal_*.c` | `Terminal`: a VT emulator fed by the terminal hub, painted as draw commands; keys, selection, scrollback. |
+| `selection.c`, `drag_drop.c` | Text selection with the pointer; dragging text between elements. |
+| `controls.c` | The switch and the activity indicator, drawn by the host. |
+| `presenter_navigation.c`, `presenter_header.c`, `presenter_tabs.c`, `presenter_modal.c`, `presenter_coverage.c` | Stack transitions, the header, the tab bar, modals and sheets, route covered and focused events. |
+| `windows.c` | Secondary windows. |
+| `accessibility.c` | Role, name, state and actions of a node. |
+| `observers.c` | Intersect, resize and mutate observers. |
+| `error_overlay.c`, `toast.c`, `chrome.c` | Host chrome: error reports and toasts. |
+| `runtime_shell.c`, `shell.c` | The `desktop` module: menus, tray, shortcuts, dialogs, notifications, window commands. |
+| `module_*.c`, `runtime_modules.c` | Storage, files, HTTP, image prefetch, timers, system information, device status (`module_probe.c`), links; calls that need the window or the backend. |
+| `host/src/host.c`, `core/src/watch.c` | The development file watcher: the host picks the directories (`watch` of the runtime configuration) and the core polls them on the `pam-watch` thread, restarting the worker when they change. |
 
 Navigation, tabs and modals are implemented here, on top of plain scene nodes, instead of with each platform's navigation controllers and dialogs. That is why they behave identically on every backend.
 
-## The `Backend` contract
+## The backend contract
 
-`crates/pam-desktop-ui/src/backend.rs` is the trait every platform implements. The core owns the scene; a backend owns the native objects. **Backends never interpret wire properties.** They receive resolved state through small retained-mode commands and report raw input back.
+`include/pam_desktop_backend.h` is the vtable every platform implements ([Backend ABI](backend-abi.md)). The core owns the scene; a backend owns the native objects. **Backends never interpret wire properties.** They receive resolved state through small retained-mode commands and report raw input back.
 
 A node is backed by one of seven view classes:
 
-| `ViewClass` | Native object |
+| View class (`pam_desktop_view_class`) | Native object |
 | --- | --- |
 | `Box` | A decorated box with optional text and image content, and children. |
 | `Scroll` | A scrolling viewport; its children live in content coordinates. |
@@ -262,9 +265,9 @@ The commands, by group:
 | Desktop shell | `set_menu_bar`, `popup_menu`, `set_tray`, `pick_files`, `notify`, `window_command`, `window_state`, `set_shortcuts`, `set_cursor`, `set_tooltip`, `begin_window_drag` |
 | Application | `quit` |
 
-`announce`, `screen_reader_active` and `set_content_protection` have default implementations that answer `false`: a backend that cannot do one of them leaves it out.
+`announce`, `screen_reader_active` and `set_content_protection` may be left NULL in the vtable, which answers `false`: a backend that cannot do one of them leaves it out.
 
-What a backend reports is one enum, `BackendEvent`: pointer and key events, focus changes, input edits, scroll offsets, wheel, magnify and rotate gestures, dropped files and text, window state and size, appearance changes (`AppearanceChanged`), text scale and reduced motion changes (`MetricsChanged`, after which the core reads `window_metrics` again), links handed to the running application (`OpenUrl`), menu, shortcut, tray and notification activations, media and web view events, decoded images, accessibility actions, and the two clock events `Frame` and `Wake`.
+What a backend reports is one event type, `pam_desktop_backend_event`: pointer and key events, focus changes, input edits, scroll offsets, wheel, magnify and rotate gestures, dropped files and text, window state and size, appearance changes (`AppearanceChanged`), text scale and reduced motion changes (`MetricsChanged`, after which the core reads `window_metrics` again), links handed to the running application (`OpenUrl`), menu, shortcut, tray and notification activations, media and web view events, decoded images, accessibility actions, and the two clock events `Frame` and `Wake`.
 
 Three properties of the contract are worth knowing:
 
@@ -272,7 +275,7 @@ Three properties of the contract are worth knowing:
 - **State is declarative where a platform object has a life of its own.** `set_media` and `set_web_view` take the whole state the player or the page should be in; the backend compares it with the previous one and acts on the difference.
 - **Interaction is not the backend's job.** A backend forwards raw pointer and key events of a window. Hit testing, presses, hover, gestures, selection and drag thresholds are decided by the core, once, for every platform.
 
-`testing.rs` provides a backend that records every command. The core's tests run against it, without a display.
+The core's tests (`core/tests/`) run against backends that record every command (`core/src/trace_backend.c` and the harness of `core/tests/unit`), without a display.
 
 ## What runs without PHP
 
@@ -295,7 +298,7 @@ A slow PHP handler delays the next frame of *content*; it does not stall an anim
 
 | Thread | Work |
 | --- | --- |
-| UI thread | The platform's main loop, the runtime, the engine, the scene, every controller and every `Backend` call. |
+| UI thread | The platform's main loop, the runtime, the engine, the scene, every controller and every backend call. |
 | `pam-worker-read` | Reads worker messages and posts them to the inbox. |
 | `pam-worker-write` | Writes to the worker, coalescing whatever is queued into one write. |
 | `pam-watch` | Development only: polls the project for changes. |

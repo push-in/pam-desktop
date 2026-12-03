@@ -1,8 +1,9 @@
 # ssh module (C, libssh2 + mbedTLS + Monocypher)
 
-The `ssh` module of the host in C: the port of
-`crates/pam-desktop-host/src/modules/ssh/` with the same requests, replies,
-events, limits and failure messages to PHP.
+The `ssh` module of the host in C: the port of the Rust host's ssh module
+(removed with the Rust sources) with the same requests, replies, events,
+limits and failure messages to PHP. It is always linked into
+`pam-desktop`; `make test` at the repository root runs its unit tests.
 
 - `src/`: the module. `ssh_platform.[ch]` holds what differs between POSIX and
   Windows (sockets, poll, the wake channel, local files).
@@ -14,8 +15,8 @@ events, limits and failure messages to PHP.
   - `test_ssh.c`: the Rust unit tests and `tests.rs`, ported.
   - `sshd_container.sh`, `make_test_keys.py`: a throwaway OpenSSH server and
     user keys in every supported format.
-  - `parity.py`, `ssh_parity_driver.c`, `rust_parity/`: the same scenario run
-    through C and Rust.
+  - `parity.py`, `ssh_parity_driver.c`: the same scenario run through C and
+    the pinned Rust reference driver ([Parity](../../../docs/parity.md)).
   - `wine.sh`: the Windows build and its unit tests under Wine.
 
 ## Build and test

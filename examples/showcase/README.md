@@ -16,8 +16,8 @@ From the repository root:
 
 ```bash
 composer install
-cargo build -p pam-desktop-host
-target/debug/pam-desktop dev examples/showcase
+make
+build/pam-desktop dev examples/showcase
 ```
 
 Templates are in `resources/views`, single-file components in

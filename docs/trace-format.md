@@ -2,18 +2,18 @@
 
 A `.pdt` trace is the record of one run of the PAM Desktop render core. It holds what came in (backend events, worker messages, other inbox items, the clock) and what the core did (every `Backend` call with its answer, every message to the worker). The C port is proved against it in two ways:
 
-- **Core parity.** Drive the core on the inputs of a trace. The trace it writes must be byte-identical to the recorded one. The Rust driver does this today; the C core's driver must write the same bytes.
+- **Core parity.** Drive the core on the inputs of a trace. The trace it writes must be byte-identical to the recorded one. The C core's trace driver must write the same bytes as the Rust driver did (the Rust reference survives as pinned binaries, see [Parity](parity.md)).
 - **Backend parity.** Replay the backend calls of a trace into a backend and capture the window. The pixels must equal the live run's capture.
 
 Normative sources:
 
-- `crates/pam-desktop-ui/src/trace/`:
-  - `codec.rs`: values.
-  - `types.rs`: field order of every type.
-  - `mod.rs`: hooks and inputs.
-  - `backend.rs`: calls.
-  - `driver.rs`, `replay.rs`.
-- `crates/pam-desktop-gtk/src/trace.rs`: GTK recording, capture and replay.
+- `core/src/` (C ports of the Rust `trace/` module, which defined the format):
+  - `trace_codec.c`: values.
+  - `trace_types.c`: field order of every type.
+  - `trace.c`, `core/include/pd_trace_hooks.h`: hooks and inputs.
+  - `trace_backend.c`: calls.
+  - `core/tools/trace_driver.c`: the driver.
+- `backends/gtk/replay/`: the GTK replay; `pam_desktop_gtk_capture_window` in `backends/gtk/src/backend.c`: the capture.
 - `scripts/trace/channel-proxy.php`: proxy captures.
 
 ## Lines
@@ -68,7 +68,7 @@ Tokens are separated by one space; `{` and `[` take no space after them.
 | `[a b c]` | a list or slice; arrays (`[T; N]`) too |
 | `{a b}` | a tuple |
 
-`Option<T>` is `-` or the value itself. The C writer must use the field order of `types.rs` (the `pdt_struct!`/`pdt_enum!` lists); it follows the Rust declarations.
+`Option<T>` is `-` or the value itself. The C writer uses the field order of `trace_types.c`, which follows the declarations of the Rust `types.rs` (the `pdt_struct!`/`pdt_enum!` lists).
 
 ## Synchronisation (how a trace is driven)
 
@@ -116,7 +116,9 @@ The driver (`trace::driver::drive`) replays that order:
 
 It never calls completion closures (alerts, menus, files, clipboard, print). What they posted is in the recorded inbox.
 
-## Hooks in the Rust core (temporary, `crates/pam-desktop-ui`)
+## Hooks in the Rust core (historical)
+
+The Rust core, now removed, carried these hooks; the C core has their counterparts in `core/src/trace.c` and `core/include/pd_trace_hooks.h`.
 
 | Where | Hook |
 |---|---|
@@ -135,13 +137,15 @@ When no trace is active, every hook is one relaxed atomic load.
 
 ## Recording a live run (GTK, under Xvfb)
 
+The C host does not read `PAM_DESKTOP_TRACE`: live runs are recorded with the pinned Rust reference host (see [Parity](parity.md)), here `$RUST_HOST`.
+
 ```sh
 env -u WAYLAND_DISPLAY \
   PAM_DESKTOP_TRACE=run.pdt \
   PAM_DESKTOP_TRACE_CAPTURE=live.png \
   PAM_DESKTOP_TRACE_CAPTURE_AFTER=5000 \
   PAM_DESKTOP_WINDOW=800x600 \
-  xvfb-run -a -s "-screen 0 1280x800x24" target/debug/pam-desktop run examples/counter
+  xvfb-run -a -s "-screen 0 1280x800x24" "$RUST_HOST" run examples/counter
 ```
 
 `PAM_DESKTOP_TRACE_CAPTURE` makes the run do three things after `PAM_DESKTOP_TRACE_CAPTURE_AFTER` ms (3000 by default):
@@ -155,11 +159,15 @@ Input can be sent with `xdotool` (click, type) while the run lasts.
 ## Driving and replaying
 
 ```sh
-cargo run -p pam-desktop-ui --example trace_driver -- run.pdt driven.pdt   # Rust core
-cmp run.pdt driven.pdt                                                     # must be identical
-xvfb-run -a cargo run -p pam-desktop-gtk --example trace_replay -- run.pdt replay.png 1500
+make -C core                                     # core/build/trace_driver
+make -C backends/gtk replay                      # backends/gtk/build/pam-desktop-gtk-replay
+core/build/trace_driver run.pdt driven.pdt
+cmp run.pdt driven.pdt                           # must be identical
+xvfb-run -a backends/gtk/build/pam-desktop-gtk-replay run.pdt replay.png 1500
 # live.png and replay.png must be pixel-identical
 ```
+
+`make corpus CORPUS=dir` runs the driver over a whole corpus (`scripts/trace/corpus.sh`). The Rust driver and replay are pinned binaries ([Parity](parity.md)).
 
 The replay works as follows:
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Parity check of core/ against crates/pam-desktop-ui.
 #   tests/parity/run.sh RECORDER DRIVER OUTDIR [SEEDS] [COUNT]
-# RECORDER: the built recorder (recorder/, cargo build --release --offline)
+# RECORDER: the pinned Rust reference recorder (docs/parity.md)
 # DRIVER:   build/parity_driver (make parity)
 # Writes cases-<seed>.txt, rust-<seed>.txt and c-<seed>.txt to OUTDIR and
 # fails on the first seed whose outputs differ (first differing line shown).

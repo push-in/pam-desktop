@@ -1,13 +1,15 @@
 # Backend ABI (`include/pam_desktop_backend.h`)
 
-The C contract between the render core and a platform backend, for the port
-of PAM Desktop to C (`docs/rustless-plan.md`, stages 5, 6, 8, 9). It is a
-one-to-one translation of `crates/pam-desktop-ui/src/backend.rs`: the
-`Backend` trait (62 methods; the plan's "57" predates five later additions)
-becomes `pam_desktop_backend_vtable`, `BackendEvent` (32 variants) becomes
-`pam_desktop_backend_event`, and the value types the methods take (from
+The C contract between the render core and a platform backend, written for
+the port of PAM Desktop to C (`docs/rustless-plan.md`, stages 5, 6, 8, 9). It
+was a one-to-one translation of the Rust `crates/pam-desktop-ui/src/backend.rs`:
+the `Backend` trait (62 methods; the plan's "57" predates five later
+additions) became `pam_desktop_backend_vtable`, `BackendEvent` (32 variants)
+became `pam_desktop_backend_event`, and the value types the methods take (from
 `style.rs`, `text.rs`, `shell.rs`, `accessibility.rs`, `printing.rs`,
-`geometry.rs`, `color.rs`) become plain structs.
+`geometry.rs`, `color.rs`) became plain structs. The Rust sources have since
+been removed; the pinned Rust reference binaries used to compare the two are
+described in [Parity](parity.md). The Rust names below are that provenance.
 
 ## Shape
 

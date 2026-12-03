@@ -1,20 +1,19 @@
 # PAM Desktop host runtime in C
 
-Stage 7 of [docs/rustless-plan.md](../docs/rustless-plan.md): the native host of PAM Desktop (`crates/pam-desktop-host`) in portable C11, with no Rust crate behind it. It finds or installs PHP, starts the worker, reads and verifies the manifest and bundles, and serves the host modules (`secure-storage`, `sqlite`, `websocket`, `updates`); `apply-update`, the signed updater, `.tar.gz` extraction, the HTTP client and the dev URL handlers are here too. The `ssh` module is stage 7b (`host/modules/ssh`); `adapters/ssh` plugs it into the render core next to these.
+Stage 7 of [docs/rustless-plan.md](../docs/rustless-plan.md): the native host of PAM Desktop, ported from the Rust crate `pam-desktop-host` to portable C11; the Rust sources are gone. It finds or installs PHP, starts the worker, reads and verifies the manifest and bundles, and serves the host modules (`secure-storage`, `sqlite`, `websocket`, `updates`); `apply-update`, the signed updater, `.tar.gz` extraction, the HTTP client and the dev URL handlers are here too. The `ssh` module is stage 7b (`host/modules/ssh`); `adapters/ssh` plugs it into the render core next to these.
 
-The render core and the platform backends are separate stages. Until they link with the host, `main.c` carries a weak `pam_backend_run` that says no backend is linked, so every other command works.
+The render core and the platform backends are separate stages. `make app` (called by the top-level `make`) links them with the host into `pam-desktop`, through `adapters/backend_link.c`; on its own, `main.c` carries a weak `pam_backend_run` that says no backend is linked, so every other command works.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `src/` | the host (one file per Rust module: `host.c` = `main.rs`, `updater.c` = `updater.rs`, …) |
+| `src/` | the host (one file per module of the Rust host it replaced: `host.c` = `main.rs`, `updater.c` = `updater.rs`, …) |
 | `src/core_adapter.c`, `src/core_assumed.h` | the host modules as the core's `pd_host_module` |
 | `adapters/ssh/` | the ssh module as a `pd_host_module` (see below) |
 | `adapters/core_link.c` | end to end against the real core (`make core-test`) |
 | `include/pam_http.h` | the HTTP client interface the core's `pd_http` takes (the core keeps a literal copy) |
 | `tests/` | unit tests (`*_test.c`), the C fixture recorder, `compare.py` (Rust × C) |
-| `rust-recorder/` | the Rust side of the fixtures, built from the Rust host's sources |
 | `vendor/` | SQLite, Monocypher, BearSSL (AES-GCM), Ryu, Mozilla roots; see `vendor/UPSTREAM` |
 
 Loaded at run time, not vendored: zlib (linked), libcurl (`dlopen`) and, on Linux, libsecret (`dlopen`).
@@ -28,7 +27,7 @@ make asan       # the same under ASan + UBSan (build-asan/)
 make glibc      # the newest glibc symbol the binary needs (must be <= 2.35)
 ```
 
-Rust × C fixtures (needs the Rust recorder: `cargo build --offline --release` in `rust-recorder/`):
+Rust × C fixtures (`RUST_RECORDER` is the pinned Rust reference recorder, see [Parity](../docs/parity.md)):
 
 ```sh
 python3 tests/compare.py RUST_RECORDER build/recorder WORK_DIR [only...]
@@ -72,17 +71,11 @@ After the merge `SSH_DIR` defaults to `modules/ssh` and `CORE_DIR` to `../core`.
 
 ## Windows
 
-What exists for Windows today, precisely:
+`make windows` builds the whole host for Windows with mingw-w64 except `dev_links.c` (Linux only): zlib 1.3.1's inflate is vendored (Windows has no zlib), TLS goes through SChannel (`curl_windows.c`, `stream_windows.c`, over Winsock), secrets through the Credential Manager (`keychain_windows.c`). `make windows-test` runs `json_test`, `windows_test`, `core_adapter_test`, `host_test` and `net_test` under Wine; `tests/windows-build.sh` does the same in a container. The `pam-desktop.exe` executable, with the core and the Win32 backend, is linked by `make windows` at the repository root.
 
-- **Builds and is tested with mingw-w64** (`make windows`; tests `make windows-test` under Wine, or `tests/windows-build.sh` in a container): `util.c` (UTF-8 paths through the wide Win32 API), `json.c`, `json_struct.c`, `ryu_d2d.c`, `manifest.c`, `pe.c` (PE imports and delay loads), `windows_php.c` (picking, verifying and configuring the official PHP 8.5 build of windows.php.net), `console.c` (attach to the parent console). Under Wine: `json_test.exe` 45/45 checks, `windows_test.exe` 210/210.
-- **Passes a mingw-w64 syntax check (`-fsyntax-only`) but is not linked into any Windows program or test**: `windows_install.c` (download, verify, extract and move PHP into `%LOCALAPPDATA%\PAM Desktop\php\<version>`, run it once to check it, read the system certificate store), `host.c`, `main.c`, `paths.c`, `module.c`, `aes_gcm.c`, `ed25519.c`, `sqlite_module.c`, `updates_module.c`, `uri.c`, `wiremap.c`, `core_adapter.c`.
-- **Does not build for Windows yet** (POSIX only): `http_client.c` (BSD sockets, libcurl through `dlopen`), `websocket_module.c` (sockets), `secure_storage.c` (`O_CLOEXEC`; and only the Linux keychain exists, `keychain_linux.c` = libsecret: no Credential Manager store, no macOS Keychain store), `updater.c`, `bundle.c`, `dev_links.c`, `runtime_install.c` (`posix_spawn`, `sys/wait.h`), `tar_gz.c` (needs zlib for mingw). So there is no `pam-desktop-host.exe` yet, and the Windows parts of `apply-update` (waiting for the parent, relaunch), WinHTTP or curl, and Credential Manager are not written in C.
-
-Steps on a real Windows 10/11 x64 machine (from this worktree):
+Steps on a real Windows 10/11 x64 machine:
 
 1. Install MSYS2, open the *MINGW64* shell, `pacman -S --needed mingw-w64-x86_64-gcc make`.
 2. `cd host && make windows WINDOWS_CC=gcc WINDOWS_AR=ar` (or cross-build on Linux with `make windows` and copy `host/build-windows/*.exe`).
-3. Run `build-windows\json_test.exe` and `build-windows\windows_test.exe` from `cmd.exe`: expect `4 tests, 45 checks, 0 failures` and `9 tests, 210 checks, 0 failures` (the same counts as under Wine; Linux runs 212 because two checks have POSIX variants). A failure prints the file, the line and the check.
-4. Report the Windows build number (`ver`) with the two summary lines.
-
-Not testable on Windows yet: secure storage, the HTTP client, WebSockets, updates and `apply-update` (see the list above).
+3. Run each `build-windows\*_test.exe` from `cmd.exe`; each ends with a `N tests, M checks, F failures` line. A failure prints the file, the line and the check.
+4. Report the Windows build number (`ver`) with the summary lines.

@@ -27,4 +27,4 @@ The dialog includes the operating system's PDF output option where available. `A
 
 Limits: 100 pages, 5,000 blocks, 1 MiB text and 2 MiB serialized document. Paper width is 72–2,880 points; height is 72–8,640 points. Blocks must fit their page. These limits are enforced in PHP and again in the native host. Windows spools on a worker thread so slow drivers do not block the app UI. Fonts/layout may vary slightly between operating systems.
 
-Validation: `php packages/desktop-printing/tests/printing.php` from the framework repository, plus the core Rust printing tests. Linux native Print to File was exercised and its generated PDF's text and paper dimensions verified. AppKit and Win32 were cross-compiled; printer/device testing on those systems is still required.
+Validation: `php packages/desktop-printing/tests/printing.php` from the framework repository, plus the core's C printing tests (`core/tests/unit/unit_printing.c`, run by `make test`). Linux native Print to File was exercised and its generated PDF's text and paper dimensions verified. AppKit and Win32 were cross-compiled; printer/device testing on those systems is still required.

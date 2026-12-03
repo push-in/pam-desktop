@@ -1,8 +1,9 @@
 # AppKit backend in C/Objective-C
 
-Stage 8 of `docs/rustless-plan.md`: a port of `crates/pam-desktop-appkit` to
-Objective-C with ARC that implements `include/pam_desktop_backend.h`. Each
-`src/*.m` file is the Rust module of the same name, with the same function
+Stage 8 of `docs/rustless-plan.md`: a port of the Rust crate `pam-desktop-appkit`
+(now removed) to Objective-C with ARC that implements
+`include/pam_desktop_backend.h`. Each `src/*.m` file is the Rust module of the
+same name, with the same function
 names (`impl Foo` methods are methods of `PABFoo`; the vtable entries of
 `backend.m` are the trait methods with an `appkit_` prefix).
 
@@ -14,8 +15,8 @@ names (`impl Foo` methods are methods of `PABFoo`; the vtable entries of
   Win32 backend's (stage 9, themselves from GTK stage 6), with origin notes.
   The shim stands in for the core helpers until the C core lands.
 - `replay/main.m`: `trace_replay <trace.pdt> <capture.png> [settle-ms]
-  [input-script|-] [events.pdt]`. Its Rust twin is the temporary
-  `crates/pam-desktop-appkit/examples/trace_replay.rs`.
+  [input-script|-] [events.pdt]`. Its Rust twin is a pinned reference binary
+  ([Parity](../../docs/parity.md)).
 
 ## Build (macOS 12+, Xcode command line tools)
 
@@ -29,9 +30,10 @@ Floats are compiled with `-ffp-contract=off` so they round like Rust.
 
 ## Parity proof
 
-    cargo +stable build -p pam-desktop-appkit --example trace_replay   # rustc >= 1.92
     make PIXELS=...                       # build/trace_replay, build/libnoscreen.dylib
-    tools/proof.sh target/debug/examples/trace_replay build/trace_replay traces out
+    tools/proof.sh $RUST_REPLAY build/trace_replay traces out
+
+`$RUST_REPLAY` is the pinned Rust AppKit `trace_replay` ([Parity](../../docs/parity.md)).
 
 `tools/proof.sh` replays every trace (not the `.proxy.pdt` ones) with both
 backends, captures the main window in process (the layer tree rendered into a

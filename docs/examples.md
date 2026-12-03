@@ -8,14 +8,14 @@ Every directory under `examples/` is a runnable application that exercises one f
 git clone https://github.com/push-in/pam-desktop.git
 cd pam-desktop
 composer install
-cargo build -p pam-desktop-host
-target/debug/pam-desktop dev examples/counter
+make
+build/pam-desktop dev examples/counter
 ```
 
 `composer install` writes the `vendor/autoload.php` that the examples load. `dev` restarts the PHP worker when a source file changes and keeps `#[State]` values across the restart. `run` starts the application without the watcher, with production error handling:
 
 ```bash
-target/debug/pam-desktop run examples/showcase
+build/pam-desktop run examples/showcase
 ```
 
 Every directory under `examples/` is a runnable application that exercises one feature:
