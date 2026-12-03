@@ -100,23 +100,3 @@ void pd_windows_on_resized(pd_controller *self, pam_desktop_window_id window, pa
 
 void pd_windows_on_close_requested(pd_controller *self, pd_ctx *ctx, pam_desktop_window_id window) {
 }
-
-
-
-
-
-
-
-
-
-
-
-bool pd_print_document_decode(pd_str text, pam_desktop_print_document *out, char **error) {
-    *error = pd_xstrndup("Native printing is not ported yet", 33);
-    memset(out, 0, sizeof *out);
-    return false;
-}
-
-void pd_print_document_free(pam_desktop_print_document *document) {
-}
-

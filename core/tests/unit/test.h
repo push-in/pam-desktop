@@ -64,5 +64,7 @@ extern const pd_test pd_net_tests[];
 extern const size_t pd_net_test_count;
 extern const pd_test pd_render_tests[];
 extern const size_t pd_render_test_count;
+extern const pd_test pd_printing_tests[];
+extern const size_t pd_printing_test_count;
 
 #endif

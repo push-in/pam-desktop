@@ -22,6 +22,7 @@
 
 #include "pd_context.h"
 #include "pd_controller.h"
+#include "pd_printing.h"
 #include "pd_scrolling.h"
 #include "pd_terminals.h"
 #include "pd_runtime.h"
@@ -76,12 +77,6 @@ void pd_windows_on_resized(pd_controller *self, pam_desktop_window_id window, pa
 void pd_windows_on_close_requested(pd_controller *self, pd_ctx *ctx, pam_desktop_window_id window);
 
 /* ---- shell: ported by stage 5b, see pd_shell.h ---------------------------------------- */
-
-/* ---- printing.rs (not ported yet) -------------------------------------------------- */
-
-/* `printing::Document::decode`; `error` malloc'd on failure. */
-bool pd_print_document_decode(pd_str text, pam_desktop_print_document *out, char **error);
-void pd_print_document_free(pam_desktop_print_document *document);
 
 /* runtime_modules.rs `save_file`, `pick_files`, `share_files`: the native
  * dialogs and the sandbox of the files module. */

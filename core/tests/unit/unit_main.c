@@ -28,6 +28,7 @@ int main(void) {
     total += run_all(pd_chrome_tests, pd_chrome_test_count, &passed);
     total += run_all(pd_net_tests, pd_net_test_count, &passed);
     total += run_all(pd_render_tests, pd_render_test_count, &passed);
+    total += run_all(pd_printing_tests, pd_printing_test_count, &passed);
     printf("unit tests: %d/%d passed\n", passed, total);
     return passed == total ? 0 : 1;
 }
