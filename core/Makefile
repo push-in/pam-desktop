@@ -52,7 +52,8 @@ CORE_LIB = $(BUILD)/libpam_desktop_core.a
 TEST_SOURCES = $(wildcard tests/unit/*.c)
 RUNTIME_TEST_SOURCES = $(wildcard tests/runtime/*.c)
 PARITY_SOURCES = tests/parity/driver.c tests/parity/trace.c
-PARITY_INCLUDES = tests/parity/presenters.inc tests/parity/driver_media.c
+PARITY_INCLUDES = tests/parity/presenters.inc tests/parity/driver_media.c tests/parity/controllers.inc.c \
+	tests/parity/trace.h
 TERMINAL_UNIT_SOURCES = $(wildcard tests/terminal/unit/*.c)
 TERMINAL_SCRIPTS = $(wildcard tests/terminal/controller/scripts/*.ctl)
 TEXT_UNIT_SOURCES = tests/text/unit_text.c tests/text/harness.c
@@ -194,6 +195,8 @@ asan: $(BUILD)/unit_tests_san $(BUILD)/runtime_tests_san $(BUILD)/parity_driver_
 	rm -rf $(BUILD)/asan_sandbox && mkdir -p $(BUILD)/asan_sandbox/data/pam-files/dir $(BUILD)/asan_sandbox/assets
 	printf PNG > $(BUILD)/asan_sandbox/data/pam-files/a.png && printf MP4 > $(BUILD)/asan_sandbox/data/pam-files/clip.mp4
 	PD_MEDIA_SANDBOX=$(abspath $(BUILD))/asan_sandbox $(RUN_SAN) $(BUILD)/parity_driver_san < $(BUILD)/asan_media_cases.txt > $(BUILD)/asan_media_out.txt
+	python3 tests/parity/gen_controllers.py include/pd_keys.h 7 120 > $(BUILD)/asan_sessions.txt
+	$(RUN_SAN) $(BUILD)/parity_driver_san < $(BUILD)/asan_sessions.txt > $(BUILD)/asan_sessions_out.txt
 	@echo "parity driver under ASan/UBSan: clean"
 
 parity: $(BUILD)/parity_driver $(BUILD)/parity_driver_san $(BUILD)/text_driver $(BUILD)/text_driver_san \

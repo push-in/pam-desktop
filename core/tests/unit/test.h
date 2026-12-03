@@ -62,5 +62,7 @@ extern const pd_test pd_chrome_tests[];
 extern const size_t pd_chrome_test_count;
 extern const pd_test pd_net_tests[];
 extern const size_t pd_net_test_count;
+extern const pd_test pd_render_tests[];
+extern const size_t pd_render_test_count;
 
 #endif

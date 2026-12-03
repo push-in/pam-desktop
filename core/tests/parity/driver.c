@@ -1576,6 +1576,7 @@ static void scene_script(char **lines, size_t count) {
 }
 
 #include "driver_media.c"
+#include "controllers.inc.c"
 
 int main(void) {
     pd_string input = {NULL, 0, 0};
@@ -1607,6 +1608,15 @@ int main(void) {
             w_raw("media\n");
             media_script(&lines[start], i - start);
             w_raw("endmedia\n");
+            i++;
+        } else if (strcmp(line, "session") == 0) {
+            size_t start = i;
+            while (strcmp(lines[i], "endsession") != 0) {
+                i++;
+            }
+            w_raw("session\n");
+            session_script(&lines[start], i - start);
+            w_raw("endsession\n");
             i++;
         } else if (strcmp(line, "scene") == 0) {
             size_t start = i;
