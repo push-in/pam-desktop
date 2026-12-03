@@ -4,6 +4,7 @@
 #include <signal.h>
 #include <stdio.h>
 
+#include "console.h"
 #include "host.h"
 
 __attribute__((weak)) int pam_backend_run(const char *application_id, pam_runtime_config *config) {
@@ -15,6 +16,9 @@ __attribute__((weak)) int pam_backend_run(const char *application_id, pam_runtim
 __attribute__((weak)) bool pam_driver_failed(void) { return false; }
 
 int main(int argc, char **argv) {
+    pam_console_attach();
+#ifdef SIGPIPE
     signal(SIGPIPE, SIG_IGN); /* as the Rust runtime does before main */
+#endif
     return pam_host_main(argc, argv);
 }

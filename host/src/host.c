@@ -18,6 +18,7 @@
 #include "updates_module.h"
 #include "util.h"
 #include "websocket_module.h"
+#include "windows_php.h"
 
 static int usage(void) {
     fprintf(stderr,
@@ -87,12 +88,40 @@ static char *pam_launcher(char *path, char ***arguments) {
     return path;
 }
 
+#ifdef _WIN32
+/* checked(php): says what keeps it from starting, if anything. */
+static char *checked_php(char *php, char ***arguments) {
+    char *problem = pam_php_missing_runtime(php);
+    if (problem) fprintf(stderr, "pam-desktop: %s\n", problem);
+    free(problem);
+    *arguments = list_of(NULL);
+    return php;
+}
+#endif
+
 char *pam_php_command(char ***arguments) {
     const char *php = getenv("PAM_DESKTOP_PHP");
     if (php) {
         *arguments = list_of(NULL);
         return pam_strdup(php);
     }
+#ifdef _WIN32
+    /* PAM has no Windows release: the official PHP of windows.php.net. */
+    char *managed = pam_php_installed();
+    if (managed) return checked_php(managed, arguments);
+    char *listed = on_path("php.exe");
+    if (listed) return checked_php(listed, arguments);
+    char *installed_php = NULL;
+    char *problem = pam_php_install(&installed_php);
+    if (!problem) return checked_php(installed_php, arguments);
+    fprintf(stderr,
+            "pam-desktop: could not install PHP " PAM_PHP_BRANCH ": %s; install PHP " PAM_PHP_BRANCH
+            " (NTS x64) or set PAM_DESKTOP_PHP to its php.exe\n",
+            problem);
+    free(problem);
+    *arguments = list_of(NULL);
+    return pam_strdup("php.exe");
+#endif
     char *found = on_path("pam");
     if (found) return pam_launcher(found, arguments);
     char *installed = installed_pam();
@@ -249,6 +278,33 @@ static int run(const char *target, bool development, const char *link) {
     config.program = pam_php_command(&config.arguments);
     while (config.arguments[config.argument_count]) config.argument_count++;
     bool plain_php = config.argument_count == 0 && !getenv("PAM_DESKTOP_PHP");
+#ifdef _WIN32
+    /* The runtime PAM Desktop installed turns on common extensions; the
+     * others the application lists are turned on here. */
+    if (pam_php_is_managed(config.program)) {
+        pam_manifest listed_manifest;
+        pam_manifest_load(&listed_manifest, project);
+        const pj_value *extensions = pj_get(listed_manifest.document.root, "extensions");
+        size_t count = extensions && extensions->kind == PJ_ARRAY ? extensions->array.count : 0;
+        const char **names = pam_xcalloc(count + 1, sizeof *names);
+        size_t used = 0;
+        for (size_t index = 0; index < count; index++) {
+            const pj_value *item = extensions->array.items[index];
+            if (item->kind != PJ_STRING || item->string.length == 0 || item->string.length > 64) continue;
+            bool plain = true;
+            for (size_t at = 0; at < item->string.length; at++) {
+                char c = item->string.text[at];
+                plain = plain && ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_');
+            }
+            if (plain) names[used++] = item->string.text;
+        }
+        char **added = pam_php_extension_arguments(config.program, names, used);
+        for (size_t index = 0; added[index]; index++) push_argument(&config, config.argument_count, added[index]);
+        pam_string_list_free(added);
+        free(names);
+        pam_manifest_free(&listed_manifest);
+    }
+#endif
     push_argument(&config, config.argument_count, bootstrap);
     free(bootstrap);
 #if defined(__APPLE__)
@@ -302,6 +358,22 @@ static int run(const char *target, bool development, const char *link) {
         push_env(&config, names[index], shown);
         free(shown);
     }
+#ifdef _WIN32
+    /* PHP's curl and OpenSSL have no certificate store on Windows: the PHP
+     * PAM Desktop installed and the one of a bundle trust the roots of the
+     * Windows store and Mozilla's. Another PHP keeps its own configuration. */
+    const char *bundled = getenv("PAM_DESKTOP_BUNDLE");
+    if ((bundled && !strcmp(bundled, "1")) || pam_php_is_managed(config.program)) {
+        char *ca = pam_php_ca_bundle(paths.cache);
+        if (ca) {
+            char **ca_arguments = pam_php_ca_arguments(ca);
+            for (int index = 3; index >= 0; index--) push_argument(&config, 0, ca_arguments[index]);
+            pam_string_list_free(ca_arguments);
+            push_env(&config, "PAM_DESKTOP_PHP_CA_FILE", ca);
+            free(ca);
+        }
+    }
+#endif
     char *opcache = pam_path_join(paths.cache, "opcache");
     char **settings = pam_opcache_file_cache(opcache);
     free(opcache);
