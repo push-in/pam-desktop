@@ -384,6 +384,18 @@ bool pd_utf8_valid(const char *text, size_t length) {
     const unsigned char *s = (const unsigned char *)text;
     size_t i = 0;
     while (i < length) {
+        /* ASCII runs eight bytes at a time. */
+        while (i + 8 <= length) {
+            uint64_t word;
+            memcpy(&word, s + i, 8);
+            if (word & 0x8080808080808080ULL) {
+                break;
+            }
+            i += 8;
+        }
+        if (i >= length) {
+            break;
+        }
         unsigned char c = s[i];
         if (c < 0x80) {
             i++;
