@@ -1,4 +1,6 @@
 #define _GNU_SOURCE
+/* Linux only, as in Rust (`#[cfg(target_os = "linux")] mod dev_links`). */
+#ifdef __linux__
 #include "dev_links.h"
 
 #include <errno.h>
@@ -402,3 +404,4 @@ void pam_registration_drop(pam_registration *r) {
     free(r->desktop_id);
     free(r);
 }
+#endif

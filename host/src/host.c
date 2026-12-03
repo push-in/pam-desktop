@@ -424,7 +424,11 @@ static int run(const char *target, bool development, const char *link) {
     exit_code = pam_backend_run(application_id, &config);
     if (pam_driver_failed()) exit_code = 1;
 cleanup:
+#ifdef __linux__
     pam_registration_drop(registration);
+#else
+    (void)registration;
+#endif
     pam_app_paths_free(&paths);
     pam_manifest_free(&manifest);
     free(application_id);

@@ -9,13 +9,27 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifndef _WIN32
 #include <sys/time.h>
+#endif
 #include <unistd.h>
-#include <zlib.h>
+#include "zlib.h"
 
 #include "util.h"
 
 #define BLOCK 512
+
+#ifdef Z_SOLO
+/* The vendored zlib (Windows) is built without its default allocator. */
+static voidpf zlib_alloc(voidpf opaque, uInt items, uInt size) {
+    (void)opaque;
+    return calloc(items, size);
+}
+static void zlib_free(voidpf opaque, voidpf address) {
+    (void)opaque;
+    free(address);
+}
+#endif
 
 /* ---- the gzip stream ------------------------------------------------------------ */
 
@@ -532,7 +546,7 @@ static char *display(const char *path) {
 
 static bool symlink_metadata_ok(const char *path) {
     struct stat status;
-    return lstat(path, &status) == 0;
+    return pam_lstat(path, &status) == 0;
 }
 
 /* validate_inside_dst: the canonical destination, or NULL and *error. */
@@ -623,16 +637,83 @@ static bool header_mtime(const uint8_t *header, struct timespec times[2]) {
     return true;
 }
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+static wchar_t *wide(const char *text) {
+    int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, NULL, 0);
+    if (size <= 0) return NULL;
+    wchar_t *result = pam_xcalloc((size_t)size, sizeof *result);
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, result, size);
+    return result;
+}
+
+static FILETIME file_time(const struct timespec *time) {
+    uint64_t ticks = (uint64_t)time->tv_sec * 10000000ull + (uint64_t)time->tv_nsec / 100 + 116444736000000000ull;
+    return (FILETIME){(DWORD)ticks, (DWORD)(ticks >> 32)};
+}
+
+static bool set_handle_times(HANDLE handle, const struct timespec times[2]) {
+    FILETIME access = file_time(&times[0]), modified = file_time(&times[1]);
+    return SetFileTime(handle, NULL, &access, &modified) != 0;
+}
+
+/* filetime::set_file_times / set_symlink_file_times. */
+static bool set_path_times(const char *path, const struct timespec times[2], bool link) {
+    wchar_t *name = wide(path);
+    if (!name) return false;
+    HANDLE handle = CreateFileW(name, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                                FILE_FLAG_BACKUP_SEMANTICS | (link ? FILE_FLAG_OPEN_REPARSE_POINT : 0), NULL);
+    free(name);
+    if (handle == INVALID_HANDLE_VALUE) return false;
+    bool ok = set_handle_times(handle, times);
+    CloseHandle(handle);
+    return ok;
+}
+
+/* tar's Windows set_perms: only a mode without the owner's write bit
+ * matters, and it makes the entry read-only. */
+static bool set_mode(const char *path, uint32_t mode) {
+    if ((mode & 0200) == 0200) return true;
+    wchar_t *name = wide(path);
+    if (!name) return false;
+    DWORD attributes = GetFileAttributesW(name);
+    bool ok = attributes != INVALID_FILE_ATTRIBUTES && SetFileAttributesW(name, attributes | FILE_ATTRIBUTE_READONLY);
+    free(name);
+    return ok;
+}
+
+/* std::os::windows::fs::symlink_file, which tar uses for every link. */
+static bool make_symlink(const char *target, const char *path) {
+    wchar_t *to = wide(target), *at = wide(path);
+    bool ok = to && at;
+    if (ok) {
+        for (wchar_t *c = to; *c; c++)
+            if (*c == L'/') *c = L'\\';
+        ok = CreateSymbolicLinkW(at, to, SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) != 0;
+        if (!ok && GetLastError() == ERROR_INVALID_PARAMETER) ok = CreateSymbolicLinkW(at, to, 0) != 0;
+    }
+    free(to);
+    free(at);
+    return ok;
+}
+#endif
+
 /* Entry::unpack; false on failure (the caller words the message). */
 static bool unpack(archive *a, const entry *e, const char *target, bool as_directory) {
     uint8_t type = e->header[156];
     uint32_t mode;
     if (type == '5' || as_directory) {
-        if (mkdir(target, 0777) != 0) {
+        if (pam_make_dir(target, 0777) != 0) {
             struct stat status;
-            if (errno != EEXIST || lstat(target, &status) != 0 || !S_ISDIR(status.st_mode)) return false;
+            if (errno != EEXIST || pam_lstat(target, &status) != 0 || !S_ISDIR(status.st_mode)) return false;
         }
+#ifdef _WIN32
+        if (header_mode(e->header, &mode) && !set_mode(target, mode)) return false;
+#else
         if (header_mode(e->header, &mode) && chmod(target, mode & 0777) != 0) return false;
+#endif
         return true;
     }
     if (type == '2') {
@@ -641,14 +722,22 @@ static bool unpack(archive *a, const entry *e, const char *target, bool as_direc
         bool ok = link.length > 0;
         if (ok) {
             pam_buf_push(&link, 0);
+#ifdef _WIN32
+            ok = make_symlink((const char *)link.data, target);
+#else
             ok = symlink((const char *)link.data, target) == 0;
+#endif
         }
         pam_buf_free(&link);
         struct timespec times[2];
+#ifdef _WIN32
+        if (ok && header_mtime(e->header, times)) ok = set_path_times(target, times, true);
+#else
         if (ok && header_mtime(e->header, times)) ok = utimensat(AT_FDCWD, target, times, AT_SYMLINK_NOFOLLOW) == 0;
+#endif
         return ok;
     }
-    int fd = open(target, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+    int fd = pam_open(target, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
     if (fd < 0) return false;
     char *error = NULL;
     bool ok = skip_to(&a->s, e->data_start, &error);
@@ -671,9 +760,15 @@ static bool unpack(archive *a, const entry *e, const char *target, bool as_direc
     }
     free(error);
     struct timespec times[2];
+#ifdef _WIN32
+    if (ok && header_mtime(e->header, times)) ok = set_handle_times((HANDLE)_get_osfhandle(fd), times);
+    close(fd);
+    if (ok && header_mode(e->header, &mode)) ok = set_mode(target, mode);
+#else
     if (ok && header_mtime(e->header, times)) ok = futimens(fd, times) == 0;
     if (ok && header_mode(e->header, &mode)) ok = fchmod(fd, mode & 0777) == 0;
     close(fd);
+#endif
     return ok;
 }
 
@@ -738,7 +833,7 @@ static char *walk(const char *archive_path, const char *destination, const char 
     const char *what = root ? "the PAM archive" : "the update archive";
     archive a;
     memset(&a, 0, sizeof a);
-    a.s.fd = open(archive_path, O_RDONLY | O_CLOEXEC);
+    a.s.fd = pam_open(archive_path, O_RDONLY | O_CLOEXEC, 0);
     if (a.s.fd < 0) {
         char *reason = pam_os_error(errno);
         char *message = root ? pam_format("cannot read the PAM archive: %s", reason)
@@ -748,6 +843,10 @@ static char *walk(const char *archive_path, const char *destination, const char 
     }
     struct stat status;
     a.s.short_file = fstat(a.s.fd, &status) == 0 && S_ISREG(status.st_mode) && status.st_size < 10;
+#ifdef Z_SOLO
+    a.s.z.zalloc = zlib_alloc;
+    a.s.z.zfree = zlib_free;
+#endif
     if (inflateInit2(&a.s.z, 16 + MAX_WBITS) != Z_OK) {
         close(a.s.fd);
         return pam_format("%s is unreadable: cannot start zlib", what);

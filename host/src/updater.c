@@ -1,25 +1,20 @@
 #define _GNU_SOURCE
 #include "updater.h"
 
-#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
-#include <signal.h>
-#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "ed25519.h"
+#include "process.h"
 #include "tar_gz.h"
 #include "util.h"
-
-extern char **environ;
 
 #define MAX_FEED_BYTES (1024u * 1024u)
 #define NETWORK_TIMEOUT_MS 30000
@@ -431,7 +426,7 @@ static char *beside(const char *bundle, const char *suffix, char **error) {
 }
 
 static bool write_whole(const char *path, int flags, const void *bytes, size_t length, bool sync, int *code) {
-    int fd = open(path, flags | O_WRONLY | O_CLOEXEC, 0666);
+    int fd = pam_open(path, flags | O_WRONLY | O_CLOEXEC, 0666);
     if (fd < 0) {
         *code = errno;
         return false;
@@ -483,7 +478,7 @@ static char *atomic_write(const char *path, const void *contents, size_t length)
     char *message = NULL;
     if (!write_whole(temporary, O_CREAT | O_TRUNC, contents, length, false, &code)) {
         message = io_error("cannot write the update feed staging file", code);
-    } else if (rename(temporary, path) != 0) {
+    } else if (pam_rename(temporary, path) != 0) {
         message = io_error("cannot publish the update feed atomically", errno);
     }
     free(temporary);
@@ -925,36 +920,29 @@ static char *prune_update_stages(const char *parent, const char *application_id)
     char *safe = safe_path_segment(application_id);
     char *prefix = pam_format(".pam-update-%s-", safe);
     free(safe);
-    DIR *directory = opendir(parent);
-    if (!directory) {
+    errno = 0;
+    char **names = pam_list_dir(parent);
+    if (!names) {
         free(prefix);
-        return io_error("Cannot inspect the update staging parent", errno);
+        return io_error("Cannot inspect the update staging parent", errno ? errno : EIO);
     }
     stage_entry *stages = NULL;
     size_t count = 0;
-    struct dirent *item;
-    while ((item = readdir(directory))) {
-        if (!strcmp(item->d_name, ".") || !strcmp(item->d_name, "..")) continue;
-        if (!pam_utf8_valid((const uint8_t *)item->d_name, strlen(item->d_name)) || !pam_starts_with(item->d_name, prefix))
-            continue;
-        char *path = pam_path_join(parent, item->d_name);
+    for (char **name = names; *name; name++) {
+        if (!pam_utf8_valid((const uint8_t *)*name, strlen(*name)) || !pam_starts_with(*name, prefix)) continue;
+        char *path = pam_path_join(parent, *name);
         struct stat status;
-        if (lstat(path, &status) != 0 || !S_ISDIR(status.st_mode)) {
+        if (pam_lstat(path, &status) != 0 || !S_ISDIR(status.st_mode)) {
             free(path);
             continue;
         }
         stages = pam_xrealloc(stages, (count + 1) * sizeof *stages);
-#ifdef __APPLE__
-        stages[count].modified = status.st_mtimespec;
-#else
-        stages[count].modified = status.st_mtim;
-#endif
-        stages[count].has_modified = true;
-        stages[count].name = pam_strdup(item->d_name);
+        stages[count].has_modified = pam_modified(path, &stages[count].modified);
+        stages[count].name = pam_strdup(*name);
         stages[count].path = path;
         count++;
     }
-    closedir(directory);
+    pam_string_list_free(names);
     free(prefix);
     qsort(stages, count, sizeof *stages, compare_stages);
     char *error = NULL;
@@ -989,7 +977,7 @@ static char *update_stage(const char *parent, const char *application_id, const 
     free(safe_version);
     char *path = pam_path_join(parent, name);
     free(name);
-    if (mkdir(path, 0777) != 0) {
+    if (pam_make_dir(path, 0777) != 0) {
         free(path);
         return io_error("Cannot create the update staging directory", errno);
     }
@@ -1022,7 +1010,7 @@ static char *download_inner(pam_updater *updater, const candidate *c, char **arc
         free(archive);
         return pam_strdup("The update server returned an unexpected artifact size.");
     }
-    int fd = open(archive, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+    int fd = pam_open(archive, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
     if (fd < 0) {
         pam_http_response_free(&response);
         free(archive);
@@ -1121,20 +1109,14 @@ char *pam_updater_download(pam_updater *updater, pam_snapshot *snapshot) {
     return NULL;
 }
 
-/* Starts `program` detached with `argv`, in `directory`, with no stdio
- * when `quiet`: 0, or an errno. */
-static int spawn(const char *program, char *const argv[], const char *directory, bool quiet) {
-    posix_spawn_file_actions_t actions;
-    posix_spawn_file_actions_init(&actions);
-    if (quiet) {
-        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
-        posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);
-        posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
-    }
-    if (directory) posix_spawn_file_actions_addchdir_np(&actions, directory);
-    pid_t child;
-    int code = posix_spawn(&child, program, &actions, pam_spawn_attributes(), argv, environ);
-    posix_spawn_file_actions_destroy(&actions);
+/* Starts `program` detached with `arguments`, in `directory`, with no
+ * stdio when `quiet`: 0, or an error for pam_os_error. */
+static int spawn(const char *program, const char *const arguments[], const char *directory, bool quiet) {
+    pam_command command = {.program = program, .arguments = arguments, .directory = directory};
+    if (quiet) command.in = command.out = command.err = PAM_STDIO_NULL;
+    pam_process *child = NULL;
+    int code = pam_process_spawn(&command, &child);
+    pam_process_free(child);
     return code;
 }
 
@@ -1147,7 +1129,11 @@ static char *launch_apply_helper(const pam_installed *installed, const char *arc
         free(current);
         return pam_strdup("The update staging path has no parent.");
     }
+#ifdef _WIN32
+    char *helper = pam_path_join(stage, "pam-desktop-update.exe");
+#else
     char *helper = pam_path_join(stage, "pam-desktop-update");
+#endif
     free(stage);
     int code = pam_copy_file(current, helper);
     free(current);
@@ -1157,15 +1143,15 @@ static char *launch_apply_helper(const pam_installed *installed, const char *arc
     }
     char pid[16];
     snprintf(pid, sizeof pid, "%u", parent_pid);
-    char *argv[14] = {helper, "apply-update", "--parent", pid, "--bundle", installed->root,
-                      "--archive", (char *)archive, "--sha256", (char *)sha256, NULL};
+    const char *arguments[13] = {"apply-update", "--parent", pid, "--bundle", installed->root,
+                                 "--archive", archive, "--sha256", sha256, NULL};
     if (installed->launcher) {
-        argv[10] = "--launcher";
-        argv[11] = installed->launcher;
-        argv[12] = NULL;
+        arguments[9] = "--launcher";
+        arguments[10] = installed->launcher;
+        arguments[11] = NULL;
     }
     char *directory = pam_path_parent(installed->root);
-    code = spawn(helper, argv, directory ? directory : installed->root, true);
+    code = spawn(helper, arguments, directory ? directory : installed->root, true);
     free(directory);
     free(helper);
     if (code) return io_error("Cannot start the update helper", code);
@@ -1184,7 +1170,7 @@ char *pam_updater_install(pam_updater *updater, pam_snapshot *snapshot) {
         error = pam_strdup("Updates can only be installed from a packaged PAM Desktop application.");
     if (!error) error = begin(updater, PAM_UPDATE_APPLYING);
     if (!error) {
-        error = launch_apply_helper(updater->installed, archive, c->artifact.sha256, (uint32_t)getpid());
+        error = launch_apply_helper(updater->installed, archive, c->artifact.sha256, pam_current_pid());
         if (error) error = fail(updater, error);
         else *snapshot = pam_updater_snapshot(updater);
     }
@@ -1333,7 +1319,7 @@ static char *resolve_bundle_target(const char *configured, char **bundle) {
     free(file_name);
     free(canonical);
     struct stat status;
-    if (lstat(path, &status) == 0 && (S_ISLNK(status.st_mode) || !S_ISDIR(status.st_mode))) {
+    if (pam_lstat(path, &status) == 0 && (S_ISLNK(status.st_mode) || !S_ISDIR(status.st_mode))) {
         free(path);
         return pam_strdup("the installed bundle must be a regular directory, never a symlink");
     }
@@ -1344,19 +1330,19 @@ static char *resolve_bundle_target(const char *configured, char **bundle) {
 static char *verify_replacement(const char *root, pam_bundle_manifest *manifest) {
     if (pam_path_has_extension(root, "app")) {
 #ifdef __APPLE__
-        char *argv[] = {"/usr/bin/codesign", "--verify", "--deep", "--strict", (char *)root, NULL};
-        pid_t child;
-        int code = posix_spawn(&child, argv[0], NULL, pam_spawn_attributes(), argv, environ);
+        const char *arguments[] = {"--verify", "--deep", "--strict", root, NULL};
+        pam_command command = {.program = "/usr/bin/codesign", .arguments = arguments};
+        pam_process *child = NULL;
+        int code = pam_process_spawn(&command, &child);
         if (code) return io_error("cannot start the macOS signature verification", code);
-        int status = 0;
-        while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
-        }
-        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-            return WIFEXITED(status)
-                       ? pam_format("macOS application signature verification failed with status exit status: %d",
-                                    WEXITSTATUS(status))
-                       : pam_format("macOS application signature verification failed with status signal: %d",
-                                    WTERMSIG(status));
+        pam_exit status;
+        pam_process_wait(child, UINT64_MAX, &status);
+        pam_process_free(child);
+        if (!status.exited || status.code != 0) {
+            char *shown = pam_exit_display(&status);
+            char *message = pam_format("macOS application signature verification failed with status %s", shown);
+            free(shown);
+            return message;
         }
 #else
         return pam_strdup("macOS application updates cannot be installed on this platform");
@@ -1370,24 +1356,55 @@ static char *verify_replacement(const char *root, pam_bundle_manifest *manifest)
     return error;
 }
 
+#ifdef _WIN32
+/* `%SystemRoot%\\System32\\<name>`. */
+static char *system32(const char *name) {
+    const char *root = getenv("SystemRoot");
+    return pam_path_join3(root && *root ? root : "C:\\Windows", "System32", name);
+}
+#endif
+
 static char *process_exists(uint32_t pid, bool *exists) {
     char text[16];
     snprintf(text, sizeof text, "%u", pid);
-    char *argv[] = {"/bin/ps", "-p", text, NULL};
-    pid_t child;
-    posix_spawn_file_actions_t actions;
-    posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
-    posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);
-    posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
-    int code = posix_spawn(&child, argv[0], &actions, pam_spawn_attributes(), argv, environ);
-    posix_spawn_file_actions_destroy(&actions);
-    if (code) return io_error("cannot inspect the parent process with ps", code);
-    int status = 0;
-    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
-    }
-    *exists = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+#ifdef _WIN32
+    char *filter = pam_format("PID eq %u", pid);
+    const char *arguments[] = {"/FI", filter, "/NH", NULL};
+    char *program = system32("tasklist.exe");
+    pam_command command = {.program = program, .arguments = arguments, .in = PAM_STDIO_NULL,
+                           .out = PAM_STDIO_PIPE, .err = PAM_STDIO_NULL, .hidden = true};
+    pam_process *child = NULL;
+    int code = pam_process_spawn(&command, &child);
+    free(program);
+    free(filter);
+    if (code) return io_error("cannot inspect the parent process with tasklist", code);
+    pam_buf output = {0};
+    char chunk[4096];
+    long count;
+    while ((count = pam_process_read(child, chunk, sizeof chunk)) > 0) pam_buf_append(&output, chunk, (size_t)count);
+    pam_process_wait(child, UINT64_MAX, NULL);
+    pam_process_free(child);
+    /* String::from_utf8_lossy(&stdout).contains(&pid.to_string()) */
+    pam_buf lossy = {0};
+    pam_buf_utf8_lossy(&lossy, output.data, output.length);
+    pam_buf_push(&lossy, 0);
+    *exists = strstr((const char *)lossy.data, text) != NULL;
+    pam_buf_free(&lossy);
+    pam_buf_free(&output);
     return NULL;
+#else
+    const char *arguments[] = {"-p", text, NULL};
+    pam_command command = {.program = "/bin/ps", .arguments = arguments, .out = PAM_STDIO_NULL,
+                           .err = PAM_STDIO_NULL};
+    pam_process *child = NULL;
+    int code = pam_process_spawn(&command, &child);
+    if (code) return io_error("cannot inspect the parent process with ps", code);
+    pam_exit status;
+    pam_process_wait(child, UINT64_MAX, &status);
+    pam_process_free(child);
+    *exists = status.exited && status.code == 0;
+    return NULL;
+#endif
 }
 
 static char *wait_for_parent(uint32_t pid) {
@@ -1408,11 +1425,27 @@ static char *relaunch(const char *bundle, const char *launcher) {
     char *error = pam_validate_relative_path(launcher, "update relaunch path");
     if (error) return error;
     char *program = pam_path_join(bundle, launcher);
-    char *argv[] = {program, NULL};
-    int code = spawn(program, argv, bundle, false);
+    int code = spawn(program, NULL, bundle, false);
     free(program);
     if (code) return io_error("update installed but the application could not be started again", code);
     return NULL;
+}
+
+/* Moves the installed bundle aside. The PHP worker of the old host may
+ * still be exiting, and Windows refuses to move a directory with running
+ * executables, so a refusal is retried for a few seconds. */
+#define SWAP_ATTEMPTS 20
+static int rename_when_released(const char *from, const char *to) {
+    for (int attempt = 0;; attempt++) {
+        int code = pam_rename(from, to);
+#ifdef _WIN32
+        if (code == EACCES && attempt + 1 < SWAP_ATTEMPTS) {
+            pam_sleep_ms(250);
+            continue;
+        }
+#endif
+        return code;
+    }
 }
 
 static char *transaction_paths(const char *bundle, char **backup, char **failed, char **transaction) {
@@ -1431,12 +1464,12 @@ static char *write_update_transaction(const char *path, const char *sha256) {
     free(bytes);
     pj_write_string(&encoded, sha256, strlen(sha256));
     pam_buf_push(&encoded, '}');
-    char *temporary = pam_format("%s.tmp.%d", path, (int)getpid());
+    char *temporary = pam_format("%s.tmp.%d", path, (int)pam_current_pid());
     char *error = NULL;
-    if (pam_exists(temporary) && unlink(temporary) != 0)
+    if (pam_exists(temporary) && pam_remove_file(temporary) != 0)
         error = io_error("cannot reset the update transaction staging file", errno);
     if (!error) {
-        int fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+        int fd = pam_open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
         if (fd < 0) {
             error = io_error("cannot create the update transaction", errno);
         } else {
@@ -1454,9 +1487,9 @@ static char *write_update_transaction(const char *path, const char *sha256) {
             if (!code && fsync(fd) != 0) code = errno;
             close(fd);
             if (code) error = io_error("cannot persist the update transaction", code);
-            else if (rename(temporary, path) != 0) error = io_error("cannot publish the update transaction", errno);
+            else if (pam_rename(temporary, path) != 0) error = io_error("cannot publish the update transaction", errno);
         }
-        unlink(temporary);
+        pam_remove_file(temporary);
     }
     free(temporary);
     pam_buf_free(&encoded);
@@ -1466,7 +1499,7 @@ static char *write_update_transaction(const char *path, const char *sha256) {
 static char *read_update_transaction(const char *path, const char *expected, bool *exists) {
     *exists = false;
     struct stat status;
-    if (lstat(path, &status) != 0) {
+    if (pam_lstat(path, &status) != 0) {
         if (errno == ENOENT) return NULL;
         return io_error("cannot inspect the update transaction", errno);
     }
@@ -1498,7 +1531,7 @@ static char *read_update_transaction(const char *path, const char *expected, boo
 
 static char *scoped_directory_exists(const char *path, const char *label, bool *exists) {
     struct stat status;
-    if (lstat(path, &status) == 0) {
+    if (pam_lstat(path, &status) == 0) {
         if (S_ISDIR(status.st_mode)) {
             *exists = true;
             return NULL;
@@ -1517,7 +1550,7 @@ static char *scoped_directory_exists(const char *path, const char *label, bool *
 
 static char *remove_scoped_directory(const char *path, const char *label) {
     struct stat status;
-    if (lstat(path, &status) != 0) {
+    if (pam_lstat(path, &status) != 0) {
         char *prefix = pam_format("cannot inspect the %s", label);
         char *error = io_error(prefix, errno);
         free(prefix);
@@ -1535,7 +1568,7 @@ static char *remove_scoped_directory(const char *path, const char *label) {
 }
 
 static char *finish(const char *transaction, const char *label) {
-    if (unlink(transaction) == 0) return NULL;
+    if (pam_remove_file(transaction) == 0) return NULL;
     char *prefix = pam_format("cannot finish the %s transaction", label);
     char *error = io_error(prefix, errno);
     free(prefix);
@@ -1572,16 +1605,16 @@ static char *reconcile_interrupted_update(const char *bundle, const char *expect
                     free(invalid);
                     error = prefixed("the update backup cannot be recovered", verify_replacement(backup, NULL));
                     if (!error && pam_exists(failed)) error = remove_scoped_directory(failed, "failed update bundle");
-                    if (!error && rename(bundle, failed) != 0)
+                    if (!error && pam_rename(bundle, failed) != 0)
                         error = io_error("cannot quarantine the interrupted replacement", errno);
-                    if (!error && rename(backup, bundle) != 0)
+                    if (!error && pam_rename(backup, bundle) != 0)
                         error = io_error("cannot restore the interrupted update backup", errno);
                     if (!error) error = finish(transaction, "update rollback");
                     *outcome = 0;
                 }
             } else if (backup_exists) {
                 error = prefixed("the update backup cannot be recovered", verify_replacement(backup, NULL));
-                if (!error && rename(backup, bundle) != 0)
+                if (!error && pam_rename(backup, bundle) != 0)
                     error = io_error("cannot restore the interrupted update backup", errno);
                 if (!error) error = finish(transaction, "update recovery");
                 *outcome = 0;
@@ -1609,62 +1642,70 @@ static char *cleanup_update_stage(const char *archive) {
     char *error = NULL;
     if (pam_exists(expanded)) error = remove_scoped_directory(expanded, "update extraction directory");
     free(expanded);
-    if (!error && pam_exists(archive) && unlink(archive) != 0)
+    if (!error && pam_exists(archive) && pam_remove_file(archive) != 0)
         error = io_error("cannot remove the installed update archive", errno);
     return error;
 }
 
+/* A portable archive: a .tar.gz in C on Linux, `ditto` on macOS and
+ * PowerShell's Expand-Archive on Windows, as the Rust host does. */
 static char *extract_archive(const char *archive, const char *destination) {
-#if defined(__APPLE__)
-    char *argv[] = {"/usr/bin/ditto", "-x", "-k", (char *)archive, (char *)destination, NULL};
-    pid_t child;
-    int code = posix_spawn(&child, argv[0], NULL, pam_spawn_attributes(), argv, environ);
+#if defined(__APPLE__) || defined(_WIN32)
+#ifdef __APPLE__
+    const char *arguments[] = {"-x", "-k", archive, destination, NULL};
+    pam_command command = {.program = "/usr/bin/ditto", .arguments = arguments};
+    char *program = NULL;
+    char *variables[3] = {NULL, NULL, NULL};
+#else
+    const char *arguments[] = {"-NoProfile", "-NonInteractive", "-Command",
+                               "Expand-Archive -LiteralPath $env:PAM_UPDATE_ARCHIVE -DestinationPath "
+                               "$env:PAM_UPDATE_DESTINATION -Force",
+                               NULL};
+    char *program = system32("WindowsPowerShell\\v1.0\\powershell.exe");
+    char *variables[3] = {pam_format("PAM_UPDATE_ARCHIVE=%s", archive),
+                          pam_format("PAM_UPDATE_DESTINATION=%s", destination), NULL};
+    pam_command command = {.program = program, .arguments = arguments,
+                           .environment = (const char *const *)variables, .hidden = true};
+#endif
+    pam_process *child = NULL;
+    int code = pam_process_spawn(&command, &child);
+    free(program);
+    free(variables[0]);
+    free(variables[1]);
     if (code) return io_error("cannot start the portable archive extraction", code);
-    int status = 0;
-    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
+    pam_exit status;
+    pam_process_wait(child, UINT64_MAX, &status);
+    pam_process_free(child);
+    if (!status.exited || status.code != 0) {
+        char *shown = pam_exit_display(&status);
+        char *message = pam_format("portable archive extraction failed with status %s", shown);
+        free(shown);
+        return message;
     }
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
-        return WIFEXITED(status) ? pam_format("portable archive extraction failed with status exit status: %d",
-                                              WEXITSTATUS(status))
-                                 : pam_format("portable archive extraction failed with status signal: %d",
-                                              WTERMSIG(status));
     return NULL;
-#elif defined(_WIN32)
-    return pam_strdup("portable update extraction is unsupported on this platform");
 #else
     return pam_extract_tar_gz(archive, destination);
 #endif
 }
 
 static char *single_extracted_root(const char *directory, char **root) {
-    DIR *handle = opendir(directory);
-    if (!handle) return io_error("cannot inspect the extracted update", errno);
-    char *only = NULL;
+    errno = 0;
+    char **names = pam_list_dir(directory);
+    if (!names) return io_error("cannot inspect the extracted update", errno ? errno : EIO);
     size_t count = 0;
-    unsigned char type = DT_UNKNOWN;
-    struct dirent *item;
-    while ((item = readdir(handle))) {
-        if (!strcmp(item->d_name, ".") || !strcmp(item->d_name, "..")) continue;
-        count++;
-        if (count == 1) {
-            only = pam_path_join(directory, item->d_name);
-            type = item->d_type;
-        }
-    }
-    closedir(handle);
+    while (names[count]) count++;
     if (count != 1) {
-        free(only);
+        pam_string_list_free(names);
         return pam_strdup("a portable update must contain exactly one bundle directory");
     }
-    if (type == DT_UNKNOWN) {
-        struct stat status;
-        if (lstat(only, &status) != 0) {
-            free(only);
-            return io_error("cannot inspect the extracted update root", errno);
-        }
-        type = S_ISDIR(status.st_mode) ? DT_DIR : DT_REG;
+    char *only = pam_path_join(directory, names[0]);
+    pam_string_list_free(names);
+    struct stat status;
+    if (pam_lstat(only, &status) != 0) {
+        free(only);
+        return io_error("cannot inspect the extracted update root", errno);
     }
-    if (type != DT_DIR) {
+    if (!S_ISDIR(status.st_mode)) {
         free(only);
         return pam_strdup("the root of a portable update must be a directory");
     }
@@ -1703,7 +1744,7 @@ static char *apply_release(pam_apply_options *options) {
         int code = pam_remove_dir_all(expanded);
         if (code) error = io_error("cannot reset the update extraction directory", code);
     }
-    if (!error && mkdir(expanded, 0777) != 0) error = io_error("cannot create the update extraction directory", errno);
+    if (!error && pam_make_dir(expanded, 0777) != 0) error = io_error("cannot create the update extraction directory", errno);
     if (!error) error = extract_archive(archive, expanded);
     if (!error) error = single_extracted_root(expanded, &replacement);
     if (!error) error = verify_replacement(replacement, &replacing);
@@ -1723,14 +1764,14 @@ static char *apply_release(pam_apply_options *options) {
     if (!error && pam_exists(backup)) error = remove_scoped_directory(backup, "previous update backup");
     if (!error && pam_exists(failed)) error = remove_scoped_directory(failed, "failed update bundle");
     if (!error) error = write_update_transaction(transaction, options->sha256);
-    if (!error && rename(bundle, backup) != 0) {
+    if (!error && rename_when_released(bundle, backup) != 0) {
         error = io_error("cannot move the installed bundle to backup", errno);
-        unlink(transaction);
+        pam_remove_file(transaction);
     }
-    if (!error && rename(replacement, bundle) != 0) {
+    if (!error && pam_rename(replacement, bundle) != 0) {
         char *reason = pam_os_error(errno);
-        if (rename(backup, bundle) == 0) {
-            unlink(transaction);
+        if (pam_rename(backup, bundle) == 0) {
+            pam_remove_file(transaction);
             error = pam_format("cannot install the replacement bundle; rollback succeeded: %s", reason);
         } else {
             char *rollback = pam_os_error(errno);
@@ -1742,9 +1783,9 @@ static char *apply_release(pam_apply_options *options) {
     if (!error) {
         char *invalid = verify_replacement(bundle, NULL);
         if (invalid) {
-            rename(bundle, failed);
-            if (rename(backup, bundle) == 0) {
-                unlink(transaction);
+            pam_rename(bundle, failed);
+            if (pam_rename(backup, bundle) == 0) {
+                pam_remove_file(transaction);
                 error = pam_format("installed bundle verification failed; rollback succeeded: %s", invalid);
             } else {
                 char *rollback = pam_os_error(errno);
@@ -1754,13 +1795,13 @@ static char *apply_release(pam_apply_options *options) {
             free(invalid);
         }
     }
-    if (!error && unlink(transaction) != 0)
+    if (!error && pam_remove_file(transaction) != 0)
         error = io_error("update installed but the transaction could not be removed", errno);
     if (!error) {
         char *ignored = NULL;
         char *marker = beside(bundle, ".rejected-update", &ignored);
         free(ignored);
-        if (marker) unlink(marker);
+        if (marker) pam_remove_file(marker);
         free(marker);
         error = cleanup_update_stage(archive);
     }

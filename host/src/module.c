@@ -34,8 +34,17 @@ void pam_reply_failure_owned(pam_reply *reply, char *message) {
 
 void pam_reply_drop(pam_reply *reply) { reply->drop(reply); }
 
+/* Waits are timed on the monotonic clock where condition variables can use
+ * it (Linux); macOS has no pthread_condattr_setclock and winpthreads honours
+ * only the real-time clock, so there both sides use CLOCK_REALTIME. */
+#ifdef __linux__
+#define WAIT_CLOCK CLOCK_MONOTONIC
+#else
+#define WAIT_CLOCK CLOCK_REALTIME
+#endif
+
 static void deadline_after(struct timespec *deadline, uint64_t milliseconds) {
-    clock_gettime(CLOCK_MONOTONIC, deadline);
+    clock_gettime(WAIT_CLOCK, deadline);
     deadline->tv_sec += (time_t)(milliseconds / 1000);
     deadline->tv_nsec += (long)(milliseconds % 1000) * 1000000L;
     if (deadline->tv_nsec >= 1000000000L) {
@@ -47,7 +56,9 @@ static void deadline_after(struct timespec *deadline, uint64_t milliseconds) {
 static void monotonic_condition(pthread_cond_t *condition) {
     pthread_condattr_t attributes;
     pthread_condattr_init(&attributes);
-    pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC);
+#ifdef __linux__
+    pthread_condattr_setclock(&attributes, WAIT_CLOCK);
+#endif
     pthread_cond_init(condition, &attributes);
     pthread_condattr_destroy(&attributes);
 }

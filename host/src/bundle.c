@@ -1,23 +1,19 @@
 #define _GNU_SOURCE
 #include "bundle.h"
 
-#include <signal.h>
-#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include "manifest.h"
+#include "process.h"
 #include "util.h"
 
 #define MAX_MANIFEST_BYTES (10u * 1024u * 1024u)
-
-extern char **environ;
 
 /* ---- the manifest's shape (serde derive, unknown fields ignored) -------------- */
 
@@ -145,7 +141,7 @@ static char *io_message(const char *format, const char *path, int code) {
 }
 
 char *pam_hash_file(const char *path, uint64_t *bytes, char digest[65]) {
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    int fd = pam_open(path, O_RDONLY | O_CLOEXEC, 0);
     if (fd < 0) return io_message("cannot open %s: %s", path, errno);
     pam_sha256_ctx context;
     pam_sha256_init(&context);
@@ -228,38 +224,35 @@ static void entries_free(entry_list *list) {
 }
 
 static char *visit(const char *root, const char *directory, entry_list *list) {
-    DIR *handle = opendir(directory);
-    if (!handle) return io_message("cannot read bundle directory %s: %s", directory, errno);
+    errno = 0;
+    char **names = pam_list_dir(directory);
+    if (!names) return io_message("cannot read bundle directory %s: %s", directory, errno ? errno : EIO);
     char *error = NULL;
-    for (;;) {
-        errno = 0;
-        struct dirent *item = readdir(handle);
-        if (!item) {
-            if (errno) error = io_message("cannot read bundle entry: %s", NULL, errno);
+    for (char **name = names; *name; name++) {
+        char *path = pam_path_join(directory, *name);
+        enum { KIND_LINK, KIND_DIR, KIND_FILE, KIND_OTHER } type;
+        char *portable = NULL;
+        struct stat status;
+        if (pam_lstat(path, &status) != 0) {
+            error = io_message("cannot inspect %s: %s", path, errno);
+            free(path);
             break;
         }
-        if (!strcmp(item->d_name, ".") || !strcmp(item->d_name, "..")) continue;
-        char *path = pam_path_join(directory, item->d_name);
-        unsigned char type = item->d_type;
-        if (type == DT_UNKNOWN) {
-            struct stat status;
-            if (lstat(path, &status) != 0) {
-                error = io_message("cannot inspect %s: %s", path, errno);
-                free(path);
-                break;
-            }
-            type = S_ISLNK(status.st_mode) ? DT_LNK : S_ISDIR(status.st_mode) ? DT_DIR : S_ISREG(status.st_mode) ? DT_REG : DT_FIFO;
-        }
-        if (type == DT_LNK) {
+        type = S_ISLNK(status.st_mode) ? KIND_LINK : S_ISDIR(status.st_mode) ? KIND_DIR : S_ISREG(status.st_mode) ? KIND_FILE : KIND_OTHER;
+        if (type == KIND_LINK) {
             char *shown = display(path);
             error = pam_format("bundle contains a symbolic link: %s", shown);
             free(shown);
-        } else if (type == DT_DIR) {
+        } else if (type == KIND_DIR) {
             error = visit(root, path, list);
-        } else if (type == DT_REG) {
+        } else if (type == KIND_FILE) {
             size_t root_length = strlen(root);
             const char *relative = path + root_length;
-            while (*relative == '/') relative++;
+            while (*relative == '/' || *relative == PAM_PATH_SEPARATOR) relative++;
+            portable = pam_strdup(relative); /* `\\` as `/`, as Rust replaces it */
+            for (char *c = portable; *c; c++)
+                if (*c == '\\') *c = '/';
+            relative = portable;
             if (strcmp(relative, PAM_BUNDLE_MANIFEST) != 0) {
                 if (!pam_utf8_valid((const uint8_t *)relative, strlen(relative))) {
                     char *shown = display(path);
@@ -281,10 +274,11 @@ static char *visit(const char *root, const char *directory, entry_list *list) {
             error = pam_format("bundle contains a special file: %s", shown);
             free(shown);
         }
+        free(portable);
         free(path);
         if (error) break;
     }
-    closedir(handle);
+    pam_string_list_free(names);
     return error;
 }
 
@@ -310,7 +304,7 @@ char *pam_bundle_read_manifest(const char *root, pam_bundle_manifest *manifest) 
     memset(manifest, 0, sizeof *manifest);
     char *path = pam_path_join(root, PAM_BUNDLE_MANIFEST);
     struct stat status;
-    if (lstat(path, &status) != 0) {
+    if (pam_lstat(path, &status) != 0) {
         char *error = io_message("cannot open the bundle manifest: %s", NULL, errno);
         free(path);
         return error;
@@ -559,26 +553,24 @@ bool pam_launch_for_executable(const char *executable, char *const *arguments, s
 }
 
 int pam_launch_run(pam_launch *launch) {
-    pid_t child = fork();
-    if (child < 0) {
-        char *reason = pam_os_error(errno);
+    const char *arguments[] = {launch->arguments[0], launch->arguments[1], NULL};
+    pam_command command = {.program = launch->program,
+                           .arguments = arguments,
+                           .directory = launch->directory,
+                           .environment = (const char *const *)launch->environment};
+    pam_process *child = NULL;
+    int code = pam_process_spawn(&command, &child);
+    if (code) {
+        char *reason = pam_os_error(code);
         fprintf(stderr, "pam-desktop: cannot start %s: %s\n", launch->program, reason);
         free(reason);
         return 1;
     }
-    if (child == 0) {
-        signal(SIGPIPE, SIG_DFL); /* Command's child setup */
-        for (char **pair = launch->environment; *pair; pair++) putenv(*pair);
-        if (chdir(launch->directory) != 0) _exit(127);
-        char *argv[4] = {launch->program, launch->arguments[0], launch->arguments[1], NULL};
-        execv(launch->program, argv);
-        _exit(127);
-    }
-    int status = 0;
-    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
-    }
-    if (WIFEXITED(status)) return WEXITSTATUS(status);
-    return 1;
+    pam_exit status;
+    pam_process_wait(child, UINT64_MAX, &status);
+    pam_process_free(child);
+    /* ExitCode::from(u8): a code outside 0..=255 is a failure. */
+    return status.exited && status.code >= 0 && status.code <= 255 ? status.code : 1;
 }
 
 void pam_launch_free(pam_launch *launch) {

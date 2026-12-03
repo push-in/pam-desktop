@@ -2,6 +2,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include "util.h"
+#include "process.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -227,16 +228,66 @@ char *pam_debug_str(const char *text) {
 
 /* ---- errors ------------------------------------------------------------ */
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+/* Rust's io::Error display of a Win32 code: FormatMessageW's text without
+ * its trailing line break, then " (os error N)". */
+char *pam_win32_error_text(unsigned long code) {
+    wchar_t text[2048];
+    DWORD length = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, (DWORD)code, 0,
+                                  text, 2048, NULL);
+    if (length == 0) return pam_format("OS Error %lu (FormatMessageW() returned error %lu) (os error %lu)", code,
+                                       (unsigned long)GetLastError(), code);
+    while (length && (text[length - 1] == L'\r' || text[length - 1] == L'\n' || text[length - 1] == L' ' ||
+                      text[length - 1] == L'\t'))
+        length--;
+    int size = WideCharToMultiByte(CP_UTF8, 0, text, (int)length, NULL, 0, NULL, NULL);
+    char *narrow = pam_xmalloc((size_t)size + 1);
+    WideCharToMultiByte(CP_UTF8, 0, text, (int)length, narrow, size, NULL, NULL);
+    narrow[size] = 0;
+    char *message = pam_format("%s (os error %lu)", narrow, code);
+    free(narrow);
+    return message;
+}
+#endif
+
 char *pam_os_error(int code) {
 #ifdef _WIN32
-    char detail[256];
-    strerror_s(detail, sizeof detail, code);
-    return pam_format("%s (os error %d)", detail, code);
+    unsigned long win32 = code < 0 ? (unsigned long)-(long)code : 0;
+    if (code >= 0) {
+        switch (code) {
+        case ENOENT: win32 = 2; break;    /* ERROR_FILE_NOT_FOUND */
+        case EACCES: win32 = 5; break;    /* ERROR_ACCESS_DENIED */
+        case EEXIST: win32 = 80; break;   /* ERROR_FILE_EXISTS */
+        case ENOTEMPTY: win32 = 145; break; /* ERROR_DIR_NOT_EMPTY */
+        case ENOMEM: win32 = 8; break;    /* ERROR_NOT_ENOUGH_MEMORY */
+        case ENOSPC: win32 = 112; break;  /* ERROR_DISK_FULL */
+        case EINVAL: win32 = 87; break;   /* ERROR_INVALID_PARAMETER */
+        case EBADF: win32 = 6; break;     /* ERROR_INVALID_HANDLE */
+        case ENOTDIR: win32 = 267; break; /* ERROR_DIRECTORY */
+        case EISDIR: win32 = 5; break;
+        case EXDEV: win32 = 17; break;    /* ERROR_NOT_SAME_DEVICE */
+        case EPIPE: win32 = 109; break;   /* ERROR_BROKEN_PIPE */
+        case ENAMETOOLONG: win32 = 206; break; /* ERROR_FILENAME_EXCED_RANGE */
+        case EIO: win32 = 1117; break;    /* ERROR_IO_DEVICE */
+        default: {
+            char detail[256];
+            strerror_s(detail, sizeof detail, code);
+            return pam_format("%s (os error %d)", detail, code);
+        }
+        }
+    }
+    return pam_win32_error_text(win32);
+#else
+#ifdef __APPLE__
+    return pam_format("%s (os error %d)", strerror(code), code); /* never localized there */
 #else
     static locale_t c_locale;
     if (!c_locale) c_locale = newlocale(LC_ALL_MASK, "C", (locale_t)0);
     const char *detail = c_locale ? strerror_l(code, c_locale) : strerror(code);
     return pam_format("%s (os error %d)", detail, code);
+#endif
 #endif
 }
 
@@ -468,7 +519,7 @@ void pam_uuid(char output[37]) {
     uint8_t bytes[16];
     if (!pam_random(bytes, sizeof bytes)) {
         uint64_t nanos = (uint64_t)time(NULL) * 1000000000u;
-        uint32_t pid = (uint32_t)getpid();
+        uint32_t pid = pam_current_pid();
         uint32_t count = __atomic_fetch_add(&unique, 1, __ATOMIC_RELAXED);
         memcpy(bytes, &nanos, 8), memcpy(bytes + 8, &pid, 4), memcpy(bytes + 12, &count, 4);
     }
@@ -800,6 +851,23 @@ FILE *pam_fopen(const char *path, const char *mode) { return fopen(path, mode); 
 int pam_rename(const char *from, const char *to) { return rename(from, to) == 0 ? 0 : errno; }
 
 int pam_remove_file(const char *path) { return unlink(path) == 0 ? 0 : errno; }
+
+int pam_make_dir(const char *path, unsigned mode) { return mkdir(path, (mode_t)mode) == 0 ? 0 : errno; }
+
+int pam_open(const char *path, int flags, int mode) { return open(path, flags, mode); }
+
+int pam_lstat(const char *path, struct stat *status) { return lstat(path, status); }
+
+bool pam_modified(const char *path, struct timespec *modified) {
+    struct stat status;
+    if (lstat(path, &status) != 0) return false;
+#ifdef __APPLE__
+    *modified = status.st_mtimespec;
+#else
+    *modified = status.st_mtim;
+#endif
+    return true;
+}
 #else
 /* Windows: the wide-character API with paths converted from UTF-8, so
  * names outside the ANSI code page work, as they do in Rust's std. Errors
@@ -1050,6 +1118,7 @@ int pam_copy_file(const char *from, const char *to) {
     int error = source && target ? (CopyFileW(source, target, FALSE) ? 0 : errno_of(GetLastError())) : EINVAL;
     free(source);
     free(target);
+    if (error) errno = error;
     return error;
 }
 
@@ -1105,13 +1174,75 @@ int pam_rename(const char *from, const char *to) {
                     : EINVAL;
     free(source);
     free(target);
+    if (error) errno = error;
     return error;
+}
+
+int pam_open(const char *path, int flags, int mode) {
+    wchar_t *name = wide_path(path);
+    if (!name) {
+        errno = EINVAL;
+        return -1;
+    }
+    int fd = _wopen(name, flags | _O_BINARY | _O_NOINHERIT, (mode & 0200) ? _S_IREAD | _S_IWRITE : _S_IREAD);
+    free(name);
+    return fd;
+}
+
+int pam_lstat(const char *path, struct stat *status) {
+    wchar_t *name = wide_path(path);
+    if (!name) {
+        errno = EINVAL;
+        return -1;
+    }
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    BOOL found = GetFileAttributesExW(name, GetFileExInfoStandard, &data);
+    DWORD code = GetLastError();
+    free(name);
+    if (!found) {
+        errno = errno_of(code);
+        return -1;
+    }
+    memset(status, 0, sizeof *status);
+    if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) status->st_mode = S_IFLNK | 0777;
+    else if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) status->st_mode = S_IFDIR | 0777;
+    else status->st_mode = S_IFREG | ((data.dwFileAttributes & FILE_ATTRIBUTE_READONLY) ? 0444 : 0666);
+    status->st_size = (off_t)(((uint64_t)data.nFileSizeHigh << 32) | data.nFileSizeLow);
+    return 0;
+}
+
+bool pam_modified(const char *path, struct timespec *modified) {
+    wchar_t *name = wide_path(path);
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    bool found = name && GetFileAttributesExW(name, GetFileExInfoStandard, &data);
+    free(name);
+    if (!found) return false;
+    /* 100 ns ticks since 1601 to the Unix epoch. */
+    uint64_t ticks = ((uint64_t)data.ftLastWriteTime.dwHighDateTime << 32) | data.ftLastWriteTime.dwLowDateTime;
+    int64_t since = (int64_t)(ticks - 116444736000000000ull);
+    modified->tv_sec = (time_t)(since / 10000000);
+    modified->tv_nsec = (long)(since % 10000000) * 100;
+    if (modified->tv_nsec < 0) {
+        modified->tv_sec--;
+        modified->tv_nsec += 1000000000L;
+    }
+    return true;
 }
 
 int pam_remove_file(const char *path) {
     wchar_t *name = wide_path(path);
     int error = name ? (DeleteFileW(name) ? 0 : errno_of(GetLastError())) : EINVAL;
     free(name);
+    if (error) errno = error;
+    return error;
+}
+
+int pam_make_dir(const char *path, unsigned mode) {
+    (void)mode;
+    wchar_t *name = wide_path(path);
+    int error = name ? (CreateDirectoryW(name, NULL) ? 0 : errno_of(GetLastError())) : EINVAL;
+    free(name);
+    if (error) errno = error;
     return error;
 }
 #endif

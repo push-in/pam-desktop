@@ -2,17 +2,14 @@
 #include "websocket_module.h"
 
 #include <errno.h>
-#include <netdb.h>
-#include <unistd.h>
-#include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
 
 #include "manifest.h"
+#include "net.h"
 #include "stream.h"
 #include "util.h"
 
@@ -21,10 +18,17 @@
 #define MAX_QUEUED_BYTES (256 * 1024)
 #define MAX_EVENTS 32
 #define SEND_CAPACITY 4
-#define OPEN 1
-#define TEXT 2
-#define CLOSED 3
-#define FAILED 4
+#define EVENT_OPEN 1
+#define EVENT_TEXT 2
+#define EVENT_CLOSED 3
+#define EVENT_FAILED 4
+
+/* memmem, which Windows lacks. */
+static const uint8_t *find_bytes(const void *haystack, size_t length, const void *needle, size_t size) {
+    for (size_t at = 0; size <= length && at <= length - size; at++)
+        if (!memcmp((const uint8_t *)haystack + at, needle, size)) return (const uint8_t *)haystack + at;
+    return NULL;
+}
 
 /* ---- SHA-1 for the handshake ----------------------------------------------------------------- */
 
@@ -126,11 +130,11 @@ bool pam_ws_events_offer(pam_ws_events *events, long kind, const char *text) {
     size_t length = strlen(text);
     if (events->count >= MAX_EVENTS || events->bytes + length > MAX_QUEUED_BYTES) {
         events_clear(events);
-        kind = FAILED;
+        kind = EVENT_FAILED;
         text = "WebSocket receive queue exceeded its limit";
         length = strlen(text);
     }
-    bool terminal = kind == CLOSED || kind == FAILED;
+    bool terminal = kind == EVENT_CLOSED || kind == EVENT_FAILED;
     events->terminal = terminal;
     pam_reply *waiter = events->waiter;
     events->waiter = NULL;
@@ -190,7 +194,7 @@ typedef struct connection {
     atomic_int references;
     atomic_bool stopped;
     pthread_mutex_t lock;
-    int socket; /* -1 when none; under `lock` */
+    pam_socket socket; /* PAM_NO_SOCKET when none; under `lock` */
     pam_ws_events *events;
     char *outgoing[SEND_CAPACITY];
     size_t out_head, out_count;
@@ -216,7 +220,7 @@ static void connection_release(connection *c) {
 static void connection_stop(connection *c) {
     atomic_store(&c->stopped, true);
     pthread_mutex_lock(&c->lock);
-    if (c->socket >= 0) shutdown(c->socket, SHUT_RDWR);
+    if (c->socket != PAM_NO_SOCKET) shutdown(c->socket, PAM_SHUT_BOTH);
     pthread_mutex_unlock(&c->lock);
     events_stop(c->events);
 }
@@ -234,20 +238,10 @@ typedef struct websockets {
 typedef struct session {
     connection *c;
     pam_stream *stream;
-    int fd;
+    pam_socket fd;
     pam_buf input;
     size_t input_at;
 } session;
-
-/* Waits for the socket: 1 ready, 0 timeout, -1 error. */
-static int wait_socket(int fd, short what, int timeout_ms) {
-    struct pollfd entry = {.fd = fd, .events = what};
-    int ready;
-    do ready = poll(&entry, 1, timeout_ms);
-    while (ready < 0 && errno == EINTR);
-    if (ready < 0) return -1;
-    return ready > 0;
-}
 
 static bool send_all(session *s, const uint8_t *bytes, size_t length) {
     uint64_t started = pam_monotonic_ms();
@@ -260,7 +254,7 @@ static bool send_all(session *s, const uint8_t *bytes, size_t length) {
             continue;
         }
         if (pam_monotonic_ms() - started > 10000) return false;
-        if (wait_socket(s->fd, POLLOUT, 200) < 0) return false;
+        if (pam_net_wait(s->fd, true, 200) < 0) return false;
     }
     return true;
 }
@@ -271,7 +265,7 @@ static int fill(session *s, int timeout_ms) {
     uint8_t buffer[4096];
     long count = pam_stream_recv(s->stream, buffer, sizeof buffer);
     if (count == PAM_STREAM_AGAIN) {
-        int ready = wait_socket(s->fd, POLLIN, timeout_ms);
+        int ready = pam_net_wait(s->fd, false, timeout_ms);
         if (ready <= 0) return ready;
         count = pam_stream_recv(s->stream, buffer, sizeof buffer);
         if (count == PAM_STREAM_AGAIN) return 0;
@@ -320,7 +314,7 @@ static const char *handshake(session *s, const char *url, const pam_url *parsed)
     uint64_t started = pam_monotonic_ms();
     const uint8_t *end = NULL;
     while (!failure) {
-        end = s->input.length >= 4 ? memmem(s->input.data, s->input.length, "\r\n\r\n", 4) : NULL;
+        end = s->input.length >= 4 ? find_bytes(s->input.data, s->input.length, "\r\n\r\n", 4) : NULL;
         if (end) break;
         if (s->input.length > 16 * 1024 || pam_monotonic_ms() - started > 10000) {
             failure = "WebSocket TLS or handshake failed";
@@ -352,7 +346,7 @@ static const char *handshake(session *s, const char *url, const pam_url *parsed)
             if (name_length == 7 && !strncasecmp(start, "upgrade", 7))
                 upgrade = value_length == 9 && !strncasecmp(value, "websocket", 9);
             else if (name_length == 10 && !strncasecmp(start, "connection", 10))
-                connection_upgrade = memmem(value, value_length, "pgrade", 6) != NULL;
+                connection_upgrade = find_bytes(value, value_length, "pgrade", 6) != NULL;
             else if (name_length == 20 && !strncasecmp(start, "sec-websocket-accept", 20))
                 accepted = value_length == strlen(accept) && !strncmp(value, accept, value_length);
         }
@@ -419,7 +413,7 @@ static int read_frame(session *s, message *m, const char **failure) {
                 }
             }
             pam_buf_push(&m->text, 0);
-            bool keep = pam_ws_events_offer(s->c->events, TEXT, (const char *)m->text.data);
+            bool keep = pam_ws_events_offer(s->c->events, EVENT_TEXT, (const char *)m->text.data);
             m->text.length = 0;
             if (!keep) return 3;
         }
@@ -431,7 +425,7 @@ static int read_frame(session *s, message *m, const char **failure) {
             return -1;
         }
         send_frame(s, 0x8, payload, length >= 2 ? 2 : 0);
-        pam_ws_events_offer(s->c->events, CLOSED, "");
+        pam_ws_events_offer(s->c->events, EVENT_CLOSED, "");
         return 2;
     case 0x9:
         if (!fin || length > 125) {
@@ -453,83 +447,59 @@ static int read_frame(session *s, message *m, const char **failure) {
     }
 }
 
-/* TcpStream::connect_timeout: a non-blocking connect awaited for at most
- * `timeout_ms`; the socket stays non-blocking. */
-static int connect_within(const struct addrinfo *address, uint64_t timeout_ms) {
-    int fd = socket(address->ai_family, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-    if (fd < 0) return -1;
-    if (connect(fd, address->ai_addr, address->ai_addrlen) == 0) return fd;
-    if (errno != EINPROGRESS) {
-        close(fd);
-        return -1;
-    }
-    uint64_t deadline = pam_monotonic_ms() + timeout_ms;
-    for (;;) {
-        uint64_t now = pam_monotonic_ms();
-        if (now >= deadline) break;
-        struct pollfd entry = {.fd = fd, .events = POLLOUT};
-        int ready = poll(&entry, 1, (int)(deadline - now));
-        if (ready < 0 && errno == EINTR) continue;
-        if (ready <= 0) break;
-        int error = 0;
-        socklen_t size = sizeof error;
-        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0 && error == 0) return fd;
-        break;
-    }
-    close(fd);
-    return -1;
-}
-
 /* run() of websocket.rs: resolve, then up to 8 addresses in order, 3 s each
  * and 10 s in all. -1 with *failure set, -2 when stopped meanwhile. */
-static int connect_peer(connection *c, const char **failure) {
+static pam_socket connect_peer(connection *c, const char **failure, bool *stopped) {
     char port[8];
     snprintf(port, sizeof port, "%u", (unsigned)c->port);
     struct addrinfo hints = {.ai_socktype = SOCK_STREAM}, *addresses = NULL;
-    if (getaddrinfo(c->host, port, &hints, &addresses) != 0) {
+    if (!pam_net_start() || getaddrinfo(c->host, port, &hints, &addresses) != 0) {
         *failure = "WebSocket DNS lookup failed";
-        return -1;
+        return PAM_NO_SOCKET;
     }
     uint64_t deadline = pam_monotonic_ms() + 10000;
-    int fd = -1, tried = 0;
+    pam_socket fd = PAM_NO_SOCKET;
+    int tried = 0;
     for (const struct addrinfo *address = addresses; address && tried < 8; address = address->ai_next, tried++) {
         if (atomic_load(&c->stopped)) {
             freeaddrinfo(addresses);
-            return -2;
+            *stopped = true;
+            return PAM_NO_SOCKET;
         }
         uint64_t now = pam_monotonic_ms();
         if (now >= deadline) break;
         uint64_t remaining = deadline - now;
-        fd = connect_within(address, remaining < 3000 ? remaining : 3000);
-        if (fd >= 0) break;
+        fd = pam_net_connect(address, remaining < 3000 ? remaining : 3000);
+        if (fd != PAM_NO_SOCKET) break;
     }
     freeaddrinfo(addresses);
-    if (fd < 0) *failure = "WebSocket connection failed";
+    if (fd == PAM_NO_SOCKET) *failure = "WebSocket connection failed";
     return fd;
 }
 
 static const char *run(session *s) {
     connection *c = s->c;
     const char *failure = NULL;
-    int fd = connect_peer(c, &failure);
-    if (fd == -2) return NULL;
-    if (fd < 0) return failure;
+    bool stopped = false;
+    pam_socket fd = connect_peer(c, &failure, &stopped);
+    if (stopped) return NULL;
+    if (fd == PAM_NO_SOCKET) return failure;
     /* Published before TLS so that stopping interrupts the handshake. */
     pthread_mutex_lock(&c->lock);
     c->socket = fd;
     pthread_mutex_unlock(&c->lock);
     if (atomic_load(&c->stopped)) {
         pthread_mutex_lock(&c->lock);
-        c->socket = -1;
+        c->socket = PAM_NO_SOCKET;
         pthread_mutex_unlock(&c->lock);
-        close(fd);
+        pam_net_close(fd);
         return NULL;
     }
     pam_stream *stream = c->secure ? pam_stream_tls(fd, c->host, c->port, 10000) : pam_stream_plain(fd);
     if (!stream) {
         pthread_mutex_lock(&c->lock);
-        c->socket = -1;
-        close(fd);
+        c->socket = PAM_NO_SOCKET;
+        pam_net_close(fd);
         pthread_mutex_unlock(&c->lock);
         return "WebSocket TLS or handshake failed";
     }
@@ -541,7 +511,7 @@ static const char *run(session *s) {
     const char *error = handshake(s, c->url, &parsed);
     pam_url_free(&parsed);
     if (error) return error;
-    if (!pam_ws_events_offer(c->events, OPEN, "")) return NULL;
+    if (!pam_ws_events_offer(c->events, EVENT_OPEN, "")) return NULL;
     message m = {0};
     while (!atomic_load(&c->stopped)) {
         for (;;) {
@@ -586,12 +556,12 @@ static const char *run(session *s) {
 
 static void *worker(void *data) {
     connection *c = data;
-    session s = {.c = c, .fd = -1};
+    session s = {.c = c, .fd = PAM_NO_SOCKET};
     const char *error = run(&s);
-    if (!atomic_load(&c->stopped) && error) pam_ws_events_offer(c->events, FAILED, error);
+    if (!atomic_load(&c->stopped) && error) pam_ws_events_offer(c->events, EVENT_FAILED, error);
     pthread_mutex_lock(&c->lock);
-    if (c->socket >= 0) shutdown(c->socket, SHUT_RDWR);
-    c->socket = -1;
+    if (c->socket != PAM_NO_SOCKET) shutdown(c->socket, PAM_SHUT_BOTH);
+    c->socket = PAM_NO_SOCKET;
     c->receiver_gone = true;
     pthread_mutex_unlock(&c->lock);
     pam_stream_close(s.stream);
@@ -648,7 +618,7 @@ static void open_socket(websockets *module, const pam_wiremap *data, pam_reply *
     atomic_init(&c->references, 2);
     atomic_init(&c->stopped, false);
     pthread_mutex_init(&c->lock, NULL);
-    c->socket = -1;
+    c->socket = PAM_NO_SOCKET;
     c->events = pam_ws_events_new();
     pam_uuid(c->id);
     c->url = pam_strdup(url);
