@@ -85,7 +85,7 @@ $(BUILD)/obj $(BUILD)/vendor:
 	mkdir -p $@
 
 test: $(TESTS) $(BUILD)/recorder
-	@set -e; for t in $(TESTS); do echo "== $$t"; ./$$t; done
+	@set -e; for t in $(TESTS); do echo "== $$t"; case $$t in /*) $$t;; *) ./$$t;; esac; done
 
 asan:
 	$(MAKE) BUILD=build-asan OPT="-O1 -g" SANITIZE="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined" test
