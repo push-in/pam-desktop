@@ -21,6 +21,7 @@
 #define PD_CONTROLLERS_ASSUMED_H
 
 #include "pd_context.h"
+#include "pd_terminals.h"
 #include "pd_runtime.h"
 #include "pd_shell.h"
 #include "pd_scene.h"
@@ -32,7 +33,10 @@ extern "C" {
 
 /* ---- shared shapes ---------------------------------------------------------------- */
 
+#ifndef PD_CONTROLLER_TYPEDEF
+#define PD_CONTROLLER_TYPEDEF
 typedef struct pd_controller pd_controller; /* every controller is opaque */
+#endif
 
 typedef struct pd_natural_size {
     uint64_t id;
@@ -55,21 +59,6 @@ typedef enum pd_gesture_outcome {
     PD_GESTURE_RECOGNISED,
     PD_GESTURE_CONSUMED
 } pd_gesture_outcome;
-
-typedef enum pd_terminal_key_kind {
-    PD_TERMINAL_KEY_IGNORED = 0,
-    PD_TERMINAL_KEY_HANDLED,
-    PD_TERMINAL_KEY_COPY, /* text */
-    PD_TERMINAL_KEY_PASTE /* channel, bracketed */
-} pd_terminal_key_kind;
-
-typedef struct pd_terminal_key_outcome {
-    pd_terminal_key_kind kind;
-    char *text; /* owned */
-    size_t text_len;
-    char *channel; /* owned */
-    bool bracketed;
-} pd_terminal_key_outcome;
 
 typedef enum pd_overlay_effect_kind {
     PD_OVERLAY_EFFECT_NONE = 0,
@@ -161,20 +150,6 @@ void pd_drawings_flush(pd_controller *self, pd_ctx *ctx);
 void pd_drawings_set_natural_size(pd_controller *self, pd_ctx *ctx, uint64_t id, pd_size size);
 bool pd_drawings_on_pointer(pd_controller *self, pd_ctx *ctx, const pam_desktop_pointer_event *pointer);
 bool pd_drawings_cancel(pd_controller *self, pd_ctx *ctx);
-
-PD_CONTROLLER(terminals);
-void pd_terminals_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
-void pd_terminals_evaluate(pd_controller *self, pd_ctx *ctx, pd_measure *measure);
-void pd_terminals_on_output(pd_controller *self, pd_ctx *ctx, uint64_t id);
-void pd_terminals_on_focus(pd_controller *self, pd_ctx *ctx, uint64_t id, bool focused);
-void pd_terminals_on_text(pd_controller *self, pd_ctx *ctx, uint64_t id, pam_desktop_str text);
-bool pd_terminals_on_pointer(pd_controller *self, pd_ctx *ctx, const pam_desktop_pointer_event *pointer);
-bool pd_terminals_on_wheel(pd_controller *self, pd_ctx *ctx, pam_desktop_point position, pam_desktop_point delta);
-pd_terminal_key_outcome pd_terminals_on_key(pd_controller *self, pd_ctx *ctx, bool has_focused, uint64_t focused,
-                                            const pam_desktop_key_event *key);
-void pd_terminals_on_timer(pd_controller *self, pd_ctx *ctx, pd_timer timer);
-/* `terminal::paste` into the shared hub. */
-void pd_terminal_paste(const char *channel, pam_desktop_str text, bool bracketed);
 
 PD_CONTROLLER(media);
 void pd_media_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);

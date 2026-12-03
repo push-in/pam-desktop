@@ -1,0 +1,36 @@
+# Private and ANSI modes, reports, cursor styles, titles, colours.
+term 12 4 10
+feed \e[?1h\e[?1000h\e[?1002h\e[?1003h\e[?1004h\e[?1005h\e[?1006h\e[?2004h\e=\e[?1007l\e[?1042l
+snap
+feed \e[?1$p\e[?6$p\e[?7$p\e[?12$p\e[?25$p\e[?1000$p\e[?1002$p\e[?1003$p\e[?1004$p\e[?1005$p\e[?1006$p
+feed \e[?1007$p\e[?1042$p\e[?1049$p\e[?2004$p\e[?2026$p\e[?3$p\e[?9999$p\e[4$p\e[20$p\e[7$p\e[$p
+feed \e[?1l\e[?1000l\e[?1006l\e[?2004l\e>\e[?1007h\e[?1042h
+snap
+feed \e[1 q
+snap
+feed \e[2 q\e[3 q
+snap
+feed \e[4 q\e[5 q
+snap
+feed \e[6 q\e[7 q
+snap
+feed \e[0 q\e[?12h
+snap
+feed \e[?12l\e]50;CursorShape=1\a
+snap
+feed \e]50;CursorShape=2\e\\\e]50;CursorShape=9\a\e]50;Cursor\a
+snap
+feed \e]0;hello world\a\e]2;  spaced\ttitle  \e\\\e]1;icon\a
+feed \e]0;a;b;c\a\e]2\a\e]0\a\e[22t\e]2;second\a\e[22;0t\e[23t\e[23t\e[23t
+feed \e]0;\xff\xfe;valid\a\e]0;\xe2\x80\x83em\xe3\x80\x80\a\e]0;\xc2\x85x\xc2\x85\a
+feed \e[14t\e[18t\e[19t\e[21t
+feed \e]4;1;rgb:ff/80/00;2;#123456;3;?\a\e]4;300;#fff\a\e]4;5;rgb:f/ff/fff\a\e]4;6;rgb:ffff/0/1\a
+feed \e]4;7;#abcd\a\e]4;8;#1\a\e]4;9;#123456789abc\a\e]4;10;rgb:12345/0/0\a\e]4;11;rgb:+f/0/0\a
+feed \e]10;#ff0000\a\e]11;rgb:00/00/80\e\\\e]12;?\a\e]10;?;?;?;?\a\e]11;?\e\\\e]13;?\a
+snap
+feed \e]104;1\a\e]110\a\e]4;12;#eeeeee\a
+snap
+feed \e]104\a\e]111\a\e]112\a\e]104;\a
+snap
+feed \ec
+snap

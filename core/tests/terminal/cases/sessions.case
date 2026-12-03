@@ -1,0 +1,63 @@
+# Recorded sessions of real programs (tools/record_pty.py, scripts in
+# sessions/): bash with colours and wrapping, vim, less, htop, top, nano,
+# whiptail, man. Each is fed whole, then in odd chunk sizes.
+term 80 24 1000
+feedfile ../streams/session_bash.bin
+snap
+paint
+term 80 24 1000
+feedfile ../streams/session_bash.bin 7
+snap
+term 80 24 1000
+feedfile ../streams/session_vim.bin
+snap
+term 80 24 1000
+feedfile ../streams/session_vim.bin 3
+snap
+paint
+term 80 24 1000
+feedfile ../streams/session_less.bin 1
+snap
+term 80 24 1000
+feedfile ../streams/session_less.bin 4096
+snap
+paint
+term 100 30 1000
+feedfile ../streams/session_htop.bin
+snap
+term 100 30 1000
+feedfile ../streams/session_htop.bin 13
+snap
+paint
+term 100 30 1000
+feedfile ../streams/session_top.bin 511
+snap
+paint
+term 80 24 1000
+feedfile ../streams/session_nano.bin 2
+snap
+term 80 24 1000
+feedfile ../streams/session_whiptail.bin
+snap
+term 80 24 1000
+feedfile ../streams/session_whiptail.bin 5
+snap
+paint
+term 80 24 1000
+feedfile ../streams/session_man.bin 64
+snap
+# The same streams on a terminal of another size (reflow, wrapping).
+term 57 19 300
+feedfile ../streams/session_bash.bin
+resize 91 31
+snap
+term 63 17 50
+feedfile ../streams/session_vim.bin
+snap
+term 120 40 10
+feedfile ../streams/session_htop.bin
+resize 70 20
+snap
+term 40 12 100
+feedfile ../streams/session_less.bin
+snap

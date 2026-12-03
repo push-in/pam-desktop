@@ -1,0 +1,97 @@
+# Selections: simple, block, semantic (brackets, escape chars, wide
+# characters), lines, rotation by scrolling, invalidation by clearing.
+term 16 5 20
+feed foo bar(baz qux) [x]\r\nhttp://a.b/c?d=e f\r\n\xe4\xb8\xad\xe6\x96\x87 wide, tab\tend\r\nlast line here
+snap
+select simple 0 2 r
+update 1 3 l
+snap
+select simple 1 3 l
+update 0 2 r
+snap
+select simple 0 5 l
+update 0 5 l
+snap
+select simple 0 5 r
+update 0 6 l
+snap
+select block 0 2 l
+update 2 6 r
+snap
+select block 2 6 r
+update 0 2 l
+snap
+select block 0 3 r
+update 1 4 l
+snap
+select semantic 0 7 l
+snap
+select semantic 0 9 l
+snap
+select semantic 0 18 l
+snap
+select semantic 1 8 r
+snap
+select semantic 2 1 l
+snap
+select semantic 2 0 l
+update 2 12 r
+snap
+select lines 1 4 l
+snap
+select lines 0 0 l
+update 3 2 r
+snap
+select simple 2 9 l
+update 2 15 r
+snap
+paint
+select simple 0 0 l
+update 3 15 r
+feed \e[5;1H\r\nscroll one
+snap
+feed \r\nscroll two\r\nthree\r\nfour\r\nfive\r\nsix
+snap
+select simple -2 3 l
+update 1 3 r
+scroll delta 3
+snap
+paint
+scroll bottom
+feed \e[1;1H\e[K
+snap
+select simple 2 0 l
+update 3 5 r
+feed \e[2;1H\e[1J
+snap
+select simple 2 0 l
+update 3 5 r
+feed \e[3J
+snap
+select simple -3 0 l
+update 1 5 r
+feed \e[3J
+snap
+select simple 1 0 l
+update 2 5 r
+feed \e[2;3r\e[2;1H\eM\eM
+snap
+feed \e[r\e[4;1H\e[2L
+select lines 3 0 l
+feed \e[4;1H\e[M
+snap
+select simple 1 1 l
+update 2 2 r
+resize 16 7
+snap
+resize 16 3
+snap
+resize 10 3
+snap
+select simple 0 0 l
+update 1 1 r
+feed \e[?1049h
+snap
+feed \e[?1049l
+clearsel
+snap

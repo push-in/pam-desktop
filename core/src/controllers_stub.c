@@ -198,49 +198,6 @@ bool pd_drawings_cancel(pd_controller *self, pd_ctx *ctx) {
     return false;
 }
 
-pd_controller *pd_terminals_new(const pd_controller_env *env) {
-    return pd_xcalloc(1, 1);
-}
-
-void pd_terminals_free(pd_controller *self) {
-    free(self);
-}
-
-void pd_terminals_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change) {
-}
-
-void pd_terminals_evaluate(pd_controller *self, pd_ctx *ctx, pd_measure *measure) {
-}
-
-void pd_terminals_on_output(pd_controller *self, pd_ctx *ctx, uint64_t id) {
-}
-
-void pd_terminals_on_focus(pd_controller *self, pd_ctx *ctx, uint64_t id, bool focused) {
-}
-
-void pd_terminals_on_text(pd_controller *self, pd_ctx *ctx, uint64_t id, pam_desktop_str text) {
-}
-
-bool pd_terminals_on_pointer(pd_controller *self, pd_ctx *ctx, const pam_desktop_pointer_event *pointer) {
-    return false;
-}
-
-bool pd_terminals_on_wheel(pd_controller *self, pd_ctx *ctx, pam_desktop_point position, pam_desktop_point delta) {
-    return false;
-}
-
-pd_terminal_key_outcome pd_terminals_on_key(pd_controller *self, pd_ctx *ctx, bool has_focused, uint64_t focused, const pam_desktop_key_event *key) {
-    pd_terminal_key_outcome none;
-    memset(&none, 0, sizeof none);
-    return none;
-}
-
-void pd_terminals_on_timer(pd_controller *self, pd_ctx *ctx, pd_timer timer) {
-}
-
-void pd_terminal_paste(const char *channel, pam_desktop_str text, bool bracketed) {
-}
-
 pd_controller *pd_media_new(const pd_controller_env *env) {
     return pd_xcalloc(1, 1);
 }

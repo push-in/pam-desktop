@@ -1,0 +1,94 @@
+# Streams of crates/pam-desktop-ui/src/terminal.rs #[cfg(test)] and
+# tests/terminal.rs, with their keys, pastes, sizes and palettes.
+key a - 0
+key A s 0
+key space - 0
+key Enter - 0
+key Backspace - 0
+key Backspace c 0
+key Tab - 0
+key Tab s 0
+key Escape - 0
+key ArrowUp - 0
+key ArrowUp - 1
+key ArrowLeft c 0
+key ArrowLeft sc 1
+key Home - 0
+key End - 0
+key End - 1
+key PageUp - 0
+key PageDown a 0
+key Delete s 0
+key Insert - 0
+key F1 - 0
+key F2 s 0
+key F4 - 0
+key F5 - 0
+key F6 c 0
+key F12 - 0
+key c c 0
+key C c 0
+key [ c 0
+key space c 0
+key 2 c 0
+key 3 c 0
+key 4 c 0
+key 5 c 0
+key 6 c 0
+key 7 c 0
+key - c 0
+key 8 c 0
+key ? c 0
+key ! c 0
+key b a 0
+key Backspace a 0
+key Enter a 0
+key é - 0
+key é a 0
+key Shift - 0
+key Dead_acute - 0
+key c m 0
+key ArrowDown sac 0
+paste 0 a\nb\r\nc
+paste 1 x\e[201~y
+paste 1 a\e[20\e[201~1~b
+paste 0 \xff\xfe ok
+gridsize 800 480 8 16
+gridsize 803.9 495 8 16
+gridsize 3 3 8 16
+gridsize 1e9 1e9 8 16
+gridsize 100 100 0 16
+gridsize 7.999 15.99 8 16
+palette #000000, #f00, bogus,#80112233
+palette
+palette  #abc ,#ABCDEF,#12345,#1234567890,#gg0000,#123
+term 20 3 100
+feed ab\e[31mcd\e[0m \e[1mef\e[0m\r\nxy
+snap
+paint
+term 20 2 100
+feed \e[44m    \e[0m  \e[41m  \e[0m\r\n\xe6\xbc\xa2x
+snap
+paint
+term 20 2 100
+feed hello world
+select simple 0 0 l
+update 0 4 r
+snap
+paint
+term 10 2 100
+feed ab
+paint
+focus 1
+paint
+feed \e[?25l
+paint
+term 10 3 100
+feed one\r\ntwo\r\nthree
+resize 6 2
+snap
+resize 12 5
+snap
+term 10 3 100
+feedfile ../streams/x_lines.bin
+snap
