@@ -23,7 +23,7 @@ VTERM = $(CORE_DIR)/vendor/libvterm
 ENGINE_DIR ?= ../../../pam-native-engine-desktop/engine
 ENGINE_INCLUDE ?= $(ENGINE_DIR)/include
 ENGINE_LIB = $(BUILD)/engine/libpam_desktop_engine.a
-PACKAGES = gtk4 gtk4-x11 xcb pangoft2 fontconfig harfbuzz gstreamer-1.0 gstreamer-video-1.0 gio-unix-2.0
+PACKAGES = gtk4 gtk4-x11 xcb pangoft2 fontconfig harfbuzz libpng gstreamer-1.0 gstreamer-video-1.0 gio-unix-2.0
 CC ?= cc
 AR = ar
 ifeq ($(RELEASE),1)

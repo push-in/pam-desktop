@@ -178,6 +178,9 @@ GArray *pgtk_text_box_fragments(PangoLayout *layout, const pam_desktop_text_bloc
 pam_desktop_str pgtk_str_dup(pam_desktop_str text);
 void pgtk_str_clear(pam_desktop_str *text);
 bool pgtk_str_eq(pam_desktop_str a, pam_desktop_str b);
+
+/* capture_png.c */
+bool pgtk_save_capture_png(GdkTexture *texture, const char *path);
 /* A borrowed view of a C string ("" for NULL). */
 pam_desktop_str pgtk_str_from(const char *text);
 void pgtk_decoration_copy(pam_desktop_decoration *dst, const pam_desktop_decoration *src);

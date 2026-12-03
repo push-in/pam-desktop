@@ -2927,7 +2927,14 @@ bool pam_desktop_gtk_capture_window(PgtkBackend *self, pam_desktop_window_id win
     graphene_rect_t bounds = GRAPHENE_RECT_INIT(0.0f, 0.0f, (float)width, (float)height);
     GdkTexture *texture = gsk_renderer_render_texture(renderer, node, &bounds);
     gsk_render_node_unref(node);
-    bool saved = gdk_texture_save_to_png(texture, path);
+    bool saved = pgtk_save_capture_png(texture, path);
+    if (saved && g_getenv("PGTK_CHECK_PNG")) {
+        char *reference = g_strconcat(path, ".gtk.png", NULL);
+        gdk_texture_save_to_png(texture, reference);
+        g_free(reference);
+    }
+    if (!saved)
+        saved = gdk_texture_save_to_png(texture, path);
     g_object_unref(texture);
     if (!saved)
         *error = g_strdup_printf("could not write %s", path);
