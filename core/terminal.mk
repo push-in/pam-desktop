@@ -5,6 +5,8 @@
 #   make -f terminal.mk test       unit tests
 #   make -f terminal.mk parity     C side of the Rust parity check (tests/terminal)
 #   make -f terminal.mk asan       unit tests and the parity driver under ASan + UBSan + LSan
+#   make -f terminal.mk controller        the Terminals controller and its parity driver (needs 5a/5b)
+#   make -f terminal.mk controller-asan   the controller scripts under ASan + UBSan + LSan
 #
 # Separate from core/Makefile (stage 5a) until the stages merge.
 
@@ -80,7 +82,33 @@ asan: $(BUILD)/terminal_unit_san $(BUILD)/terminal_driver_san $(BUILD)/terminal_
 	$(RUN_SAN) $(BUILD)/terminal_fuzz_san 1 20000
 	@echo "terminal under ASan/UBSan: clean"
 
+# ---- the Terminals controller (src/terminal_controller.c) -----------------------------------
+# It runs on the stage 5a scene and the stage 5b context, which are not on
+# this branch yet: their trees are referenced by path, as runtime.mk does.
+S5A_CORE ?= ../../pam-desktop-s5a-core/core
+S5B_CORE ?= ../../pam-desktop-s5b-runtime/core
+ENGINE_DIR ?= ../../pam-native-engine-desktop/engine
+BACKEND_INCLUDE ?= ../include
+# 5b's include dir only serves its context.c (pd_context.h, identical to
+# include/pd_context_5g_assumed.h).
+CONTROLLER_FLAGS = -I$(S5A_CORE)/include -I$(ENGINE_DIR)/include -I$(BACKEND_INCLUDE) -idirafter $(S5B_CORE)/include
+CONTROLLER_SOURCES = src/terminal_controller.c $(wildcard $(S5A_CORE)/src/*.c) $(S5B_CORE)/src/context.c
+CONTROLLER_SCRIPTS = $(wildcard tests/terminal/controller/scripts/*.ctl)
+
+$(BUILD)/terminals_driver: tests/terminal/controller/driver.c $(CONTROLLER_SOURCES) $(OBJECTS)
+	$(CC) $(CFLAGS_BASE) $(CONTROLLER_FLAGS) $(CFLAGS) -o $@ $< $(CONTROLLER_SOURCES) $(OBJECTS) $(LIBS)
+
+$(BUILD)/terminals_driver_san: tests/terminal/controller/driver.c $(CONTROLLER_SOURCES) $(SAN_OBJECTS)
+	$(CC) $(CFLAGS_BASE) $(CONTROLLER_FLAGS) -O1 -g $(SAN) -o $@ $< $(CONTROLLER_SOURCES) $(SAN_OBJECTS) $(LIBS)
+
+controller: $(BUILD)/terminals_driver
+
+controller-asan: $(BUILD)/terminals_driver_san
+	@for script in $(CONTROLLER_SCRIPTS); do \
+		$(RUN_SAN) $(BUILD)/terminals_driver_san $$script > /dev/null || exit 1; done
+	@echo "terminals controller under ASan/UBSan: clean"
+
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all test parity asan clean
+.PHONY: all test parity asan controller controller-asan clean
