@@ -33,6 +33,7 @@ use pam_desktop_ui::wire::{Layout, Mutation, Node, NodeKind, PropKey, PropValue}
 use pam_desktop_ui::wiremap::{self, WireMap, WireMapError, WireValue};
 
 mod presenters;
+mod media;
 
 // ---- output -----------------------------------------------------------------------------
 
@@ -1738,7 +1739,25 @@ fn main() {
         let line = lines[i];
         i += 1;
         let mut w = W::default();
-        if line == "scene" {
+        if line == "media" {
+            let start = i;
+            while lines[i] != "endmedia" {
+                i += 1;
+            }
+            let script = &lines[start..i];
+            i += 1;
+            w.0.push_str("media\n");
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut inner = W::default();
+                media::media_script(script, &mut inner);
+                inner.0
+            }));
+            match result {
+                Ok(text) => w.0.push_str(&text),
+                Err(_) => w.0.push_str("PANIC\n"),
+            }
+            w.0.push_str("endmedia\n");
+        } else if line == "scene" {
             let start = i;
             while lines[i] != "endscene" {
                 i += 1;
@@ -1761,7 +1780,9 @@ fn main() {
             let op = t.tok();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut inner = W::default();
-                function_case(op, &mut T(t.0.clone()), &mut inner);
+                if !media::function_case(op, &mut T(t.0.clone()), &mut inner) {
+                    function_case(op, &mut T(t.0.clone()), &mut inner);
+                }
                 inner.0
             }));
             w.0.push_str(op);
