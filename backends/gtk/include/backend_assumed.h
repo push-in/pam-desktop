@@ -4,14 +4,15 @@
  * core values").
  *
  * Real implementations, used read-only from the other stages' worktrees
- * (Makefile CORE5F/CORE5H):
+ * (Makefile CORE5F/CORE5H/ENGINE_DIR):
  * - stage 5f pd_backend_helpers.h: color, style, backdrop, inline boxes,
  *   spacers, web view navigation and bridge script;
- * - stage 5h pd_i18n.h: i18n (`pam_desktop_i18n_text`, `_menu_label`).
+ * - stage 5h pd_i18n.h: i18n (`pam_desktop_i18n_text`, `_menu_label`);
+ * - stage 1 pam_desktop_engine.h (desktop profile): font_family.rs
+ *   `pam_desktop_font_family_next`, linked from the engine library.
  *
  * Still assumed here, implemented by shim/core_shim.c from the Rust
- * originals until their stages land:
- * - engine font_family.rs (stage 1): `pam_desktop_font_families`;
+ * original until its stage lands:
  * - system.rs `locale_tag` (stage 5h module_system.c, which needs the
  *   whole module set): `pd_locale_tag`, what i18n falls back to.
  */
@@ -28,25 +29,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/* ---- engine font_family.rs (stage 1) ------------------------------------ */
-
-typedef enum pam_desktop_family_kind {
-    PAM_DESKTOP_FAMILY_ASSET,     /* asset://fonts/Inter.ttf */
-    PAM_DESKTOP_FAMILY_SYSTEM_UI, /* system-ui, system, sans-serif */
-    PAM_DESKTOP_FAMILY_MONOSPACE,
-    PAM_DESKTOP_FAMILY_SERIF,
-    PAM_DESKTOP_FAMILY_ROUNDED,
-    PAM_DESKTOP_FAMILY_NAMED
-} pam_desktop_family_kind;
-
-/* `font_family::families(list)`: `each` for every entry of a CSS
- * font-family list, in order, empty ones skipped; `name`/`len` is the
- * trimmed, unquoted entry. */
-void pam_desktop_font_families(const char *list,
-                               void (*each)(void *data, pam_desktop_family_kind kind,
-                                            const char *name, size_t len),
-                               void *data);
 
 /* ---- system.rs locale_tag (stage 5h) ------------------------------------ */
 

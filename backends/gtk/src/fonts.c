@@ -2,6 +2,8 @@
    Port of crates/pam-desktop-gtk/src/fonts.rs. */
 #include "gtk_backend.h"
 
+#include "pam_desktop_engine.h"
+
 #include <fontconfig/fontconfig.h>
 #include <limits.h>
 #include <pango/pangofc-fontmap.h>
@@ -299,14 +301,14 @@ static void add_name(Stack *stack, const char *name)
     g_ptr_array_add(stack->names, clean);
 }
 
-static void stack_entry(void *data, pam_desktop_family_kind kind, const char *name, size_t len)
+static void stack_entry(Stack *stack, const PamDesktopFontFamily *family_entry)
 {
-    Stack *stack = data;
-    stack->generic |= kind != PAM_DESKTOP_FAMILY_ASSET && kind != PAM_DESKTOP_FAMILY_NAMED;
+    PamDesktopFontFamilyKind kind = family_entry->kind;
+    stack->generic |= kind != PAM_DESKTOP_FONT_FAMILY_ASSET && kind != PAM_DESKTOP_FONT_FAMILY_NAMED;
     stack->named = true;
-    char *entry = g_strndup(name, len);
+    char *entry = g_strndup((const char *)family_entry->name, family_entry->name_length);
     switch (kind) {
-    case PAM_DESKTOP_FAMILY_ASSET: {
+    case PAM_DESKTOP_FONT_FAMILY_ASSET: {
         bool loaded;
         char *family = pgtk_font_family(entry, &loaded);
         stack->changed |= loaded;
@@ -314,17 +316,17 @@ static void stack_entry(void *data, pam_desktop_family_kind kind, const char *na
         g_free(family);
         break;
     }
-    case PAM_DESKTOP_FAMILY_SYSTEM_UI:
-    case PAM_DESKTOP_FAMILY_ROUNDED:
+    case PAM_DESKTOP_FONT_FAMILY_SYSTEM_UI:
+    case PAM_DESKTOP_FONT_FAMILY_ROUNDED:
         add_name(stack, ui_family());
         break;
-    case PAM_DESKTOP_FAMILY_MONOSPACE:
+    case PAM_DESKTOP_FONT_FAMILY_MONOSPACE:
         add_name(stack, "monospace");
         break;
-    case PAM_DESKTOP_FAMILY_SERIF:
+    case PAM_DESKTOP_FONT_FAMILY_SERIF:
         add_name(stack, "serif");
         break;
-    case PAM_DESKTOP_FAMILY_NAMED: {
+    case PAM_DESKTOP_FONT_FAMILY_NAMED: {
         char *found = installed(entry);
         if (found) {
             add_name(stack, found);
@@ -368,7 +370,11 @@ char *pgtk_font_stack(const char *list, bool *changed)
     }
     g_strfreev(entries);
     Stack stack = {false, false, false, g_ptr_array_new_with_free_func(g_free)};
-    pam_desktop_font_families(linux_list->str, stack_entry, &stack);
+    /* font_family::families, from the shared engine (desktop profile). */
+    PamDesktopFontFamily family_entry;
+    size_t cursor = 0;
+    while (pam_desktop_font_family_next((const uint8_t *)linux_list->str, linux_list->len, &cursor, &family_entry))
+        stack_entry(&stack, &family_entry);
     g_string_free(linux_list, TRUE);
     if (!stack.generic && stack.named)
         add_name(&stack, ui_family());
