@@ -47,15 +47,17 @@ static char *text_of(const char *token) {
 
 /* ---- state ------------------------------------------------------------------------- */
 
-static const char *const MODULE_NAMES[] = {"timers", "storage", "device", "permissions",
-                                           "linking", "cache",   "background", "toast"};
-#define MODULE_COUNT 8
+static const char *const MODULE_NAMES[] = {"timers", "storage",    "device", "permissions", "linking", "cache",
+                                           "background", "toast", "files", "http", "image"};
+#define MODULE_COUNT 11
 
 static char *WORK;
 static char *CASE_DIR;
 static pd_host_module *MODULES[MODULE_COUNT];
 static pd_inbox *INBOX;
 static pd_watch_channel *WATCH;
+
+#include "net_commands.inc"
 
 typedef struct outstanding {
     uint64_t id;
@@ -134,7 +136,7 @@ static void drain(bool wait, uint64_t id, uint64_t ms) {
             char head[64];
             snprintf(head, sizeof head, "a %llu %u ", (unsigned long long)PENDING[i].id, PENDING[i].status);
             line_start(head);
-            put_hex(PENDING[i].payload, PENDING[i].len);
+            put_norm_hex(PENDING[i].payload, PENDING[i].len);
             line_end();
             free(PENDING[i].payload);
         } else {
@@ -196,6 +198,7 @@ static void drop_all(void) {
 static void reset_case(void) {
     drop_all();
     clear_pending();
+    fake_clear();
     remove_tree(CASE_DIR);
     pd_create_dir_all(CASE_DIR);
 }
@@ -219,7 +222,8 @@ static void create(const char *name, const char *argument) {
     }
     case 5: module = pd_cache_module_new(cache); break;
     case 6: module = pd_background_module_new(); break;
-    default: module = pd_toast_module_new(); break;
+    case 7: module = pd_toast_module_new(); break;
+    default: module = net_create(name, argument); break;
     }
     MODULES[index] = module;
     free(data);
@@ -294,6 +298,7 @@ static void walk(const char *directory, size_t prefix, file_entry **files, size_
                 walk(path, prefix, files, len, cap);
             } else {
                 file_entry item = {pd_xstrndup(path + prefix, strlen(path + prefix)), (uint64_t)info.st_size};
+                norm_uuids((uint8_t *)item.path, strlen(item.path)); /* sorted as printed */
                 PD_VEC_PUSH(*files, *len, *cap, item);
             }
         }
@@ -311,7 +316,7 @@ static void tree(void) {
     }
     for (size_t i = 0; i < len; i++) {
         line_start("t ");
-        put_text_hex(files[i].path);
+        put_norm_hex((const uint8_t *)files[i].path, strlen(files[i].path));
         char size[32];
         snprintf(size, sizeof size, " %llu", (unsigned long long)files[i].size);
         line_start(size);
@@ -538,6 +543,7 @@ static void command(char **words, size_t count) {
             WATCH = NULL;
         }
         drain(false, 0, 0);
+    } else if (net_command(words, count)) {
     } else {
         fprintf(stderr, "unknown command %s\n", name);
         exit(2);
@@ -553,6 +559,7 @@ int main(int argc, char **argv) {
     pd_create_dir_all(WORK);
     CASE_DIR = pd_path_join(WORK, "c");
     INBOX = pd_inbox_new(NULL, NULL);
+    pd_mutex_init(&FAKE_LOCK);
     char *line = NULL;
     size_t capacity = 0;
     ssize_t read;

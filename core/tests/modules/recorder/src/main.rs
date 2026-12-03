@@ -18,6 +18,8 @@ use pam_desktop_ui::modules::{self, Module, ModuleResult, Reply, support, system
 use pam_desktop_ui::shell::MenuRole;
 use pam_desktop_ui::wiremap::WireMap;
 
+mod net;
+
 const TEXTS: [Text; 34] = [
     Text::Ok,
     Text::Search,
@@ -101,6 +103,7 @@ struct State {
     linking: Option<system::Linking>,
     outstanding: BTreeMap<u64, Receiver<ModuleResult>>,
     watch: Option<WatchChannel<WireMap>>,
+    fake: net::SharedFake,
 }
 
 impl State {
@@ -152,7 +155,7 @@ impl State {
             }
         }
         for (id, (status, payload)) in answers {
-            let line = format!("a {id} {status} {}", hex(&payload));
+            let line = format!("a {id} {status} {}", net::norm_hex(&payload));
             self.line(&line);
         }
     }
@@ -162,6 +165,7 @@ impl State {
         self.linking = None;
         self.watch = None;
         self.outstanding.clear();
+        net::clear(&self.fake);
         let _ = std::fs::remove_dir_all(self.case_dir());
         std::fs::create_dir_all(self.case_dir()).unwrap();
     }
@@ -183,6 +187,7 @@ impl State {
             "cache" => Box::new(system::Cache::new(&cache)),
             "background" => Box::new(system::Background::default()),
             "toast" => Box::new(system::Toast),
+            "files" | "http" | "image" => self.net_create(name, argument),
             other => panic!("unknown module {other}"),
         };
         self.modules.insert(name.to_owned(), module);
@@ -235,13 +240,16 @@ impl State {
                         .unwrap()
                         .to_string_lossy()
                         .into_owned();
-                    files.push((relative, metadata.len()));
+                    // Sorted as printed: UUIDs normalized first.
+                    let mut bytes = relative.into_bytes();
+                    net::norm_uuids(&mut bytes);
+                    files.push((String::from_utf8_lossy(&bytes).into_owned(), metadata.len()));
                 }
             }
         }
         files.sort();
         for (path, size) in files {
-            let line = format!("t {} {size}", hex(path.as_bytes()));
+            let line = format!("t {} {size}", net::norm_hex(path.as_bytes()));
             self.line(&line);
         }
     }
@@ -397,7 +405,11 @@ impl State {
                 self.watch = None;
                 self.drain(None);
             }
-            other => panic!("unknown command {other}"),
+            other => {
+                if !self.net_command(words) {
+                    panic!("unknown command {other}")
+                }
+            }
         }
     }
 }
@@ -412,6 +424,7 @@ fn main() {
         linking: None,
         outstanding: BTreeMap::new(),
         watch: None,
+        fake: net::new_fake(),
     };
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout().lock();

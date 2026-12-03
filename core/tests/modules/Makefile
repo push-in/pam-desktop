@@ -23,11 +23,11 @@ SAN = -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-poi
 
 driver: $(BUILD)/parity_driver $(BUILD)/parity_driver_san
 
-$(BUILD)/parity_driver: $(HERE)driver.c $(SOURCES) $(HEADERS)
+$(BUILD)/parity_driver: $(HERE)driver.c $(HERE)net_commands.inc $(SOURCES) $(HEADERS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS_BASE) $(CFLAGS) -o $@ $(HERE)driver.c $(SOURCES) -lm -lpthread
 
-$(BUILD)/parity_driver_san: $(HERE)driver.c $(SOURCES) $(HEADERS)
+$(BUILD)/parity_driver_san: $(HERE)driver.c $(HERE)net_commands.inc $(SOURCES) $(HEADERS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS_BASE) -O1 -g $(SAN) -o $@ $(HERE)driver.c $(SOURCES) -lm -lpthread
 
