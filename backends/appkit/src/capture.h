@@ -8,8 +8,9 @@ NS_ASSUME_NONNULL_BEGIN
 void capture_schedule(void);
 /* The window's content as drawn, at its backing scale. */
 NSBitmapImageRep *_Nullable capture_drawn(NSWindow *window, NSView *content);
-/* PNG of the window's content; false when it could not be drawn. */
-bool capture_write_png(NSWindow *window, const char *path);
+/* PNG of the window's content; false when it could not be drawn. The pixel
+   size goes to `width` and `height` (NULL: not wanted). */
+bool capture_write_png(NSWindow *window, const char *path, uint32_t *_Nullable width, uint32_t *_Nullable height);
 
 /* One step of PAM_DESKTOP_CAPTURE_INPUT (tests). */
 typedef struct pab_input_step {

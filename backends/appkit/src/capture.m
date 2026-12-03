@@ -267,16 +267,20 @@ NSBitmapImageRep *capture_drawn(NSWindow *window, NSView *content)
     return bitmap;
 }
 
-static NSData *_Nullable capture_png(NSWindow *window)
+static NSData *_Nullable capture_png(NSWindow *window, uint32_t *_Nullable width, uint32_t *_Nullable height)
 {
     NSView *content = window.contentView;
     NSBitmapImageRep *bitmap = content ? capture_drawn(window, content) : nil;
+    if (width)
+        *width = bitmap ? (uint32_t)bitmap.pixelsWide : 0;
+    if (height)
+        *height = bitmap ? (uint32_t)bitmap.pixelsHigh : 0;
     return bitmap ? [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] : nil;
 }
 
-bool capture_write_png(NSWindow *window, const char *path)
+bool capture_write_png(NSWindow *window, const char *path, uint32_t *width, uint32_t *height)
 {
-    NSData *png = capture_png(window);
+    NSData *png = capture_png(window, width, height);
     return png && [png writeToFile:@(path) atomically:NO];
 }
 
@@ -294,7 +298,7 @@ static void attempt(NSString *path, unsigned attempts)
             });
         return;
     }
-    NSData *png = capture_png(window);
+    NSData *png = capture_png(window, NULL, NULL);
     NSError *error = nil;
     if (!png)
         fprintf(stderr, "pam-desktop: the window could not be captured\n");
