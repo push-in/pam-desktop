@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Recorded parity fixtures for stage 5h (modules/ and chrome/), checkable
+# without building the Rust recorders.
+#   fixtures.sh check <suite> <driver> <workdir>    C driver output vs <suite>/fixtures.sha256
+#   fixtures.sh record <suite> <recorder> <workdir> rewrite the seed lines from the Rust recorder
+# <suite> is modules or chrome. Cases come from <suite>/gen_cases.py with the
+# seeds and count in the file; the cases hash is checked first, so a changed
+# generator or Python shows up as such and not as a driver divergence.
+set -uo pipefail
+mode=$1 suite=$2 program=$3 work=$4
+here=$(cd "$(dirname "$0")" && pwd)
+file="$here/$suite/fixtures.sha256"
+mkdir -p "$work"
+run() {
+    if [ "$suite" = modules ]; then
+        rm -rf "$work/sandbox"
+        env -u LC_ALL -u LC_NUMERIC -u TZ LANG=pt_BR.UTF-8 "$program" "$work/sandbox"
+    else
+        "$program" 2>/dev/null
+    fi
+}
+count=$(sed -n 's/^# count \([0-9]*\)$/\1/p' "$file")
+seeds=$(sed -n 's/^seed \([0-9]*\) .*/\1/p' "$file")
+if [ "$mode" = record ]; then
+    grep '^#' "$file" > "$work/header"
+    cp "$work/header" "$file"
+fi
+failed=0
+for seed in $seeds; do
+    python3 "$here/$suite/gen_cases.py" "$seed" "$count" > "$work/cases-$seed.txt" || exit 2
+    cases=$(sha256sum < "$work/cases-$seed.txt" | cut -d' ' -f1)
+    run < "$work/cases-$seed.txt" > "$work/out-$seed.txt" || { echo "seed $seed: $program failed"; exit 2; }
+    output=$(sha256sum < "$work/out-$seed.txt" | cut -d' ' -f1)
+    if [ "$mode" = record ]; then
+        echo "seed $seed cases $cases output $output" >> "$file"
+        continue
+    fi
+    line=$(grep "^seed $seed " "$file")
+    want_cases=$(echo "$line" | cut -d' ' -f4) want_output=$(echo "$line" | cut -d' ' -f6)
+    if [ "$cases" != "$want_cases" ]; then
+        echo "seed $seed: cases differ (generator or Python changed)"; failed=$((failed + 1))
+    elif [ "$output" != "$want_output" ]; then
+        echo "seed $seed: output differs"; failed=$((failed + 1))
+    else
+        echo "seed $seed: ok"
+    fi
+done
+[ $failed -eq 0 ]
