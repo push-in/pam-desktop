@@ -3,22 +3,12 @@
  * the Rust code does when the platform feature is missing (no control, no
  * player, no dialog): the core sees "unsupported", never a crash.
  *
- *   instance.rs     single instance pipe           -> always first instance
  *   share.rs        DataTransferManager            -> false
  *   printing.rs     XPS print dialog               -> FAILED "not ported"
  */
 #include "w32.h"
 
-/* ---- instance.rs, share.rs, printing.rs ----------------------------------------- */
-
-bool instance_acquire(const char *application_id, const char *launch_url, w32_instance_lock **lock)
-{
-    *lock = NULL;
-    return false;
-}
-HWND instance_listen(w32_app *app) { return NULL; }
-void instance_stop(HWND window) {}
-void instance_release(w32_instance_lock *lock) {}
+/* ---- share.rs, printing.rs ----------------------------------------- */
 
 bool share_share(w32_app *app, window_id window, const pam_desktop_share_request *request) { return false; }
 void share_shutdown(void) {}
