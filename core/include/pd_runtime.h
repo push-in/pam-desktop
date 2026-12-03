@@ -178,6 +178,12 @@ void pd_runtime_reload(pd_runtime *runtime);
 /* Installs `runtime` as this thread's pump target (`Shared::install`), or
  * uninstalls with NULL. */
 void pd_runtime_install(pd_runtime *runtime);
+/* Starts the PHP worker before the toolkit when its bootstrap supports a
+ * deferred boot (not while tracing, nor with PAM_DESKTOP_PRESTART=0); the
+ * first runtime adopts it. Call before the backend runs. */
+void pd_worker_prestart(const pam_desktop_runtime_config *config);
+/* Ends a prestarted worker no runtime adopted. Call after the backend ran. */
+void pd_worker_prestart_discard(void);
 /* Sets whether the current pump handles backend events only (the trace
  * driver replays both kinds of pumps); answers the previous value. */
 bool pd_set_events_only(bool only);

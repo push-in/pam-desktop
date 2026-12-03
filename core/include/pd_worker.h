@@ -35,6 +35,9 @@ extern "C" {
 #define PD_HOST_RESYNC 0x04
 #define PD_HOST_SHUTDOWN 0x05
 #define PD_HOST_CHECKPOINT 0x06
+/* The boot environment of a worker started before the window
+ * (PAM_BOOT_DEFERRED=1): NUL-separated name, value pairs. */
+#define PD_HOST_BOOT 0x07
 
 typedef enum pd_worker_message_kind {
     PD_MESSAGE_COMMIT = 0, /* payload: a PNT1 tree or PNP1 patch frame */
@@ -115,6 +118,9 @@ void pd_worker_flush(pd_worker *worker);
 /* The engine rejected a frame: ask for a complete tree. */
 void pd_worker_resynchronize(pd_worker *worker);
 void pd_worker_checkpoint(pd_worker *worker);
+/* Sends PD_HOST_BOOT; not traced (the trace records the boot environment
+ * of an ordinary start). */
+void pd_worker_send_boot(pd_worker *worker, const uint8_t *payload, size_t len);
 void pd_worker_shutdown(pd_worker *worker);
 bool pd_worker_is_alive(pd_worker *worker);
 

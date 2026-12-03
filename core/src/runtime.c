@@ -631,9 +631,167 @@ static void worker_sink(void *context, pd_worker_message *message) {
     }
 }
 
+/* ---- prestart ----------------------------------------------------------------------------------
+ * PHP takes longer to start (interpreter, extensions, framework) than the
+ * toolkit takes to open the window, yet the boot environment (window metrics,
+ * appearance) is known only once the window exists. A worker whose bootstrap
+ * understands PAM_BOOT_DEFERRED starts before the toolkit, waits for one
+ * PD_HOST_BOOT message carrying that environment, and the first runtime
+ * adopts it. Until then its messages wait in a holder. */
+
+typedef struct pd_holder {
+    pthread_mutex_t lock;
+    pd_worker_sink sink; /* NULL until adopted */
+    void *context;
+    pd_worker_message *queued;
+    size_t queued_count, queued_cap;
+    int refs; /* the reader thread's and the prestart's */
+} pd_holder;
+
+static struct {
+    pd_worker *worker;
+    pd_holder *holder;
+} prestarted;
+
+static void holder_release(pd_holder *holder) {
+    pthread_mutex_lock(&holder->lock);
+    bool last = --holder->refs == 0;
+    pthread_mutex_unlock(&holder->lock);
+    if (!last) {
+        return;
+    }
+    for (size_t i = 0; i < holder->queued_count; i++) {
+        pd_worker_message_free(&holder->queued[i]);
+    }
+    free(holder->queued);
+    pthread_mutex_destroy(&holder->lock);
+    free(holder);
+}
+
+static void holder_sink(void *context, pd_worker_message *message) {
+    pd_holder *holder = context;
+    bool exited = message->kind == PD_MESSAGE_EXITED;
+    pthread_mutex_lock(&holder->lock);
+    if (holder->sink) {
+        holder->sink(holder->context, message);
+    } else {
+        PD_VEC_PUSH(holder->queued, holder->queued_count, holder->queued_cap, *message);
+        memset(message, 0, sizeof *message);
+    }
+    pthread_mutex_unlock(&holder->lock);
+    if (exited) {
+        holder_release(holder);
+    }
+}
+
+/* The bootstrap script (the last interpreter argument) supports a deferred boot. */
+static bool bootstrap_defers(const pd_worker_command *command) {
+    if (command->argument_count == 0) {
+        return false;
+    }
+    FILE *file = fopen(command->arguments[command->argument_count - 1], "rb");
+    if (!file) {
+        return false;
+    }
+    char text[8192];
+    size_t len = fread(text, 1, sizeof text - 1, file);
+    fclose(file);
+    text[len] = '\0';
+    return strstr(text, "PAM_BOOT_DEFERRED") != NULL;
+}
+
+static void base_worker_command(const pam_desktop_runtime_config *config, pd_worker_command *command) {
+    pd_worker_command_clone(&config->worker, command);
+    pd_worker_command_set_env(command, "PAM_DESKTOP_PLATFORM", config->platform);
+    char *contract = pd_renderer_contract_json();
+    pd_worker_command_set_env(command, "PAM_RENDERER_CONTRACT", contract);
+    free(contract);
+    pd_worker_command_set_env(command, "PAM_DESKTOP_MODE", config->development ? "development" : "production");
+    if (config->launch_url) {
+        pd_worker_command_set_env(command, "PAM_DESKTOP_LAUNCH_URL", config->launch_url);
+    }
+}
+
+void pd_worker_prestart(const pam_desktop_runtime_config *config) {
+    const char *disabled = getenv("PAM_DESKTOP_PRESTART");
+    const char *trace = getenv("PAM_DESKTOP_TRACE");
+    if (prestarted.worker || (disabled && !strcmp(disabled, "0")) || (trace && *trace) || pd_trace_active() ||
+        pd_trace_driving() || !bootstrap_defers(&config->worker)) {
+        return;
+    }
+    pd_worker_command command;
+    base_worker_command(config, &command);
+    pd_worker_command_set_env(&command, "PAM_BOOT_DEFERRED", "1");
+    pd_holder *holder = pd_xcalloc(1, sizeof *holder);
+    pthread_mutex_init(&holder->lock, NULL);
+    holder->refs = 2;
+    char error[256];
+    pd_worker *worker = pd_worker_spawn(&command, holder_sink, holder, error, sizeof error);
+    pd_worker_command_free(&command);
+    if (!worker) {
+        holder->refs = 1;
+        holder_release(holder);
+        return; /* the runtime spawns it as usual and reports the error */
+    }
+    prestarted.worker = worker;
+    prestarted.holder = holder;
+}
+
+void pd_worker_prestart_discard(void) {
+    if (!prestarted.worker) {
+        return;
+    }
+    pd_worker_free(prestarted.worker);
+    holder_release(prestarted.holder);
+    prestarted.worker = NULL;
+    prestarted.holder = NULL;
+}
+
+static void boot_pair(pd_string *out, const char *name, const char *value) {
+    pd_string_push(out, name, strlen(name) + 1);
+    pd_string_push(out, value, strlen(value) + 1);
+}
+
+/* Hands the prestarted worker its boot environment and the runtime's sink. */
+static pd_worker *adopt_prestarted(const char *boot, const char *mode, bool system_dark, bool dark, pd_inbox *inbox,
+                                   uint64_t generation) {
+    pd_worker *worker = prestarted.worker;
+    pd_holder *holder = prestarted.holder;
+    prestarted.worker = NULL;
+    prestarted.holder = NULL;
+    pd_string env = {0};
+    boot_pair(&env, "PAM_BOOT_METRICS", boot);
+    boot_pair(&env, "PAM_APPEARANCE_MODE", mode);
+    boot_pair(&env, "PAM_SYSTEM_APPEARANCE", system_dark ? "2" : "1");
+    boot_pair(&env, "PAM_SYSTEM_DARK", dark ? "1" : "0");
+    pd_worker_send_boot(worker, (const uint8_t *)env.ptr, env.len);
+    free(env.ptr);
+    worker_sink_context *sink = pd_xmalloc(sizeof *sink);
+    sink->inbox = pd_inbox_retain(inbox);
+    sink->generation = generation;
+    pthread_mutex_lock(&holder->lock);
+    for (size_t i = 0; i < holder->queued_count; i++) {
+        worker_sink(sink, &holder->queued[i]);
+    }
+    holder->queued_count = 0;
+    holder->sink = worker_sink;
+    holder->context = sink;
+    pthread_mutex_unlock(&holder->lock);
+    holder_release(holder);
+    return worker;
+}
+
 static pd_worker *spawn_worker(const pd_worker_command *base, const pam_desktop_window_metrics *metrics,
                                bool system_dark, uint8_t appearance_mode, pd_inbox *inbox, uint64_t generation,
                                char *error, size_t capacity) {
+    if (generation == 1 && prestarted.worker) {
+        char *boot = pd_boot_metrics_json(metrics);
+        char mode[8];
+        snprintf(mode, sizeof mode, "%u", (unsigned)appearance_mode);
+        pd_worker *worker = adopt_prestarted(boot, mode, system_dark, metrics->dark, inbox, generation);
+        free(boot);
+        return worker;
+    }
     pd_worker_command command;
     pd_worker_command_clone(base, &command);
     char *boot = pd_boot_metrics_json(metrics);
@@ -751,16 +909,7 @@ pd_runtime *pd_runtime_new(pam_desktop_backend backend, pd_inbox *inbox, pam_des
         config->modules[i] = NULL;
     }
 
-    pd_worker_command_clone(&config->worker, &runtime->worker_command);
-    pd_worker_command_set_env(&runtime->worker_command, "PAM_DESKTOP_PLATFORM", config->platform);
-    char *contract = pd_renderer_contract_json();
-    pd_worker_command_set_env(&runtime->worker_command, "PAM_RENDERER_CONTRACT", contract);
-    free(contract);
-    pd_worker_command_set_env(&runtime->worker_command, "PAM_DESKTOP_MODE",
-                              config->development ? "development" : "production");
-    if (config->launch_url) {
-        pd_worker_command_set_env(&runtime->worker_command, "PAM_DESKTOP_LAUNCH_URL", config->launch_url);
-    }
+    base_worker_command(config, &runtime->worker_command);
     runtime->worker = spawn_worker(&runtime->worker_command, &runtime->metrics, system.dark,
                                    runtime->settings.appearance_mode, inbox, 1, error, error_capacity);
     runtime->development = config->development;

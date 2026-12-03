@@ -123,7 +123,10 @@ int pam_backend_run(const char *application_id, pam_runtime_config *from) {
     config->http.client = from->http_client;
     config->http.body_read = pam_http_body_read;
     config->http.response_free = pam_http_response_free;
-    return BACKEND_RUN(application_id, config);
+    pd_worker_prestart(config);
+    int status = BACKEND_RUN(application_id, config);
+    pd_worker_prestart_discard();
+    return status;
 }
 
 bool pam_driver_failed(void) { return pd_driver_failed(); }

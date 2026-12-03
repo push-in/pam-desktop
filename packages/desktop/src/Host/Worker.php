@@ -9,11 +9,14 @@ use Pam\Desktop\Diagnostics\RuntimeErrorPhase;
 use Pam\Desktop\Internal\Runtime;
 use Throwable;
 
+use function count;
 use function error_get_last;
+use function explode;
 use function fwrite;
 use function ini_set;
 use function memory_get_usage;
 use function ob_start;
+use function putenv;
 use function register_shutdown_function;
 use function strlen;
 use function substr;
@@ -36,6 +39,29 @@ final class Worker
 {
     private function __construct()
     {
+    }
+
+    /**
+     * A worker the host started before its window (PAM_BOOT_DEFERRED=1)
+     * waits here for the boot environment, which exists only once the window
+     * does. False when the host went away first.
+     */
+    public static function awaitBoot(): bool
+    {
+        putenv('PAM_BOOT_DEFERRED');
+        unset($_SERVER['PAM_BOOT_DEFERRED'], $_ENV['PAM_BOOT_DEFERRED']);
+        Channel::open();
+        $message = Channel::read();
+        if ($message === null || $message[0] !== Channel::BOOT) {
+            return false;
+        }
+        $parts = explode("\0", $message[1]);
+        for ($index = 0; $index + 1 < count($parts); $index += 2) {
+            putenv($parts[$index].'='.$parts[$index + 1]);
+            $_SERVER[$parts[$index]] = $parts[$index + 1];
+        }
+
+        return true;
     }
 
     public static function run(string $entry): int
