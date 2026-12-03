@@ -4,6 +4,7 @@
 #include "../include/pam_desktop_gtk.h"
 #include "pd_trace.h"
 
+#include <locale.h>
 #include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
@@ -2875,6 +2876,9 @@ static void application_activate(GApplication *application, gpointer data)
         present_last(application);
         return;
     }
+    /* gtk_init set every category from the environment; the core formats and
+       parses numbers as Rust does, with '.' whatever the user's locale. */
+    setlocale(LC_NUMERIC, "C");
     run->config = NULL;
     pgtk_prepare_display();
     run->events = pam_desktop_event_queue_new();
