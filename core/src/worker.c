@@ -421,12 +421,12 @@ void pd_worker_free(pd_worker *worker) {
     /* Closing stdin ends the worker loop; do not leave an orphan behind. */
     drop_sender(worker);
     if (worker->child) {
-        bool gone = false;
-        for (int i = 0; i < 50 && !gone; i++) {
+        /* PHP ends within a few milliseconds of EOF: poll finely, up to 500 ms. */
+        bool gone = try_wait(worker);
+        uint64_t deadline = pd_monotonic_ms() + 500;
+        while (!gone && pd_monotonic_ms() < deadline) {
+            pd_sleep_ms(1);
             gone = try_wait(worker);
-            if (!gone) {
-                pd_sleep_ms(10);
-            }
         }
         if (!gone) {
             pd_child_kill(worker->child);
@@ -436,8 +436,7 @@ void pd_worker_free(pd_worker *worker) {
     free(worker);
 }
 
-static void send_message(pd_worker *worker, uint8_t *message, size_t len) {
-    pd_trace_worker_message(message, len);
+static void queue_message(pd_worker *worker, uint8_t *message, size_t len) {
     pd_writer_state *writer = worker->writer;
     if (!writer) {
         free(message);
@@ -464,6 +463,19 @@ static void send_message(pd_worker *worker, uint8_t *message, size_t len) {
         free(message);
         drop_sender(worker);
     }
+}
+
+static void send_message(pd_worker *worker, uint8_t *message, size_t len) {
+    pd_trace_worker_message(message, len);
+    queue_message(worker, message, len);
+}
+
+void pd_worker_send_boot(pd_worker *worker, const uint8_t *payload, size_t len) {
+    const uint8_t *parts[1] = {payload};
+    size_t lengths[1] = {len};
+    size_t total = 0;
+    uint8_t *message = pd_worker_frame(PD_HOST_BOOT, parts, lengths, 1, &total);
+    queue_message(worker, message, total);
 }
 
 bool pd_worker_is_alive(pd_worker *worker) { return !worker->child || !try_wait(worker); }
