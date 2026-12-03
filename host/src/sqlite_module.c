@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -567,6 +568,10 @@ typedef struct sqlite_module {
     char *directory;
     database *open;
     pam_serial_worker *worker;
+    /* The owner and every queued job: the worker thread finishes the jobs
+       queued before destroy, so the connections live until the last one
+       (Rust's jobs hold the module through an Arc). */
+    atomic_int references;
 } sqlite_module;
 
 static char *configure(sqlite3 *db) {
@@ -740,11 +745,25 @@ static void run_job(void *data) {
     pam_buf_free(&payload);
 }
 
+static void module_release(sqlite_module *module) {
+    if (atomic_fetch_sub(&module->references, 1) != 1) return;
+    while (module->open) {
+        database *entry = module->open;
+        module->open = entry->next;
+        sqlite3_close_v2(entry->db);
+        free(entry->name);
+        free(entry);
+    }
+    free(module->directory);
+    free(module);
+}
+
 static void release_job(void *data) {
     job *work = data;
     if (work->reply) pam_reply_drop(work->reply);
     free(work->method);
     pam_wiremap_free(&work->request);
+    module_release(work->module);
     free(work);
 }
 
@@ -758,6 +777,7 @@ static void sqlite_call(pam_module *self, const char *method, const uint8_t *pay
         return pam_reply_failure(reply, pam_wiremap_error_text(error));
     }
     work->module = module;
+    atomic_fetch_add(&module->references, 1);
     work->method = pam_strdup(method);
     work->reply = reply;
     pam_serial_worker_run(module->worker, run_job, work, release_job);
@@ -766,15 +786,8 @@ static void sqlite_call(pam_module *self, const char *method, const uint8_t *pay
 static void sqlite_destroy(pam_module *self) {
     sqlite_module *module = (sqlite_module *)self;
     pam_serial_worker_free(module->worker);
-    while (module->open) {
-        database *entry = module->open;
-        module->open = entry->next;
-        sqlite3_close_v2(entry->db);
-        free(entry->name);
-        free(entry);
-    }
-    free(module->directory);
-    free(module);
+    module->worker = NULL;
+    module_release(module);
 }
 
 pam_module *pam_sqlite_new(const char *data_directory) {
@@ -783,5 +796,6 @@ pam_module *pam_sqlite_new(const char *data_directory) {
     module->base.destroy = sqlite_destroy;
     module->directory = pam_path_join(data_directory, PAM_DATABASES_DIRECTORY);
     module->worker = pam_serial_worker_new("pam-sqlite");
+    atomic_init(&module->references, 1);
     return &module->base;
 }

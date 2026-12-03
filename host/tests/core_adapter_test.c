@@ -278,6 +278,40 @@ static void answers_from_other_threads_as_the_module_does(void) {
     free(data);
 }
 
+/* Destroyed with calls still queued: the worker still answers them, and the
+ * connections it uses live until the last one (ASan caught a use after free
+ * when destroy closed them under a running job). */
+static void sqlite_finishes_queued_calls_after_destroy(void) {
+    char *data = temporary("sqlite-queued");
+    pam_module *module = pam_sqlite_new(data);
+    enum { CALLS = 40 };
+    pam_reply_box *boxes[CALLS];
+    for (int i = 0; i < CALLS; i++) {
+        pam_wiremap request = {0};
+        pam_wiremap_set_str(&request, "database", "app");
+        pam_wiremap_set_str(&request, "arguments", "[]");
+        pam_wiremap_set_str(&request, "sql", i == 0 ? "CREATE TABLE t (a INTEGER)" : "INSERT INTO t VALUES (1)");
+        pam_buf bytes = {0};
+        pam_wiremap_encode(&request, &bytes);
+        pam_wiremap_free(&request);
+        boxes[i] = pam_reply_box_new();
+        module->call(module, "execute", bytes.data, bytes.length, pam_reply_box_reply(boxes[i]));
+        pam_buf_free(&bytes);
+    }
+    module->destroy(module);
+    int answered = 0;
+    for (int i = 0; i < CALLS; i++) {
+        uint8_t status = 0;
+        pam_buf payload = {0};
+        if (pam_reply_box_wait(boxes[i], 10000, &status, &payload) && status == PAM_MODULE_SUCCESS) answered++;
+        pam_buf_free(&payload);
+        pam_reply_box_free(boxes[i]);
+    }
+    CHECK(answered == CALLS);
+    pam_remove_dir_all(data);
+    free(data);
+}
+
 /* `next` of a connection that does not exist fails at once; reset reaches
  * the module. */
 static void answers_unknown_connections_and_resets(void) {
@@ -300,6 +334,7 @@ int main(void) {
     RUN(forwards_calls_answers_drops_resets_and_frees);
     RUN(registers_the_host_modules_by_name);
     RUN(answers_from_other_threads_as_the_module_does);
+    RUN(sqlite_finishes_queued_calls_after_destroy);
     RUN(answers_unknown_connections_and_resets);
     TEST_END();
 }

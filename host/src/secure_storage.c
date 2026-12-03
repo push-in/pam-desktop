@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "secure_storage.h"
 
+#include <stdatomic.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -71,7 +72,17 @@ char *pam_secure_open(const uint8_t *key, size_t key_length, const char *account
 typedef struct vault {
     pam_secret_store *store;
     char *directory;
+    /* The module and every queued job: pam_serial_worker_free does not wait
+       for the worker, which still runs what was queued. */
+    atomic_int references;
 } vault;
+
+static void vault_release(vault *v) {
+    if (atomic_fetch_sub(&v->references, 1) != 1) return;
+    v->store->destroy(v->store);
+    free(v->directory);
+    free(v);
+}
 
 static char *vault_file(const vault *v, const char *account) {
     char *name = pam_format("%s.bin", account);
@@ -339,6 +350,7 @@ static void release_job(void *data) {
         memset(work->value, 0, work->value_length);
         free(work->value);
     }
+    vault_release(work->vault);
     free(work);
 }
 
@@ -357,6 +369,7 @@ static void secure_call(pam_module *self, const char *method, const uint8_t *pay
     }
     job *work = pam_xcalloc(1, sizeof *work);
     work->vault = module->vault;
+    atomic_fetch_add(&module->vault->references, 1);
     work->key = pam_strndup(key, key_length);
     work->key_length = key_length;
     work->reply = reply;
@@ -394,10 +407,8 @@ static void secure_call(pam_module *self, const char *method, const uint8_t *pay
 
 static void secure_destroy(pam_module *self) {
     secure_storage *module = (secure_storage *)self;
-    pam_serial_worker_free(module->worker); /* runs what was queued */
-    module->vault->store->destroy(module->vault->store);
-    free(module->vault->directory);
-    free(module->vault);
+    pam_serial_worker_free(module->worker); /* still runs what was queued */
+    vault_release(module->vault);
     free(module);
 }
 
@@ -409,6 +420,7 @@ pam_module *pam_secure_storage_with_store(const char *data_directory, pam_secret
     module->vault = pam_xcalloc(1, sizeof *module->vault);
     module->vault->store = store;
     module->vault->directory = pam_path_join(data_directory, PAM_SECURE_DIRECTORY);
+    atomic_init(&module->vault->references, 1);
     module->worker = pam_serial_worker_new("pam-secure-storage");
     return &module->base;
 }
