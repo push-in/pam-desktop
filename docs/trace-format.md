@@ -137,7 +137,7 @@ When no trace is active, every hook is one relaxed atomic load.
 
 ## Recording a live run (GTK, under Xvfb)
 
-The C host does not read `PAM_DESKTOP_TRACE`: live runs are recorded with the pinned Rust reference host (see [Parity](parity.md)), here `$RUST_HOST`.
+`pam-desktop` records a live run on GTK when `PAM_DESKTOP_TRACE` names a file (`backends/gtk/src/backend.c`, through `pd_trace_record_to` and `pd_tracing_backend`). The 2.3.1 release of the Rust host was built without this harness; the Rust references of the corpus come from `trace_driver` (see [Parity](parity.md)).
 
 ```sh
 env -u WAYLAND_DISPLAY \
@@ -145,7 +145,7 @@ env -u WAYLAND_DISPLAY \
   PAM_DESKTOP_TRACE_CAPTURE=live.png \
   PAM_DESKTOP_TRACE_CAPTURE_AFTER=5000 \
   PAM_DESKTOP_WINDOW=800x600 \
-  xvfb-run -a -s "-screen 0 1280x800x24" "$RUST_HOST" run examples/counter
+  xvfb-run -a -s "-screen 0 1280x800x24" build/pam-desktop run examples/counter
 ```
 
 `PAM_DESKTOP_TRACE_CAPTURE` makes the run do three things after `PAM_DESKTOP_TRACE_CAPTURE_AFTER` ms (3000 by default):
