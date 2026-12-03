@@ -330,6 +330,12 @@ Variables the host sets for the worker (read them, do not set them):
 | `PAM_DESKTOP_LAUNCH_URL` | The link the application was opened with, when there is one. |
 | `PAM_BOOT_METRICS`, `PAM_APPEARANCE_MODE`, `PAM_SYSTEM_APPEARANCE`, `PAM_SYSTEM_DARK`, `PAM_RENDERER_CONTRACT` | The window as it is when PHP starts (size, scale, text scale, appearance) and the protocol range of the host. |
 
+The host starts PHP before it opens the window, so the window variables do
+not exist yet when the process starts: `pam-desktop-worker` waits for them
+(they arrive over the channel) before it loads the entry script, and they
+are set by the time the application reads them. `PAM_DESKTOP_PRESTART=0`
+starts PHP after the window instead.
+
 ## Where application data lives
 
 `run` uses the conventions of each system. `<id>` is the application id.
