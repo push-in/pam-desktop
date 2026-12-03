@@ -117,8 +117,18 @@ static inline const uint8_t *ctrl_at(const pd_idmap *map, size_t index) {
     return map->ctrl ? map->ctrl + index : EMPTY_GROUP;
 }
 
-/* Bit masks over one group, bit i = byte i. */
-static uint32_t match_tag(const uint8_t *group, uint8_t tag) {
+/* Bit masks over one group, bit i = byte i (SSE2 on x86_64, as hashbrown). */
+#if W == 16 && defined(__SSE2__)
+#include <emmintrin.h>
+static inline uint32_t match_tag(const uint8_t *group, uint8_t tag) {
+    __m128i g = _mm_loadu_si128((const __m128i *)(const void *)group);
+    return (uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi8(g, _mm_set1_epi8((char)tag)));
+}
+static inline uint32_t match_empty_or_deleted(const uint8_t *group) {
+    return (uint32_t)_mm_movemask_epi8(_mm_loadu_si128((const __m128i *)(const void *)group));
+}
+#else
+static inline uint32_t match_tag(const uint8_t *group, uint8_t tag) {
     uint32_t mask = 0;
     for (int i = 0; i < W; i++) {
         if (group[i] == tag) {
@@ -127,8 +137,7 @@ static uint32_t match_tag(const uint8_t *group, uint8_t tag) {
     }
     return mask;
 }
-static uint32_t match_empty(const uint8_t *group) { return match_tag(group, EMPTY); }
-static uint32_t match_empty_or_deleted(const uint8_t *group) {
+static inline uint32_t match_empty_or_deleted(const uint8_t *group) {
     uint32_t mask = 0;
     for (int i = 0; i < W; i++) {
         if (group[i] & 0x80) {
@@ -137,6 +146,13 @@ static uint32_t match_empty_or_deleted(const uint8_t *group) {
     }
     return mask;
 }
+#endif
+static inline uint32_t match_empty(const uint8_t *group) { return match_tag(group, EMPTY); }
+#if defined(__GNUC__) || defined(__clang__)
+static inline int lowest_bit(uint32_t mask) { return __builtin_ctz(mask); }
+static inline int trailing_zeros(uint32_t mask) { return mask ? __builtin_ctz(mask) : W; }
+static inline int leading_zeros(uint32_t mask) { return mask ? __builtin_clz(mask) - (32 - W) : W; }
+#else
 static int lowest_bit(uint32_t mask) {
     int i = 0;
     while (!(mask & 1u)) {
@@ -153,6 +169,7 @@ static int leading_zeros(uint32_t mask) {
     }
     return n;
 }
+#endif
 
 static size_t bucket_mask_to_capacity(size_t bucket_mask) {
     return bucket_mask < 8 ? bucket_mask : ((bucket_mask + 1) / 8) * 7;
@@ -203,6 +220,9 @@ void pd_idmap_free(pd_idmap *map) {
 }
 
 static bool find(const pd_idmap *map, uint64_t key, size_t *out) {
+    if (map->items == 0) {
+        return false;
+    }
     uint64_t hash = id_hash(key);
     uint8_t tag = tag_of(hash);
     size_t pos = (size_t)hash & map->bucket_mask, stride = 0;
