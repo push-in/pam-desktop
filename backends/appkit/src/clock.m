@@ -55,7 +55,7 @@ static const double FALLBACK_FRAME = 1.0 / 60.0;
         events_push(&event);
     }
     if (!requested && link)
-        [(CADisplayLink *)link setPaused:YES];
+        [link setPaused:YES];
 }
 
 /* One FRAME on the next refresh of the display showing `view`. */
@@ -65,7 +65,7 @@ static const double FALLBACK_FRAME = 1.0 / 60.0;
         return;
     requested = true;
     if (link) {
-        [(CADisplayLink *)link setPaused:NO];
+        [link setPaused:NO];
         return;
     }
     if (@available(macOS 14.0, *)) {
@@ -93,7 +93,7 @@ static const double FALLBACK_FRAME = 1.0 / 60.0;
     id taken = link;
     link = nil;
     if (taken)
-        [(CADisplayLink *)taken invalidate];
+        [taken invalidate];
     requested = false;
 }
 
@@ -102,7 +102,7 @@ static const double FALLBACK_FRAME = 1.0 / 60.0;
 - (void)dealloc
 {
     if (link)
-        [(CADisplayLink *)link invalidate];
+        [link invalidate];
 }
 @end
 

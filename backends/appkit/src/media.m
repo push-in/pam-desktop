@@ -335,20 +335,20 @@ static CMTime media_time(double value) { return CMTimeMakeWithSeconds(fmax(value
     [self observe:player key:@"timeControlStatus"];
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     NSOperationQueue *queue = NSOperationQueue.mainQueue;
-    PABMediaShared *state = shared;
+    PABMediaShared *owner = shared;
     [tokens addObject:[center addObserverForName:AVPlayerItemDidPlayToEndTimeNotification
                                           object:item
                                            queue:queue
                                       usingBlock:^(NSNotification *note) {
-                                        [state reachedEnd];
+                                        [owner reachedEnd];
                                       }]];
     [tokens addObject:[center addObserverForName:AVPlayerItemFailedToPlayToEndTimeNotification
                                           object:item
                                            queue:queue
                                       usingBlock:^(NSNotification *note) {
-                                        if (!state->failed) {
-                                            state->failed = true;
-                                            [state emitFailure:@"Media playback failed (the stream stopped)"];
+                                        if (!owner->failed) {
+                                            owner->failed = true;
+                                            [owner emitFailure:@"Media playback failed (the stream stopped)"];
                                         }
                                       }]];
     if ([shared hasSurface])
