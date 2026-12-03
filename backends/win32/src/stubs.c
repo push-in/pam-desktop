@@ -6,8 +6,6 @@
  *   instance.rs     single instance pipe           -> always first instance
  *   share.rs        DataTransferManager            -> false
  *   printing.rs     XPS print dialog               -> FAILED "not ported"
- *   accessibility.rs UI Automation providers       -> screen_reader_active
- *                                                     ported; no provider
  */
 #include "w32.h"
 
@@ -30,24 +28,3 @@ void printing_print(HWND parent, const pam_desktop_print_document *document, pam
 {
     done(context, PAM_DESKTOP_PRINT_FAILED, str_from("Printing is not available in the C Win32 backend yet"));
 }
-
-/* ---- accessibility.rs ------------------------------------------------- */
-
-bool accessibility_get_object(w32_app *app, HWND hwnd, window_id window, WPARAM wparam, LPARAM lparam,
-                              LRESULT *result)
-{
-    return false;
-}
-void accessibility_view_destroyed(w32_app *app, node_id id) {}
-void accessibility_control_created(w32_app *app, node_id id, HWND control) {}
-void accessibility_content_changed(w32_app *app, node_id id) {}
-void accessibility_state_changed(w32_app *app, node_id id, const pam_desktop_accessibility *previous) {}
-void accessibility_focus_changed(w32_app *app, node_id id) {}
-bool accessibility_announce(w32_app *app, pam_desktop_str message, bool assertive) { return false; }
-bool accessibility_screen_reader_active(void)
-{
-    BOOL active = FALSE;
-    return SystemParametersInfoW(SPI_GETSCREENREADER, 0, &active, 0) && active;
-}
-void accessibility_window_destroyed(HWND hwnd) {}
-

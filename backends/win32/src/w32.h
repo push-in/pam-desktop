@@ -965,6 +965,7 @@ void native_parent_destroyed(w32_app *app, HWND parent);
 w32_input *input_host_new(bool multiline);
 void input_release(w32_app *app, w32_input *input);
 bool input_is_enabled(const w32_input *input);
+HWND input_hwnd(const w32_input *input);
 void input_cancel_focus(w32_input *input);
 void input_configure(w32_app *app, node_id id, const pam_desktop_input_config *config);
 void input_set_text(w32_app *app, node_id id, pam_desktop_str text, bool has_selection, uint32_t start,

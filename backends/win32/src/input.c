@@ -137,6 +137,9 @@ w32_input *input_host_new(bool multiline)
 
 bool input_is_enabled(const w32_input *input) { return input->config.enabled; }
 
+/* The control, NULL before it exists. */
+HWND input_hwnd(const w32_input *input) { return input->hwnd; }
+
 /* Forgets a focus request made before the control existed. */
 void input_cancel_focus(w32_input *input) { input->focus_pending = false; }
 
