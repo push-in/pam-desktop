@@ -106,18 +106,6 @@ static char *join_path(const char *directory, const char *name) {
     return path;
 }
 
-/* The last path separator (`/`, and `\\` on Windows), NULL when none. */
-static const char *last_separator(const char *path) {
-    const char *slash = strrchr(path, '/');
-#ifdef _WIN32
-    const char *backslash = strrchr(path, '\\');
-    if (backslash && (!slash || backslash > slash)) {
-        slash = backslash;
-    }
-#endif
-    return slash;
-}
-
 /* `modules::storage::write_atomically`: pd_write_atomically (module_support.c). */
 
 static char *read_file(const char *path, size_t *len) {
