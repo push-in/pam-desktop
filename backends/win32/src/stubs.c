@@ -3,12 +3,7 @@
  * the Rust code does when the platform feature is missing (no control, no
  * player, no dialog): the core sees "unsupported", never a crash.
  *
- *   media.rs        Media Foundation players       -> no video, no events
  *   webview.rs      WebView2                       -> no web view
- *   shell.rs        menus, tray, toasts, dialogs,  -> appearance, metrics,
- *                   taskbar, hot keys, alerts         clipboard and title bar
- *                                                     theme ported below;
- *                                                     the rest unsupported
  *   menu_theme.rs   dark menu bar painting         -> system menus
  *   instance.rs     single instance pipe           -> always first instance
  *   share.rs        DataTransferManager            -> false
@@ -17,36 +12,6 @@
  *                                                     ported; no provider
  *   dragdrop.rs     OLE drag and drop              -> no drop target */
 #include "w32.h"
-
-/* ---- media.rs ---------------------------------------------------------------- */
-
-struct w32_media {
-    int unused;
-};
-
-w32_media *media_player_new(void) { return calloc(1, sizeof(w32_media)); }
-void media_release(w32_app *app, w32_media *media) { free(media); }
-void media_apply(w32_app *app, node_id id, const pam_desktop_media_state *state) {}
-bool media_position(w32_app *app, node_id id, double *position, double *duration) { return false; }
-bool media_tick(w32_app *app) { return false; }
-void media_device_lost(w32_app *app) {}
-void media_recover(w32_app *app) {}
-void media_shutdown(w32_app *app) {}
-void media_on_engine_event(w32_app *app, uint64_t player, uint32_t event, uintptr_t first, uint32_t second) {}
-media_press media_press_at(w32_app *app, const node_id *path, size_t count, point p, node_id *scrub)
-{
-    return MEDIA_MISSED;
-}
-void media_hover(w32_app *app, window_id window, point p) {}
-void media_scrub(w32_app *app, node_id id, const point *p, bool done) {}
-bool media_paint_video(w32_media *media, ID2D1DeviceContext *context, w32_device *device, size2 size)
-{
-    return false;
-}
-void media_paint_controls(w32_media *media, ID2D1DeviceContext *context, w32_device *device, w32_graphics *graphics,
-                          w32_text_engine *text, size2 size)
-{
-}
 
 /* ---- webview.rs ------------------------------------------------------------------ */
 

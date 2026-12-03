@@ -271,14 +271,20 @@ void app_free(w32_app *app)
     /* Views first: they hold device resources. */
     uint64_t key;
     void *value;
-    for (size_t at = 0; map_next(&app->scene.views, &at, &key, &value);)
-        view_free(value);
+    for (size_t at = 0; map_next(&app->scene.views, &at, &key, &value);) {
+        w32_view *view = value;
+        /* Players were detached by media_shutdown: only the struct is left. */
+        if (view->media)
+            media_release(app, view->media);
+        view_free(view);
+    }
     map_free(&app->scene.views);
     scene_free(&app->scene);
     images_free(app->images);
     shadow_cache_clear(&app->shadows);
     VEC_FREE(app->shadows.entries);
     shell_free(app->shell);
+    free(app->media);
     text_engine_free(&app->text);
     graphics_free(&app->graphics);
     EnterCriticalSection(&app->mailbox.lock);
