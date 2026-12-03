@@ -960,7 +960,7 @@ bool focus_advance(w32_app *app, window_id window, bool forward);
 void native_sync(w32_app *app, window_id window);
 void native_parent_destroyed(w32_app *app, HWND parent);
 
-/* ---- input.rs (RichEdit text inputs) ----------------------------------------- */
+/* ---- input.rs (EDIT text inputs) ----------------------------------------- */
 
 w32_input *input_host_new(bool multiline);
 void input_release(w32_app *app, w32_input *input);
@@ -976,6 +976,7 @@ void input_detach(w32_app *app, node_id id, HWND parent);
 void input_parent_destroyed(w32_input *input, HWND parent);
 void input_notification(w32_app *app, HWND control, uint32_t code);
 bool input_control_colors(w32_app *app, HWND control, WPARAM wparam, LRESULT *result);
+void input_edit_command(UINT message);
 
 /* ---- media.rs, webview.rs ---------------------------------------------------- */
 
@@ -1062,6 +1063,7 @@ void printing_print(HWND parent, const pam_desktop_print_document *document, pam
 bool accessibility_get_object(w32_app *app, HWND hwnd, window_id window, WPARAM wparam, LPARAM lparam,
                               LRESULT *result);
 void accessibility_view_destroyed(w32_app *app, node_id id);
+void accessibility_control_created(w32_app *app, node_id id, HWND control);
 void accessibility_content_changed(w32_app *app, node_id id);
 void accessibility_state_changed(w32_app *app, node_id id, const pam_desktop_accessibility *previous);
 void accessibility_focus_changed(w32_app *app, node_id id);

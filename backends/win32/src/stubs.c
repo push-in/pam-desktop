@@ -3,7 +3,6 @@
  * the Rust code does when the platform feature is missing (no control, no
  * player, no dialog): the core sees "unsupported", never a crash.
  *
- *   input.rs        RichEdit text inputs           -> no native control
  *   media.rs        Media Foundation players       -> no video, no events
  *   webview.rs      WebView2                       -> no web view
  *   shell.rs        menus, tray, toasts, dialogs,  -> appearance, metrics,
@@ -18,33 +17,6 @@
  *                                                     ported; no provider
  *   dragdrop.rs     OLE drag and drop              -> no drop target */
 #include "w32.h"
-
-/* ---- input.rs --------------------------------------------------------------- */
-
-struct w32_input {
-    bool multiline;
-};
-
-w32_input *input_host_new(bool multiline)
-{
-    w32_input *input = calloc(1, sizeof *input);
-    input->multiline = multiline;
-    return input;
-}
-void input_release(w32_app *app, w32_input *input) { free(input); }
-bool input_is_enabled(const w32_input *input) { return false; }
-void input_cancel_focus(w32_input *input) {}
-void input_configure(w32_app *app, node_id id, const pam_desktop_input_config *config) {}
-void input_set_text(w32_app *app, node_id id, pam_desktop_str text, bool has_selection, uint32_t start, uint32_t end)
-{
-}
-void input_set_selection(w32_app *app, node_id id, uint32_t start, uint32_t end) {}
-bool input_focus(w32_app *app, node_id id) { return false; }
-void input_place(w32_app *app, node_id id, const w32_placement *placement) {}
-void input_detach(w32_app *app, node_id id, HWND parent) {}
-void input_parent_destroyed(w32_input *input, HWND parent) {}
-void input_notification(w32_app *app, HWND control, uint32_t code) {}
-bool input_control_colors(w32_app *app, HWND control, WPARAM wparam, LRESULT *result) { return false; }
 
 /* ---- media.rs ---------------------------------------------------------------- */
 
@@ -367,6 +339,7 @@ bool accessibility_get_object(w32_app *app, HWND hwnd, window_id window, WPARAM 
     return false;
 }
 void accessibility_view_destroyed(w32_app *app, node_id id) {}
+void accessibility_control_created(w32_app *app, node_id id, HWND control) {}
 void accessibility_content_changed(w32_app *app, node_id id) {}
 void accessibility_state_changed(w32_app *app, node_id id, const pam_desktop_accessibility *previous) {}
 void accessibility_focus_changed(w32_app *app, node_id id) {}
