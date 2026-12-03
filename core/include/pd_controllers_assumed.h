@@ -82,6 +82,10 @@ typedef struct pd_controller_env {
     bool dark;
 } pd_controller_env;
 
+/* The Terminals controller on the shared hub (terminal_controller_runtime.c);
+ * the rest of its interface is pd_terminals.h. */
+pd_controller *pd_terminals_new(const pd_controller_env *env);
+
 /* `toast::DISMISS_COMMAND` */
 #define PD_TOAST_DISMISS_COMMAND 0xFFFF
 
