@@ -338,6 +338,10 @@ static void test_effects_draw(void)
         uint8_t alpha = 0;
         if (SUCCEEDED(created)) {
             D2(ID2D1Effect, effect, SetInput, 0, source, TRUE);
+            /* Composite starts with two inputs, like device_backdrop_fill
+             * uses it; an unset input fails EndDraw on Windows. */
+            if (effects[i].clsid == &PD_CLSID_D2D1Composite)
+                D2(ID2D1Effect, effect, SetInput, 1, source, TRUE);
             void *output = NULL;
             D2(ID2D1Effect, effect, GetOutput, &output);
             D2(ID2D1DeviceContext, context, SetTarget, target);
