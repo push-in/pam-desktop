@@ -553,10 +553,14 @@ int main(int argc, char **argv)
     g_signal_connect(replay.application, "activate", G_CALLBACK(activate), &replay);
     char *arguments[1] = {NULL};
     g_application_run(G_APPLICATION(replay.application), 0, arguments);
+    /* The log ends where the Rust trace_replay's does: what the backend
+       pushed until the application stopped, not what freeing it pushes. */
+    if (replay.events->log) {
+        fclose(replay.events->log);
+        replay.events->log = NULL;
+    }
     pam_desktop_gtk_backend_free(replay.backend);
     g_object_unref(replay.application);
-    if (replay.events->log)
-        fclose(replay.events->log);
     pam_desktop_event_queue_free(replay.events);
     g_strfreev(replay.lines);
     return replay.done ? 0 : 1;
