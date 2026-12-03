@@ -187,11 +187,9 @@ static void files_and_streams_upload_with_progress(void) {
     test_server *server = test_server_start(status_serve, "stored");
     uint8_t *contents = pam_xmalloc(300000);
     for (size_t index = 0; index < 300000; index++) contents[index] = (uint8_t)(index % 251);
-    char path[] = "/tmp/claude-1000/pam-upload-XXXXXX";
-    mkdir("/tmp/claude-1000", 0700);
-    int fd = mkstemp(path);
-    CHECK(fd >= 0 && write(fd, contents, 300000) == 300000);
-    close(fd);
+    char *scratch = test_directory("upload");
+    char *path = pam_path_join(scratch, "body");
+    CHECK(pam_write_file(path, contents, 300000) == 0);
     reports *r = pam_xcalloc(1, sizeof *r);
     char *url = test_server_url(server, "/file");
     pam_http_request upload = pam_http_get(url);
@@ -229,7 +227,9 @@ static void files_and_streams_upload_with_progress(void) {
     CHECK(received_header(&server->requests[0], "content-length", value, sizeof value) && !strcmp(value, "300000"));
     CHECK(server->requests[0].body.length == 300000 && !memcmp(server->requests[0].body.data, contents, 300000));
     CHECK(server->requests[1].body.length == 300000 && !memcmp(server->requests[1].body.data, contents, 300000));
-    unlink(path);
+    pam_remove_dir_all(scratch);
+    free(scratch);
+    free(path);
     free(url);
     free(r);
     free(contents);
@@ -299,19 +299,25 @@ static void cancellation_stops_before_and_during_the_upload(void) {
 
 static void transport_failures_are_messages(void) {
     pam_http_client *client = pam_http_client_new();
-    int probe = socket(AF_INET, SOCK_STREAM, 0);
+    pam_net_start();
+    pam_socket probe = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     bind(probe, (struct sockaddr *)&address, sizeof address);
     socklen_t size = sizeof address;
     getsockname(probe, (struct sockaddr *)&address, &size);
     unsigned closed = ntohs(address.sin_port);
-    close(probe);
+    close_socket(probe);
     char *url = pam_format("http://127.0.0.1:%u/", closed);
     pam_http_request request = pam_http_get(url);
     pam_http_response response;
     char *error = NULL;
     CHECK(client->send(client, &request, NULL, NULL, &never, &response, &error) != 0);
+#ifdef _WIN32
+    /* io::Error, as ureq gives it: the system's text for WSAECONNREFUSED */
+    CHECK(error && pam_ends_with(error, " (os error 10061)"));
+#else
     CHECK_STR(error, "Connection refused (os error 111)"); /* io::Error, as ureq gives it */
+#endif
     free(error);
     const char *invalid[] = {"not a url", "http://exa mple.com/"};
     for (int index = 0; index < 2; index++) {
@@ -712,14 +718,14 @@ static void queue_overflow_is_terminal_instead_of_losing_business_events(void) {
 
 /* A minimal WebSocket peer: handshake, one text frame in, one out. */
 typedef struct peer {
-    int listener;
+    pam_socket listener;
     bool ok;
 } peer;
 
-static bool read_exact(int fd, uint8_t *buffer, size_t length) {
+static bool read_exact(pam_socket fd, uint8_t *buffer, size_t length) {
     size_t have = 0;
     while (have < length) {
-        ssize_t count = recv(fd, buffer + have, length - have, 0);
+        long count = recv(fd, (char *)buffer + have, (int)(length - have), 0);
         if (count <= 0) return false;
         have += (size_t)count;
     }
@@ -728,17 +734,24 @@ static bool read_exact(int fd, uint8_t *buffer, size_t length) {
 
 static void *peer_main(void *data) {
     peer *p = data;
-    int client = accept(p->listener, NULL, NULL);
+    pam_socket client = accept(p->listener, NULL, NULL);
+    test_no_sigpipe(client);
+#ifdef _WIN32
+    DWORD timeout = 3000;
+#else
     struct timeval timeout = {3, 0};
-    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+#endif
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
     char head[4096] = {0};
     size_t have = 0;
     while (have < sizeof head - 1 && !strstr(head, "\r\n\r\n")) {
-        ssize_t count = recv(client, head + have, 1, 0);
+        long count = recv(client, head + have, 1, 0);
         if (count <= 0) break;
         have += (size_t)count;
     }
-    char *key = strcasestr(head, "sec-websocket-key:");
+    char *key = NULL;
+    for (char *at = head; *at && !key; at++)
+        if (!strncasecmp(at, "sec-websocket-key:", 18)) key = at;
     char accept_key[64] = {0};
     if (key) {
         key += 18;
@@ -761,14 +774,15 @@ static void *peer_main(void *data) {
     uint8_t world[] = {0x81, 5, 'w', 'o', 'r', 'l', 'd'};
     write_all_fd(client, world, sizeof world);
     uint8_t rest[64];
-    recv(client, rest, sizeof rest, 0);
-    close(client);
+    recv(client, (char *)rest, sizeof rest, 0);
+    close_socket(client);
     return NULL;
 }
 
 static void real_loopback_handshake_send_receive_close_and_reset(void) {
     peer p = {0};
-    p.listener = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    pam_net_start();
+    p.listener = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     bind(p.listener, (struct sockaddr *)&address, sizeof address);
     listen(p.listener, 1);
@@ -805,7 +819,7 @@ static void real_loopback_handshake_send_receive_close_and_reset(void) {
     for (int index = 0; index < 100 && pam_websocket_active(module); index++) pam_sleep_ms(10);
     CHECK(pam_websocket_active(module) == 0);
     CHECK(pam_websocket_connections(module) == 0);
-    close(p.listener);
+    close_socket(p.listener);
     pam_buf_free(&payload);
     free(id);
     free(url);

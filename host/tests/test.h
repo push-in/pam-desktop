@@ -6,6 +6,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+
+#include "process.h"
+#include "util.h"
 
 static int test_failures, test_checks, test_count;
 
@@ -43,5 +47,51 @@ static int test_failures, test_checks, test_count;
         fprintf(stderr, "%d tests, %d checks, %d failures\n", test_count, test_checks, test_failures); \
         return test_failures ? 1 : 0;                                                      \
     } while (0)
+
+/* setenv(3) and memmem(3) on every system (Windows has neither). */
+static inline void test_setenv(const char *name, const char *value) {
+#ifdef _WIN32
+    char *entry = pam_format("%s=%s", name, value);
+    _putenv(entry);
+    free(entry);
+#else
+    setenv(name, value, 1);
+#endif
+}
+
+static inline void test_unsetenv(const char *name) {
+#ifdef _WIN32
+    char *entry = pam_format("%s=", name);
+    _putenv(entry);
+    free(entry);
+#else
+    unsetenv(name);
+#endif
+}
+
+static inline const void *test_memmem(const void *haystack, size_t length, const void *needle, size_t size) {
+    for (size_t at = 0; size <= length && at <= length - size; at++)
+        if (!memcmp((const char *)haystack + at, needle, size)) return (const char *)haystack + at;
+    return NULL;
+}
+
+/* A fresh, empty scratch directory for one test: under /tmp/claude-1000
+ * on POSIX, under %TEMP% on Windows. */
+static inline char *test_directory(const char *name) {
+#ifdef _WIN32
+    const char *base = getenv("TEMP");
+    if (!base) base = "C:\\Windows\\Temp";
+#else
+    const char *base = "/tmp/claude-1000";
+    pam_make_dir(base, 0700);
+#endif
+    static unsigned serial;
+    char *leaf = pam_format("pam-%s-%ld-%u", name, (long)pam_current_pid(), serial++);
+    char *path = pam_path_join(base, leaf);
+    free(leaf);
+    pam_remove_dir_all(path);
+    if (pam_make_dir(path, 0700) != 0) abort();
+    return path;
+}
 
 #endif

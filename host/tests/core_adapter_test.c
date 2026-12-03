@@ -110,9 +110,7 @@ static bool direct(pam_module *module, const char *method, const pam_wiremap *re
 }
 
 static char *temporary(const char *name) {
-    char *path = pam_format("/tmp/pam-core-adapter-%s-XXXXXX", name);
-    if (!mkdtemp(path)) abort();
-    return path;
+    return test_directory(name);
 }
 
 /* ---- a module that records what reaches it ------------------------------- */
@@ -199,7 +197,7 @@ static void registers_the_host_modules_by_name(void) {
     char *data = temporary("modules");
     char *cache = pam_path_join(data, "cache");
     pam_manifest manifest = {0};
-    setenv("PAM_DESKTOP_SECURE_STORAGE", "memory", 1);
+    test_setenv("PAM_DESKTOP_SECURE_STORAGE", "memory");
     size_t count = 0;
     pam_named_module *modules = pam_host_modules(data, cache, "dev.pam.desktop.tests", NULL, true, &manifest, &count);
     char **names = NULL;
