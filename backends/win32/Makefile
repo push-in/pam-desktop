@@ -17,7 +17,7 @@ endif
 WINE ?= wine
 OUT ?= build
 
-CFLAGS ?= -O2 -g
+CFLAGS ?= -O3 -g
 override CFLAGS += -std=c11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
 	-ffp-contract=off -fno-fast-math -D_USE_MATH_DEFINES -I../../include -Iinclude
 LIBS = -ld2d1 -ldwrite -ld3d11 -ldxgi -lwindowscodecs -lole32 -loleaut32 -luuid -ldwmapi \

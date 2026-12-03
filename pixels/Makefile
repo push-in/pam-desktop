@@ -5,7 +5,7 @@
 BUILD ?= build
 CC ?= cc
 AR ?= ar
-OPT ?= -O2
+OPT ?= -O3
 SANITIZE ?=
 # -ffp-contract=off: no FMA contraction, every float operation rounds like Rust.
 CFLAGS_BASE = -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Wdouble-promotion -Wconversion \

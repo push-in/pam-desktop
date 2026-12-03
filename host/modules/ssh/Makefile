@@ -26,7 +26,7 @@ ifeq ($(SAN),1)
   OPT := -O1 -g
 else
   SANFLAGS :=
-  OPT := -O2 -g
+  OPT := -O3 -g
 endif
 
 ifeq ($(WINDOWS),1)

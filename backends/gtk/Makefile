@@ -20,30 +20,30 @@ VTERM = $(CORE_DIR)/vendor/libvterm
 # The shared C engine (pam-native `engine/`, desktop profile of stage 1):
 # font_family.rs, and pam_native_protocol.h, which the core headers
 # include. Built read-only into $(BUILD)/engine.
-ENGINE_DIR ?= ../../../pam-native-engine-desktop/engine
+ENGINE_DIR ?= ../../engine
 ENGINE_INCLUDE ?= $(ENGINE_DIR)/include
 ENGINE_LIB = $(BUILD)/engine/libpam_desktop_engine.a
 PACKAGES = gtk4 gtk4-x11 xcb pangoft2 fontconfig harfbuzz gstreamer-1.0 gstreamer-video-1.0 gio-unix-2.0
 CC ?= cc
 AR = ar
 ifeq ($(RELEASE),1)
-CFLAGS ?= -O2
-RELEASE_FLAGS = -flto=auto -fno-semantic-interposition -fno-plt -ffunction-sections -fdata-sections
+CFLAGS ?= -O3
+RELEASE_FLAGS = -flto=auto -ffat-lto-objects -fno-semantic-interposition -fno-plt -ffunction-sections -fdata-sections
 CFLAGS += $(RELEASE_FLAGS)
 STRIP ?= -s
-LDFLAGS += -O2 $(RELEASE_FLAGS) -Wl,-O1,--as-needed,--gc-sections $(STRIP)
+LDFLAGS += -O3 $(RELEASE_FLAGS) -Wl,-O1,--as-needed,--gc-sections $(STRIP)
 AR = gcc-ar
 endif
-CFLAGS ?= -O2 -g
+CFLAGS ?= -O3 -g
 CFLAGS += -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Wno-missing-field-initializers \
           -Wno-unused-parameter -Werror=implicit-function-declaration -ffp-contract=off -fno-fast-math -fPIC \
           -Iinclude -I$(PIXELS)/include -I$(CORE_DIR)/include -I../../include -I$(ENGINE_INCLUDE) \
           $(shell pkg-config --cflags $(PACKAGES))
 LDLIBS += $(shell pkg-config --libs $(PACKAGES)) -ldl -lm -lpthread
-CORE_CFLAGS = -std=c11 -D_GNU_SOURCE -O2 -g -ffp-contract=off -fno-fast-math -fPIC -Wno-unused-parameter \
+CORE_CFLAGS = -std=c11 -D_GNU_SOURCE -O3 -g -ffp-contract=off -fno-fast-math -fPIC -Wno-unused-parameter \
               -I$(CORE_DIR)/include -I$(CORE_DIR)/src -I../../include -I$(PIXELS)/include -I$(ENGINE_INCLUDE) \
               -I$(VTERM)/include
-VTERM_CFLAGS = -std=c99 -D_GNU_SOURCE -O2 -g -fPIC -Wno-unused-parameter -I$(VTERM)/include -I$(VTERM)/src
+VTERM_CFLAGS = -std=c99 -D_GNU_SOURCE -O3 -g -fPIC -Wno-unused-parameter -I$(VTERM)/include -I$(VTERM)/src
 ifeq ($(RELEASE),1)
 CORE_CFLAGS += $(RELEASE_FLAGS)
 VTERM_CFLAGS += $(RELEASE_FLAGS)

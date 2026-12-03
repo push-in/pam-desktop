@@ -14,18 +14,20 @@
 # PIXELS_DIR: the pam_desktop_pixels C library (stage 2, include/ and src/).
 
 CC ?= cc
-ENGINE_DIR ?= ../../pam-native-engine-desktop/engine
+ENGINE_DIR ?= ../engine
 ENGINE_INCLUDE ?= $(ENGINE_DIR)/include
 BACKEND_INCLUDE ?= ../include
-PIXELS_DIR ?= $(if $(wildcard ../pixels/src/pixels.c),../pixels,../../pam-desktop-s2-pixels/pixels)
+PIXELS_DIR ?= ../pixels
 BUILD ?= build
 ENGINE_BUILD ?= $(abspath $(BUILD))/engine
 ENGINE_SAN_BUILD ?= $(abspath $(BUILD))/engine-san
+# Release optimisation of the engine (its own default is -O2).
+ENGINE_OPT ?= -O3
 
 CFLAGS_BASE = -std=c11 -Wall -Wextra -Wshadow -Wno-unused-parameter \
 	-ffp-contract=off -fno-fast-math -D_GNU_SOURCE \
 	-Iinclude -I$(ENGINE_INCLUDE) -I$(BACKEND_INCLUDE) -I$(PIXELS_DIR)/include -I$(VTERM)/include
-CFLAGS ?= -O2 -g
+CFLAGS ?= -O3 -g
 # libvterm (stage 5g's terminal parser) is upstream C99 code, built with its own flags.
 VTERM = vendor/libvterm
 VTERM_FLAGS = -std=c99 -D_GNU_SOURCE -Wno-unused-parameter -I$(VTERM)/include -I$(VTERM)/src
@@ -86,7 +88,7 @@ $(BUILD)/san/pixels.o: $(PIXELS_DIR)/src/pixels.c $(PIXELS_DIR)/include/pam_desk
 	$(CC) $(CFLAGS_BASE) -O1 -g $(SAN) -c $< -o $@
 
 $(ENGINE_LIB):
-	$(MAKE) -C $(ENGINE_DIR) PROFILE=desktop BUILD=$(ENGINE_BUILD) $(ENGINE_BUILD)/libpam_desktop_engine.a
+	$(MAKE) -C $(ENGINE_DIR) PROFILE=desktop BUILD=$(ENGINE_BUILD) OPT="$(ENGINE_OPT)" $(ENGINE_BUILD)/libpam_desktop_engine.a
 
 $(ENGINE_SAN_LIB):
 	$(MAKE) -C $(ENGINE_DIR) PROFILE=desktop BUILD=$(ENGINE_SAN_BUILD) OPT="-O1 -g" SANITIZE="$(SAN)" \
