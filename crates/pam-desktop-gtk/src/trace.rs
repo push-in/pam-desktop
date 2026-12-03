@@ -12,7 +12,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::io::BufWriter;
+use std::io::{BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -92,6 +92,25 @@ struct Replay {
     decoded: HashSet<u64>,
     applied: usize,
     failed: bool,
+    /// TEMPORARY (stage 6 of docs/rustless-plan.md, event parity of the C
+    /// port in backends/gtk): every backend event, as `< event` lines.
+    events_log: Option<BufWriter<std::fs::File>>,
+}
+
+/// Takes the queued backend events: notes decoded images and, with an
+/// events log, writes each one (the order the backend pushed them).
+fn take_events(replay: &mut Replay) {
+    for event in replay.events.take_all() {
+        if let Some(log) = replay.events_log.as_mut() {
+            let mut line = pam_desktop_ui::trace::codec::Writer::new("< event");
+            line.put(&event);
+            let _ = writeln!(log, "{}", line.finish());
+        }
+        if let BackendEvent::ImageLoaded { key, .. } | BackendEvent::ImageFailed { key, .. } = event
+        {
+            replay.decoded.insert(key);
+        }
+    }
 }
 
 /// The image key an `< event image-loaded|image-failed` line waits for.
@@ -105,12 +124,7 @@ fn awaited_image(line: &str) -> Option<u64> {
 /// Applies lines until the capture marker; waits (on the main loop) where
 /// the live run waited for an image to decode. True when done.
 fn advance(replay: &mut Replay) -> bool {
-    for event in replay.events.take_all() {
-        if let BackendEvent::ImageLoaded { key, .. } | BackendEvent::ImageFailed { key, .. } = event
-        {
-            replay.decoded.insert(key);
-        }
-    }
+    take_events(replay);
     while replay.at < replay.lines.len() {
         let line = &replay.lines[replay.at];
         if let Some(key) = awaited_image(line)
@@ -134,9 +148,16 @@ fn advance(replay: &mut Replay) -> bool {
 }
 
 /// Plays the backend calls of `trace` into a new GTK backend, then renders
-/// the main window to `capture` after `settle` and quits.
+/// the main window to `capture` after `settle` and quits. With `events_log`,
+/// writes every backend event there (TEMPORARY, stage 6 parity proof).
 #[must_use]
-pub fn replay(application_id: &str, trace: &Path, capture: &Path, settle: Duration) -> ExitCode {
+pub fn replay(
+    application_id: &str,
+    trace: &Path,
+    capture: &Path,
+    settle: Duration,
+    events_log: Option<&Path>,
+) -> ExitCode {
     crate::backend::skip_gl_without_gpu();
     crate::backend::skip_a11y_without_bus();
     let text = match std::fs::read_to_string(trace) {
@@ -147,6 +168,13 @@ pub fn replay(application_id: &str, trace: &Path, capture: &Path, settle: Durati
         }
     };
     let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let events_log = match events_log.map(std::fs::File::create).transpose() {
+        Ok(file) => RefCell::new(file.map(BufWriter::new)),
+        Err(error) => {
+            eprintln!("pam-desktop replay: events log: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
     let application =
         gtk::Application::new(Some(application_id), gio::ApplicationFlags::NON_UNIQUE);
     let lines = RefCell::new(Some(lines));
@@ -170,6 +198,7 @@ pub fn replay(application_id: &str, trace: &Path, capture: &Path, settle: Durati
             decoded: HashSet::new(),
             applied: 0,
             failed: false,
+            events_log: events_log.borrow_mut().take(),
         }));
         *kept.borrow_mut() = Some(Rc::clone(&replay));
         let application = application.clone();
@@ -196,7 +225,8 @@ pub fn replay(application_id: &str, trace: &Path, capture: &Path, settle: Durati
             let capture = capture.clone();
             let result = Rc::clone(&result);
             glib::timeout_add_local_once(settle, move || {
-                let replay = replay.borrow();
+                let mut replay = replay.borrow_mut();
+                take_events(&mut replay);
                 let captured = replay.backend.capture_window(MAIN_WINDOW, &capture);
                 if let Err(error) = &captured {
                     eprintln!("pam-desktop replay: capture failed: {error}");
@@ -216,7 +246,13 @@ pub fn replay(application_id: &str, trace: &Path, capture: &Path, settle: Durati
         std::mem::forget(step);
     });
     application.run_with_args::<&str>(&[]);
-    keep.borrow_mut().take();
+    if let Some(replay) = keep.borrow_mut().take() {
+        let mut replay = replay.borrow_mut();
+        take_events(&mut replay);
+        if let Some(log) = replay.events_log.as_mut() {
+            let _ = log.flush();
+        }
+    }
     if outcome.borrow().unwrap_or(false) {
         ExitCode::SUCCESS
     } else {
