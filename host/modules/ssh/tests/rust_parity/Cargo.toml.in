@@ -1,0 +1,12 @@
+[package]
+name = "ssh-parity"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+pam-desktop-ui.workspace = true
+serde_json.workspace = true
+russh = { version = "0.65", default-features = false, features = ["ring", "rsa", "flate2"] }
+russh-sftp = { version = "3.0" }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros", "fs"] }
