@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 
 #if defined(_WIN32)
+#include <direct.h>
 #include <io.h>
 #define open _open
 #define close _close

@@ -378,14 +378,14 @@ bool pd_probe_parse_low_power(pd_str text) {
     return false;
 }
 
-bool pd_probe_is_wifi(pd_str ports, pd_str interface) {
+bool pd_probe_is_wifi(pd_str ports, pd_str device) {
     pd_str port = {"", 0};
     size_t at = 0;
     pd_str line, rest;
     while (next_line(ports, &at, &line)) {
         if (starts_with(line, "Hardware Port:", &rest)) {
             port = trim(rest);
-        } else if (starts_with(line, "Device:", &rest) && pd_str_eq(trim(rest), interface)) {
+        } else if (starts_with(line, "Device:", &rest) && pd_str_eq(trim(rest), device)) {
             return contains(port, "Wi-Fi") || contains(port, "AirPort");
         }
     }
@@ -437,11 +437,11 @@ static int64_t network(void) {
     size_t at = 0;
     pd_str line, rest;
     bool found = false;
-    pd_str interface = {"", 0};
+    pd_str device = {"", 0};
     pd_str all = pd_string_view(&route);
     while (next_line(all, &at, &line)) {
         if (starts_with(trim(line), "interface:", &rest)) {
-            interface = trim(rest);
+            device = trim(rest);
             found = true;
             break;
         }
@@ -450,7 +450,7 @@ static int64_t network(void) {
     if (found) {
         char *const port_arguments[] = {"networksetup", "-listallhardwareports", NULL};
         pd_string ports = output("/usr/sbin/networksetup", port_arguments);
-        result = pd_probe_is_wifi(pd_string_view(&ports), interface) ? PD_NETWORK_WIFI : PD_NETWORK_ETHERNET;
+        result = pd_probe_is_wifi(pd_string_view(&ports), device) ? PD_NETWORK_WIFI : PD_NETWORK_ETHERNET;
         pd_string_free(&ports);
     }
     pd_string_free(&route);

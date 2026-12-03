@@ -11,6 +11,13 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(_WIN32)
+#include <direct.h>
+#include <sys/utime.h>
+/* No symbolic links to skip and no mode on Windows. */
+#define lstat stat
+#define mkdir(path, mode) _mkdir(path)
+#endif
 
 #include "media_util.h"
 #include "pd_hash.h"
@@ -30,6 +37,18 @@
 #define MAX_BUDGET ((uint64_t)256 * 1024 * 1024)
 /* Positions remembered per source for players released by visible autoplay. */
 #define REMEMBERED_POSITIONS 64
+
+/* The modification time of `st` (whole seconds on Windows). */
+static struct timespec modified_time(const struct stat *st) {
+#if defined(_WIN32)
+    struct timespec t = {st->st_mtime, 0};
+    return t;
+#elif defined(__APPLE__)
+    return st->st_mtimespec;
+#else
+    return st->st_mtim;
+#endif
+}
 
 /* ---- SHA-256 (FIPS 180-4) ----------------------------------------------------------------- */
 
@@ -244,7 +263,7 @@ static bool is_fresh(const char *path, uint64_t limit, int64_t max_age_ms) {
     }
     struct timespec now;
     clock_gettime(CLOCK_REALTIME, &now);
-    struct timespec modified = st.st_mtim;
+    struct timespec modified = modified_time(&st);
     if (now.tv_sec < modified.tv_sec || (now.tv_sec == modified.tv_sec && now.tv_nsec < modified.tv_nsec)) {
         return false; /* `duration_since` errs */
     }
@@ -312,7 +331,7 @@ static void trim_cache(const char *root, uint64_t budget) {
             free(path);
             continue;
         }
-        cached file = {st.st_mtim, (uint64_t)st.st_size, path};
+        cached file = {modified_time(&st), (uint64_t)st.st_size, path};
         PD_VEC_PUSH(files, len, cap, file);
     }
     closedir(dir);
@@ -1019,12 +1038,16 @@ static void cache_run(void *data, bool cancelled) {
 }
 
 static void touch(const char *path) {
+#if defined(_WIN32)
+    _utime(path, NULL); /* both times to now: Windows has no UTIME_OMIT */
+#else
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd >= 0) {
         struct timespec times[2] = {{0, UTIME_OMIT}, {0, UTIME_NOW}};
         futimens(fd, times);
         close(fd);
     }
+#endif
 }
 
 /* Turns the source string into something the backend can open, going

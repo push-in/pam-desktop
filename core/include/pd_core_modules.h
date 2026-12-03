@@ -40,7 +40,7 @@ size_t pd_probe_default_route_interfaces(pd_str ipv4, pd_str ipv6, pd_string *ou
  * -listallhardwareports`). */
 void pd_probe_parse_battery(pd_str text, double *level, bool *charging);
 bool pd_probe_parse_low_power(pd_str text);
-bool pd_probe_is_wifi(pd_str ports, pd_str interface);
+bool pd_probe_is_wifi(pd_str ports, pd_str device);
 
 /* ---- system.rs ------------------------------------------------------------------ */
 
