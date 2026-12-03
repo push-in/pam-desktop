@@ -1,5 +1,8 @@
 name: CI
 
+# The native host is C11 (core/, engine/, pixels/, host/, backends/) and the
+# framework PHP (packages/). Nothing here installs or runs Rust.
+
 on:
   workflow_call:
   workflow_dispatch:
@@ -14,9 +17,6 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
   linux:
     name: Linux (GTK 4)
@@ -24,25 +24,28 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy,rustfmt
-      - uses: Swatinem/rust-cache@v2
       - uses: shivammathur/setup-php@v2
         with:
           php-version: "8.5"
           extensions: sodium, intl
           coverage: none
-      - name: Install GTK 4, WebKitGTK 6 and a virtual display
+      - name: Install the C toolchain, GTK 4, GStreamer, WebKitGTK 6 and a virtual display
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libgtk-4-dev libwebkitgtk-6.0-4 gstreamer1.0-plugins-good xvfb xdotool
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace
-      - name: Host without the optional backend features
-        run: cargo check --locked -p pam-desktop-host --no-default-features
+            build-essential pkg-config python3 zlib1g-dev \
+            libgtk-4-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libwebkitgtk-6.0-4 gstreamer1.0-plugins-good xvfb xdotool dbus
+      - name: The vendored engine matches engine/UPSTREAM
+        run: make check-engine
+      - name: Unit tests (core, host, ssh module, pixels)
+        run: xvfb-run -a make test
+      - name: The same under ASan, UBSan and LSan
+        run: xvfb-run -a make asan
+      - name: GTK backend tests
+        run: dbus-run-session -- xvfb-run -a make -C backends/gtk -j4 test
+      - name: Release build (-O3, LTO, stripped)
+        run: make
       - name: PHP package
         run: |
           composer validate --strict composer.json
@@ -58,9 +61,8 @@ jobs:
       - name: The counter example opens a window
         run: |
           composer install --no-interaction --prefer-dist
-          cargo build --locked -p pam-desktop-host
           xvfb-run -a sh -c '
-            target/debug/pam-desktop run examples/counter &
+            build/pam-desktop run examples/counter &
             host=$!
             for attempt in $(seq 1 40); do
               xdotool search --name "PAM Desktop counter" >/dev/null 2>&1 && break
@@ -79,12 +81,12 @@ jobs:
       - name: End-to-end scripts of the four clones
         run: |
           scripts/e2e-setup.sh
-          PAM_DESKTOP_HOST=target/debug/pam-desktop xvfb-run -a scripts/e2e.sh
+          PAM_DESKTOP_HOST=build/pam-desktop xvfb-run -a scripts/e2e.sh
       - name: Host archive is reproducible
         run: |
-          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "pam-desktop-host") | .version')
-          scripts/package-host.sh target/debug/pam-desktop "${RUNNER_TEMP}/one" "${version}" x86_64-unknown-linux-gnu
-          scripts/package-host.sh target/debug/pam-desktop "${RUNNER_TEMP}/two" "${version}" x86_64-unknown-linux-gnu
+          version=$(sed -n 's/^#define PAM_DESKTOP_VERSION "\(.*\)"$/\1/p' host/src/host.h)
+          scripts/package-host.sh build/pam-desktop "${RUNNER_TEMP}/one" "${version}" x86_64-unknown-linux-gnu
+          scripts/package-host.sh build/pam-desktop "${RUNNER_TEMP}/two" "${version}" x86_64-unknown-linux-gnu
           cmp "${RUNNER_TEMP}"/one/*.tar.gz "${RUNNER_TEMP}"/two/*.tar.gz
 
   linux-baseline:
@@ -93,19 +95,40 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-      - name: Install GTK 4.6 and a virtual display
+      - name: Install the C toolchain, GTK 4.6 and a virtual display
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-4-dev xvfb
-      - run: cargo clippy --locked -p pam-desktop-gtk -p pam-desktop-host --all-targets -- -D warnings
-      - run: xvfb-run -a cargo test --locked -p pam-desktop-gtk
-      - run: cargo build --locked -p pam-desktop-host
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config python3 zlib1g-dev \
+            libgtk-4-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev xvfb dbus
+      - run: dbus-run-session -- xvfb-run -a make -C backends/gtk -j4 test
+      - run: make
       - name: The host runs on glibc 2.35
-        run: scripts/check-glibc.sh target/debug/pam-desktop 2.35
+        run: scripts/check-glibc.sh build/pam-desktop 2.35
+
+  windows-cross:
+    name: Windows (Win32, mingw-w64 + Wine)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install mingw-w64, Wine and a virtual display
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mingw-w64 wine64 wine xvfb python3
+      - name: pam-desktop.exe (release flags)
+        run: make windows
+      - name: Win32 backend, host and core tests under Wine
+        env:
+          WINEDEBUG: -all
+        run: |
+          wineboot -i || true
+          make -C backends/win32 -j4
+          xvfb-run -a make -C backends/win32 test
+          make -C host -j4 windows
+          xvfb-run -a make -C host windows-test
+          xvfb-run -a wine build/pam-desktop.exe --version | grep -qx "pam-desktop $(sed -n 's/^#define PAM_DESKTOP_VERSION "\(.*\)"$/\1/p' host/src/host.h)"
 
   native:
     name: ${{ matrix.name }}
@@ -119,25 +142,41 @@ jobs:
             runner: macos-15
           - name: Windows (Win32)
             runner: windows-2025
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
         with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
+          msystem: MINGW64
+          path-type: inherit
+          install: make mingw-w64-x86_64-gcc
       - uses: shivammathur/setup-php@v2
         with:
           php-version: "8.5"
           extensions: sodium, intl
           coverage: none
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace
-      - run: cargo build --locked -p pam-desktop-host
+      - name: AppKit backend tests
+        if: runner.os == 'macOS'
+        run: make -C backends/appkit -j4 test
+      - name: Build the host
+        if: runner.os == 'macOS'
+        run: make
+      - name: Build the host and run the Win32 tests
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          make windows WINDOWS_PREFIX=
+          make -C backends/win32 -j4 CC=gcc AR=ar
+          backends/win32/build/w32_tests.exe
       - name: PHP package
         run: php packages/desktop/tests/run.php
       - name: End-to-end scripts of the four clones
-        shell: bash
         run: |
           composer install --no-interaction --prefer-dist
           scripts/e2e-setup.sh
-          PAM_DESKTOP_HOST=target/debug/pam-desktop scripts/e2e.sh
+          host=build/pam-desktop
+          [ -x "$host" ] || host=build/pam-desktop.exe
+          PAM_DESKTOP_HOST=$host scripts/e2e.sh
