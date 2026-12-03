@@ -36,7 +36,7 @@ VTERM_HEADERS = $(VTERM)/include/vterm.h $(VTERM)/src/vterm_internal.h $(wildcar
 	$(wildcard $(VTERM)/src/encoding/*.inc)
 SAN = -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
 RUN_SAN = ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
-LIBS = -lm -lpthread
+LIBS = -lm -lpthread $(if $(filter .exe,$(EXE)),-liphlpapi -lbcrypt -lws2_32)
 LDFLAGS ?=
 EXE ?=
 RUN ?=
