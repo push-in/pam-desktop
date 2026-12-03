@@ -13,6 +13,8 @@
 #endif
 
 #include "pe.h"
+#include "process.h"
+#include "secure_storage.h"
 #include "test.h"
 #include "util.h"
 #include "windows_php.h"
@@ -403,6 +405,106 @@ static void managed_runtimes_lie_under_local_app_data(void) {
 #endif
 }
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <wincred.h>
+
+/* keyring 3.6.3 (windows-native) entries: target "<account>.<service>",
+ * user name = account, comment "keyring v3.6.3", enterprise persistence,
+ * the secret as UTF-16LE without a terminator. */
+static void credential_manager_entries_are_keyrings(void) {
+    pam_secret_store *store = pam_keychain_new("pam-s7-test.example");
+    char *secret = NULL;
+    size_t length = 0;
+    store->remove(store, "account");
+    CHECK(store->get(store, "account", &secret, &length) == PAM_SECRET_NOT_FOUND);
+    const char text[] = "s\xc3\xa9" "cr\xe2\x82\xac" "t"; /* "sécr€t" */
+    CHECK(store->set(store, "account", text, strlen(text)) == PAM_SECRET_OK);
+    PCREDENTIALW credential = NULL;
+    CHECK(CredReadW(L"account.pam-s7-test.example", CRED_TYPE_GENERIC, 0, &credential));
+    if (credential) {
+        CHECK(credential->UserName && !wcscmp(credential->UserName, L"account"));
+        CHECK(credential->Comment && !wcscmp(credential->Comment, L"keyring v3.6.3"));
+        CHECK(credential->Persist == CRED_PERSIST_ENTERPRISE);
+        CHECK(credential->CredentialBlobSize == 12 &&
+              !memcmp(credential->CredentialBlob, L"s\u00e9cr\u20act", 12));
+        CredFree(credential);
+    }
+    CHECK(store->get(store, "account", &secret, &length) == PAM_SECRET_OK);
+    CHECK(secret && length == strlen(text) && !memcmp(secret, text, length));
+    free(secret);
+    /* what the Rust host wrote is read back (same target, UTF-16 blob) */
+    wchar_t blob[] = L"from rust";
+    CREDENTIALW foreign = {0};
+    foreign.Type = CRED_TYPE_GENERIC;
+    foreign.TargetName = L"other.pam-s7-test.example";
+    foreign.UserName = L"other";
+    foreign.CredentialBlob = (LPBYTE)blob;
+    foreign.CredentialBlobSize = 9 * sizeof(wchar_t);
+    foreign.Persist = CRED_PERSIST_ENTERPRISE;
+    CHECK(CredWriteW(&foreign, 0));
+    secret = NULL;
+    CHECK(store->get(store, "other", &secret, &length) == PAM_SECRET_OK);
+    CHECK_STR(secret, "from rust");
+    free(secret);
+    /* an odd-sized blob is keyring's BadEncoding: unavailable */
+    foreign.CredentialBlobSize = 3;
+    CHECK(CredWriteW(&foreign, 0));
+    CHECK(store->get(store, "other", &secret, &length) == PAM_SECRET_UNAVAILABLE);
+    CHECK(store->remove(store, "other") == PAM_SECRET_OK);
+    CHECK(store->remove(store, "account") == PAM_SECRET_OK);
+    CHECK(store->remove(store, "account") == PAM_SECRET_OK);
+    CHECK(store->get(store, "account", &secret, &length) == PAM_SECRET_NOT_FOUND);
+    store->destroy(store);
+}
+
+static char *run_captured(const char *program, const char *const *arguments, const char *const *environment,
+                          pam_exit *status) {
+    pam_command command = {.program = program, .arguments = arguments, .environment = environment,
+                           .out = PAM_STDIO_PIPE, .err = PAM_STDIO_NULL, .in = PAM_STDIO_NULL, .hidden = true};
+    pam_process *child = NULL;
+    if (pam_process_spawn(&command, &child) != 0) return NULL;
+    pam_buf output = {0};
+    char chunk[512];
+    long count;
+    while ((count = pam_process_read(child, chunk, sizeof chunk)) > 0) pam_buf_append(&output, chunk, (size_t)count);
+    pam_process_wait(child, UINT64_MAX, status);
+    pam_process_free(child);
+    return pam_buf_take_string(&output);
+}
+
+/* Command as std starts it: exit codes, piped output, environment
+ * overrides, a missing program as the OS error Rust shows. */
+static void processes_start_wait_and_report(void) {
+    char *cmd = pam_format("%s\\System32\\cmd.exe", getenv("SystemRoot") ? getenv("SystemRoot") : "C:\\Windows");
+    pam_exit status = {0};
+    const char *exit_three[] = {"/c", "exit 3", NULL};
+    free(run_captured(cmd, exit_three, NULL, &status));
+    CHECK(status.exited && status.code == 3);
+    char *shown = pam_exit_display(&status);
+    CHECK_STR(shown, "exit code: 3");
+    free(shown);
+    const char *echo[] = {"/c", "echo %PAM_S7_PROBE%", NULL};
+    const char *environment[] = {"PAM_S7_PROBE=hello there", NULL};
+    char *output = run_captured(cmd, echo, environment, &status);
+    CHECK(output && pam_starts_with(output, "hello there"));
+    CHECK(status.exited && status.code == 0);
+    free(output);
+    pam_command missing = {.program = "C:\\nowhere\\pam-missing.exe"};
+    pam_process *child = NULL;
+    int code = pam_process_spawn(&missing, &child);
+    CHECK(code != 0 && child == NULL);
+    char *message = pam_os_error(code);
+    CHECK(message && (pam_ends_with(message, "(os error 2)") || pam_ends_with(message, "(os error 3)")));
+    free(message);
+    message = pam_os_error(2); /* ENOENT: shown as the Win32 error Rust gets */
+    CHECK(message && pam_ends_with(message, " (os error 2)"));
+    free(message);
+    free(cmd);
+}
+#endif
+
 int main(void) {
     RUN(picks_the_non_thread_safe_x64_archive_and_its_published_digest);
     RUN(refuses_unexpected_names_versions_and_digests);
@@ -413,5 +515,9 @@ int main(void) {
     RUN(reads_imports_and_delay_loads);
     RUN(follows_only_the_libraries_that_are_loaded);
     RUN(managed_runtimes_lie_under_local_app_data);
+#ifdef _WIN32
+    RUN(credential_manager_entries_are_keyrings);
+    RUN(processes_start_wait_and_report);
+#endif
     TEST_END();
 }

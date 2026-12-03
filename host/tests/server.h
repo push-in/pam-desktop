@@ -3,19 +3,35 @@
 #ifndef PAM_HOST_TEST_SERVER_H
 #define PAM_HOST_TEST_SERVER_H
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <poll.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
-#include <sys/socket.h>
 #include <unistd.h>
 
+#include "net.h"
 #include "util.h"
+
+#ifdef _WIN32
+#define strncasecmp _strnicmp
+#define poll WSAPoll
+#define MSG_NOSIGNAL 0
+#define close_socket closesocket
+static inline void *memmem(const void *haystack, size_t length, const void *needle, size_t size) {
+    for (size_t at = 0; size <= length && at <= length - size; at++)
+        if (!memcmp((const char *)haystack + at, needle, size)) return (char *)haystack + at;
+    return NULL;
+}
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <strings.h>
+#define close_socket close
+#ifdef __APPLE__
+#define MSG_NOSIGNAL 0
+#endif
+#endif
 
 typedef struct served {
     int status;
@@ -38,7 +54,7 @@ typedef struct test_server test_server;
 typedef served (*serve_fn)(const received *request, void *context);
 
 struct test_server {
-    int listener;
+    pam_socket listener;
     unsigned port;
     pthread_t thread;
     serve_fn serve;
@@ -70,10 +86,20 @@ static inline bool received_header(const received *request, const char *name, ch
     return false;
 }
 
-static inline void write_all_fd(int fd, const void *bytes, size_t length) {
+/* A write to a peer that left raises no SIGPIPE (macOS has no MSG_NOSIGNAL). */
+static inline void test_no_sigpipe(pam_socket socket) {
+#ifdef __APPLE__
+    int on = 1;
+    setsockopt(socket, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+#else
+    (void)socket;
+#endif
+}
+
+static inline void write_all_fd(pam_socket fd, const void *bytes, size_t length) {
     const uint8_t *at = bytes;
     while (length) {
-        ssize_t count = send(fd, at, length, MSG_NOSIGNAL);
+        long count = send(fd, (const char *)at, (int)length, MSG_NOSIGNAL);
         if (count <= 0) return;
         at += count;
         length -= (size_t)count;
@@ -85,8 +111,9 @@ static void *test_server_loop(void *data) {
     while (!server->stopping) {
         struct pollfd entry = {.fd = server->listener, .events = POLLIN};
         if (poll(&entry, 1, 100) <= 0) continue;
-        int client = accept(server->listener, NULL, NULL);
-        if (client < 0) continue;
+        pam_socket client = accept(server->listener, NULL, NULL);
+        if (client == PAM_NO_SOCKET) continue;
+        test_no_sigpipe(client);
         for (;;) { /* keep-alive: several requests per connection */
             received request;
             memset(&request, 0, sizeof request);
@@ -100,7 +127,7 @@ static void *test_server_loop(void *data) {
                     closed = true;
                     break;
                 }
-                ssize_t count = recv(client, buffer, sizeof buffer, 0);
+                long count = recv(client, (char *)buffer, sizeof buffer, 0);
                 if (count <= 0) {
                     closed = true;
                     break;
@@ -122,7 +149,7 @@ static void *test_server_loop(void *data) {
             while (request.body.length < wanted) {
                 struct pollfd wait = {.fd = client, .events = POLLIN};
                 if (poll(&wait, 1, 3000) <= 0) break;
-                ssize_t count = recv(client, buffer, sizeof buffer, 0);
+                long count = recv(client, (char *)buffer, sizeof buffer, 0);
                 if (count <= 0) break;
                 pam_buf_append(&request.body, buffer, (size_t)count);
             }
@@ -151,7 +178,7 @@ static void *test_server_loop(void *data) {
                 write_all_fd(client, answer.body, answer.length);
             }
         }
-        close(client);
+        close_socket(client);
     }
     return NULL;
 }
@@ -161,7 +188,8 @@ static inline test_server *test_server_start(serve_fn serve, void *context) {
     server->serve = serve;
     server->context = context;
     pthread_mutex_init(&server->lock, NULL);
-    server->listener = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    pam_net_start();
+    server->listener = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     bind(server->listener, (struct sockaddr *)&address, sizeof address);
     listen(server->listener, 8);
@@ -186,7 +214,7 @@ static inline size_t test_server_count(test_server *server) {
 static inline void test_server_stop(test_server *server) {
     server->stopping = true;
     pthread_join(server->thread, NULL);
-    close(server->listener);
+    close_socket(server->listener);
     for (size_t index = 0; index < server->count; index++) {
         pam_buf_free(&server->requests[index].head);
         pam_buf_free(&server->requests[index].body);

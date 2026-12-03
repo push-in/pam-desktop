@@ -24,13 +24,17 @@ SQLITE_FLAGS = -DSQLITE_CORE -DSQLITE_DEFAULT_FOREIGN_KEYS=1 -DSQLITE_ENABLE_API
 	-DSQLITE_ENABLE_STAT4 -DSQLITE_SOUNDEX -DSQLITE_THREADSAFE=1 -DSQLITE_USE_URI -DHAVE_USLEEP=1 \
 	-DHAVE_ISNAN -D_POSIX_THREAD_SAFE_FUNCTIONS
 LDLIBS = -lz -ldl -lm -lpthread
+ifeq ($(shell uname -s),Darwin)
+# keychain_macos.c: the Keychain of keyring's apple-native store.
+LDLIBS += -framework Security -framework CoreFoundation
+endif
 LDFLAGS_ALL = $(SANITIZE) $(LDFLAGS)
 
 SOURCES = $(sort $(filter-out src/main.c,$(wildcard src/*.c)))
 OBJECTS = $(SOURCES:src/%.c=$(BUILD)/obj/%.o)
 BEARSSL = aes_ct64 aes_ct64_enc aes_ct64_ctr ghash_ctmul64 gcm ccopy dec32le enc32le dec32be enc32be
 VENDOR_OBJECTS = $(BEARSSL:%=$(BUILD)/vendor/bearssl_%.o) $(BUILD)/vendor/sqlite3.o \
-	$(BUILD)/vendor/monocypher-ed25519.o
+	$(BUILD)/vendor/monocypher-ed25519.o $(EXTRA_VENDOR)
 LIBRARY = $(BUILD)/libpam_desktop_host.a
 TESTS = $(patsubst tests/%.c,$(BUILD)/%,$(wildcard tests/*_test.c))
 
@@ -59,7 +63,7 @@ $(LIBRARY): $(OBJECTS) $(VENDOR_OBJECTS)
 	$(AR) rcs $@ $^
 
 $(BUILD)/pam-desktop-host: src/main.c $(LIBRARY)
-	$(CC) $(CFLAGS_ALL) $< $(LIBRARY) -o $@ $(LDFLAGS_ALL) $(LDLIBS)
+	$(CC) $(CFLAGS_ALL) $< $(LIBRARY) -o $@ $(LDFLAGS_ALL) $(HOST_LDFLAGS) $(LDLIBS)
 
 $(BUILD)/%_test: tests/%_test.c tests/test.h $(LIBRARY)
 	$(CC) $(CFLAGS_ALL) -Itests $< $(LIBRARY) -o $@ $(LDFLAGS_ALL) $(LDLIBS)
@@ -85,21 +89,27 @@ clean:
 
 .PHONY: all test asan glibc clean windows windows-test
 
-# Windows (mingw-w64, cross): the sources that need no POSIX socket,
-# process or zlib API yet, and the tests of them. tests/windows-build.sh
+# Windows (mingw-w64, cross): the whole host but dev_links.c (Linux only,
+# as in Rust), with zlib 1.3.1's inflate vendored (Windows has no zlib),
+# SChannel for TLS, Winsock, the Credential Manager. tests/windows-build.sh
 # runs this in a container and the tests under Wine.
 WINDOWS_CC ?= x86_64-w64-mingw32-gcc
 WINDOWS_AR ?= x86_64-w64-mingw32-ar
-WINDOWS_SOURCES = util json json_struct ryu_d2d manifest pe windows_php console
-WINDOWS_TESTS = json_test windows_test
-WINDOWS_FLAGS = -D__USE_MINGW_ANSI_STDIO=1 -D_WIN32_WINNT=0x0601 -static
-WINDOWS_LIBS = -lws2_32 -lcrypt32 -lbcrypt -lpthread
+WINDOWS_SOURCES = $(sort $(filter-out src/main.c src/dev_links.c,$(wildcard src/*.c)))
+WINDOWS_TESTS = json_test windows_test core_adapter_test host_test net_test
+WINDOWS_FLAGS = -D__USE_MINGW_ANSI_STDIO=1 -D_WIN32_WINNT=0x0601 -DZ_SOLO -Ivendor/zlib
+WINDOWS_LIBS = -lsecur32 -lcrypt32 -ladvapi32 -lshell32 -lbcrypt -lws2_32 -lpthread
+ZLIB = adler32 crc32 inffast inflate inftrees zutil
+ZLIB_OBJECTS = $(ZLIB:%=$(BUILD)/vendor/zlib_%.o)
+
+$(BUILD)/vendor/zlib_%.o: vendor/zlib/%.c | $(BUILD)/vendor
+	$(CC) $(CFLAGS_VENDOR) -Ivendor/zlib -c $< -o $@
 
 windows:
 	$(MAKE) BUILD=build-windows CC=$(WINDOWS_CC) AR=$(WINDOWS_AR) \
-		CFLAGS="$(WINDOWS_FLAGS)" LDFLAGS="-static" LDLIBS="$(WINDOWS_LIBS)" \
-		SOURCES="$(WINDOWS_SOURCES:%=src/%.c)" VENDOR_OBJECTS= \
-		$(WINDOWS_TESTS:%=build-windows/%)
+		CFLAGS="$(WINDOWS_FLAGS)" LDFLAGS="-static" LDLIBS="$(WINDOWS_LIBS)" HOST_LDFLAGS="-mwindows -s" \
+		SOURCES="$(WINDOWS_SOURCES)" EXTRA_VENDOR="$(ZLIB:%=build-windows/vendor/zlib_%.o)" \
+		$(WINDOWS_TESTS:%=build-windows/%) build-windows/pam-desktop-host build-windows/recorder
 
 windows-test:
 	@set -e; for t in $(WINDOWS_TESTS); do echo "== $$t.exe (wine)"; wine build-windows/$$t.exe; done

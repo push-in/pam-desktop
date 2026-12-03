@@ -55,6 +55,31 @@ bool pam_utf8_valid(const uint8_t *text, size_t length);
 size_t pam_utf8_chars(const char *text, size_t length);
 /* std::process::Command's child setup: SIGPIPE back to its default (the
  * host ignores it, as every Rust program does). For posix_spawn. */
+/* ---- POSIX file calls with UTF-8 paths on every system ---------------------- */
+#include <fcntl.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <io.h>
+#ifndef O_CLOEXEC
+#define O_CLOEXEC 0 /* pam_open never lets a child inherit the descriptor */
+#endif
+#ifndef S_IFLNK
+#define S_IFLNK 0xA000
+#endif
+#ifndef S_ISLNK
+#define S_ISLNK(mode) (((mode) & S_IFMT) == S_IFLNK)
+#endif
+#define fsync _commit
+#endif
+/* open(2): on Windows the wide API, binary, not inherited. */
+int pam_open(const char *path, int flags, int mode);
+/* lstat(2): on Windows a reparse point (symlink or junction) is S_IFLNK. */
+int pam_lstat(const char *path, struct stat *status);
+/* The modification time of `path` itself (links not followed); false when
+ * it cannot be read. */
+#include <time.h>
+bool pam_modified(const char *path, struct timespec *modified);
+
 #ifndef _WIN32
 #include <spawn.h>
 const posix_spawnattr_t *pam_spawn_attributes(void);
@@ -76,6 +101,13 @@ void pam_buf_utf8_lossy(pam_buf *buffer, const uint8_t *text, size_t length);
 /* The text of an OS error as Rust prints `std::io::Error`:
  * "No such file or directory (os error 2)". Never localized. */
 char *pam_os_error(int code);
+/* A Win32 error code as an error value for pam_os_error (errno values are
+ * positive); pam_os_error then shows the Windows text, as Rust does. On
+ * Windows an errno value is shown as the Win32 error it stands for. */
+#define PAM_WIN32_ERROR(code) (-(int)(code))
+#ifdef _WIN32
+char *pam_win32_error_text(unsigned long code);
+#endif
 
 /* ---- hex, base64, digests, randomness ---------------------------------- */
 
@@ -168,6 +200,9 @@ FILE *pam_fopen(const char *path, const char *mode);
 int pam_rename(const char *from, const char *to);
 /* `fs::remove_file`; 0 or an errno. */
 int pam_remove_file(const char *path);
+/* `fs::create_dir` (mode ignored on Windows); 0 or an errno. pam_rename,
+ * pam_remove_file and this also leave the errno in `errno`. */
+int pam_make_dir(const char *path, unsigned mode);
 
 /* ---- environment ------------------------------------------------------- */
 

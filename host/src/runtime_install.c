@@ -3,23 +3,44 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <signal.h>
-#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "bundle.h"
 #include "ed25519.h"
 #include "json.h"
+#include "process.h"
 #include "tar_gz.h"
 #include "util.h"
 
-extern char **environ;
+#ifdef _WIN32
+/* getline(3), which Windows lacks. */
+static ssize_t read_line(char **line, size_t *capacity, FILE *input) {
+    pam_buf text = {0};
+    int c;
+    while ((c = fgetc(input)) != EOF) {
+        pam_buf_push(&text, (uint8_t)c);
+        if (c == '\n') break;
+    }
+    free(*line);
+    if (text.length == 0) {
+        *line = NULL;
+        *capacity = 0;
+        pam_buf_free(&text);
+        return -1;
+    }
+    ssize_t length = (ssize_t)text.length;
+    *line = pam_buf_take_string(&text);
+    *capacity = (size_t)length + 1;
+    return length;
+}
+#else
+#define read_line getline
+#endif
 
 #define AUTO_INSTALL_ENV "PAM_DESKTOP_AUTO_INSTALL"
 #define REPOSITORY "push-in/pam"
@@ -79,7 +100,7 @@ char *pam_consent(const char *description) {
         /* BufRead::read_line: the whole line, which must be UTF-8. */
         char *answer = NULL;
         size_t capacity = 0;
-        ssize_t read = getline(&answer, &capacity, stdin);
+        ssize_t read = read_line(&answer, &capacity, stdin);
         if (read < 0 && ferror(stdin)) {
             char *reason = pam_os_error(errno);
             char *message = pam_format("cannot read the answer: %s", reason);
@@ -361,7 +382,7 @@ done:
 char *pam_verify_pam_archive(const char *archive, const pam_authorization *authorization) {
     uint64_t total = 0;
     char digest[65];
-    int fd = open(archive, O_RDONLY | O_CLOEXEC);
+    int fd = pam_open(archive, O_RDONLY | O_CLOEXEC, 0);
     if (fd < 0) {
         char *reason = pam_os_error(errno);
         char *message = pam_format("cannot read the PAM archive: %s", reason);
@@ -415,7 +436,7 @@ char *pam_download_with(pam_http_client *client, const char *url, uint64_t limit
     }
     int fd = -1;
     if (file) {
-        fd = open(file, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+        fd = pam_open(file, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
         if (fd < 0) {
             char *reason = pam_os_error(errno);
             char *message = pam_format("cannot create %s: %s", file, reason);
@@ -494,51 +515,33 @@ static bool runnable(const char *release) {
 
 char *pam_check_identity(const char *directory, const char *release) {
     char *program = pam_path_join(directory, "bin/pam-run");
-    int pipes[2];
-    if (pipe2(pipes, O_CLOEXEC) != 0) {
-        free(program);
-        return pam_strdup("cannot start the unpacked PAM runtime: pipe failed");
-    }
-    posix_spawn_file_actions_t actions;
-    posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
-    posix_spawn_file_actions_adddup2(&actions, pipes[1], 1);
-    posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
-    char *argv[] = {program, "--version", NULL};
-    pid_t child;
-    int code = posix_spawn(&child, program, &actions, pam_spawn_attributes(), argv, environ);
-    posix_spawn_file_actions_destroy(&actions);
-    close(pipes[1]);
+    const char *arguments[] = {"--version", NULL};
+    pam_command command = {.program = program, .arguments = arguments, .in = PAM_STDIO_NULL,
+                           .out = PAM_STDIO_PIPE, .err = PAM_STDIO_NULL, .hidden = true};
+    pam_process *child = NULL;
+    int code = pam_process_spawn(&command, &child);
     free(program);
     if (code) {
-        close(pipes[0]);
         char *reason = pam_os_error(code);
         char *message = pam_format("cannot start the unpacked PAM runtime: %s", reason);
         free(reason);
         return message;
     }
-    uint64_t started = pam_monotonic_ms();
-    int status = 0;
-    for (;;) {
-        pid_t done = waitpid(child, &status, WNOHANG);
-        if (done == child) break;
-        if (pam_monotonic_ms() - started > IDENTITY_TIMEOUT_MS) {
-            kill(child, SIGKILL); /* our own child, by its exact pid */
-            waitpid(child, &status, 0);
-            close(pipes[0]);
-            return pam_strdup("the unpacked PAM runtime did not report its version");
-        }
-        pam_sleep_ms(50);
+    pam_exit exit_status;
+    if (!pam_process_wait(child, IDENTITY_TIMEOUT_MS, &exit_status)) {
+        pam_process_kill(child);
+        pam_process_wait(child, UINT64_MAX, NULL);
+        pam_process_free(child);
+        return pam_strdup("the unpacked PAM runtime did not report its version");
     }
     char output[4096];
     size_t have = 0;
-    fcntl(pipes[0], F_SETFL, O_NONBLOCK);
     while (have < sizeof output) {
-        ssize_t count = read(pipes[0], output + have, sizeof output - have);
+        long count = pam_process_read(child, output + have, sizeof output - have);
         if (count <= 0) break;
         have += (size_t)count;
     }
-    close(pipes[0]);
+    pam_process_free(child);
     /* read_to_string leaves the text empty when it is not UTF-8; then
      * lines().next(): up to '\n', without the "\r" of a "\r\n". */
     size_t used = pam_utf8_valid((const uint8_t *)output, have) ? have : 0;
@@ -550,7 +553,7 @@ char *pam_check_identity(const char *directory, const char *release) {
     char *expected = pam_format("pam %s", version);
     size_t start, end;
     pam_trim(output, first_length, &start, &end);
-    bool success = WIFEXITED(status) && WEXITSTATUS(status) == 0 && used > 0 && end - start == strlen(expected) &&
+    bool success = exit_status.exited && exit_status.code == 0 && used > 0 && end - start == strlen(expected) &&
                    !memcmp(output + start, expected, end - start);
     char *error = NULL;
     if (!success) {
@@ -566,6 +569,11 @@ char *pam_check_identity(const char *directory, const char *release) {
 }
 
 static char *activate(const char *release_directory, const char *link) {
+#ifdef _WIN32
+    (void)release_directory;
+    (void)link;
+    return pam_strdup("PAM has no runtime for this system");
+#else
     char *parent = pam_path_parent(link);
     if (!parent) return pam_strdup("the pam link has no folder");
     int code = pam_mkdir_all(parent, 0777);
@@ -581,21 +589,22 @@ static char *activate(const char *release_directory, const char *link) {
         return pam_format("refusing to replace %s, which is not a symlink", link);
     }
     char name[64];
-    snprintf(name, sizeof name, ".pam.next.%d.tmp", (int)getpid());
+    snprintf(name, sizeof name, ".pam.next.%d.tmp", (int)pam_current_pid());
     char *next = pam_path_join(parent, name);
     free(parent);
-    unlink(next);
+    pam_remove_file(next);
     char *target = pam_path_join(release_directory, "bin/pam-run");
     char *error = NULL;
-    if (symlink(target, next) != 0 || rename(next, link) != 0) {
+    if (symlink(target, next) != 0 || pam_rename(next, link) != 0) {
         char *reason = pam_os_error(errno);
         error = pam_format("cannot link %s: %s", link, reason);
         free(reason);
-        unlink(next);
+        pam_remove_file(next);
     }
     free(target);
     free(next);
     return error;
+#endif
 }
 
 static char *latest_release(pam_http_client *client, char **release) {
@@ -673,11 +682,11 @@ char *pam_install_pam(const char *link, char **installed) {
         }
     }
     if (!error && !runnable(destination)) {
-        char *name = pam_format(".%s-%s.installing-%d", release, target.name, (int)getpid());
+        char *name = pam_format(".%s-%s.installing-%d", release, target.name, (int)pam_current_pid());
         char *stage = pam_path_join(root, name);
         free(name);
         pam_remove_dir_all(stage);
-        if (mkdir(stage, 0700) != 0) {
+        if (pam_make_dir(stage, 0700) != 0) {
             char *reason = pam_os_error(errno);
             error = pam_format("cannot create %s: %s", stage, reason);
             free(reason);
@@ -698,7 +707,7 @@ char *pam_install_pam(const char *link, char **installed) {
                     free(reason);
                 }
             }
-            if (!error && rename(extracted, destination) != 0) {
+            if (!error && pam_rename(extracted, destination) != 0) {
                 char *reason = pam_os_error(errno);
                 error = pam_format("cannot install PAM into %s: %s", destination, reason);
                 free(reason);

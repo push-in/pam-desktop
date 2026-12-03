@@ -9,7 +9,9 @@
 #include <unistd.h>
 
 #include "bundle.h"
+#ifdef __linux__
 #include "dev_links.h"
+#endif
 #include "module_assumed.h"
 #include "paths.h"
 #include "secure_storage.h"
@@ -85,10 +87,7 @@ typedef struct fixture {
 
 static fixture fixture_new(const char *name) {
     fixture f;
-    mkdir("/tmp/claude-1000", 0700);
-    char *base = pam_format("/tmp/claude-1000/pam-host-test-%s-%d", name, (int)getpid());
-    pam_remove_dir_all(base);
-    mkdir(base, 0700);
+    char *base = test_directory(name);
     f.directory = base;
     f.store = pam_xcalloc(1, sizeof *f.store);
     f.store->base = (pam_secret_store){fake_get, fake_set, fake_remove, fake_destroy};
@@ -217,7 +216,7 @@ static void large_values_are_encrypted_on_disk_under_a_keychain_key(void) {
     pam_buf sealed = {0};
     CHECK(pam_read_file(file, 1 << 20, &sealed) == 0);
     CHECK(sealed.length == 1 + 12 + strlen(large) + 16);
-    CHECK(!memmem(sealed.data, sealed.length, "segredo-", 8));
+    CHECK(!test_memmem(sealed.data, sealed.length, "segredo-", 8));
     long at = fake_find(f.store, account);
     CHECK(at >= 0 && pam_starts_with(f.store->secrets[at], "k:"));
     char *entry = at >= 0 ? pam_strdup(f.store->secrets[at]) : pam_strdup("");
@@ -380,6 +379,7 @@ static void requests_are_validated(void) {
     fixture_free(&f);
 }
 
+#ifdef __linux__ /* dev_links is Linux only, as in Rust */
 /* ---- dev_links.rs ------------------------------------------------------------------------------------------- */
 
 static void updates_and_restores_only_the_requested_default_handler(void) {
@@ -405,6 +405,7 @@ static void quotes_exec_arguments_for_desktop_files(void) {
     CHECK_STR(quoted, "\"/a path/app\\\"\\$x\"");
     free(quoted);
 }
+#endif
 
 /* ---- updater.rs ------------------------------------------------------------------------------------------------ */
 
@@ -446,9 +447,11 @@ static void application_ids_are_reverse_dns(void) {
 
 static void development_paths_stay_inside_the_project(void) {
     pam_app_paths paths = pam_app_paths_for_development("/tmp/project");
-    CHECK(pam_starts_with(paths.data, "/tmp/project/"));
-    CHECK(pam_starts_with(paths.cache, "/tmp/project/"));
-    CHECK(pam_starts_with(paths.state, "/tmp/project/"));
+    char *prefix = pam_format("/tmp/project%c", PAM_PATH_SEPARATOR);
+    CHECK(pam_starts_with(paths.data, prefix));
+    CHECK(pam_starts_with(paths.cache, prefix));
+    CHECK(pam_starts_with(paths.state, prefix));
+    free(prefix);
     pam_app_paths_free(&paths);
 }
 
@@ -479,9 +482,11 @@ int main(void) {
     RUN(an_unreachable_keychain_fails_with_the_sdk_messages);
     RUN(a_failed_write_keeps_the_previous_value);
     RUN(requests_are_validated);
+#ifdef __linux__
     RUN(updates_and_restores_only_the_requested_default_handler);
     RUN(removes_a_temporary_default_without_creating_an_empty_section);
     RUN(quotes_exec_arguments_for_desktop_files);
+#endif
     RUN(compares_release_versions_without_build_metadata);
     RUN(apply_options_are_strict);
     RUN(application_ids_are_reverse_dns);

@@ -30,11 +30,19 @@
 static char *read_line(void) {
     char *line = NULL;
     size_t capacity = 0;
-    ssize_t length = getline(&line, &capacity, stdin);
-    if (length < 0) {
-        free(line);
+    (void)capacity;
+    pam_buf text = {0};
+    int c;
+    while ((c = getchar()) != EOF) {
+        pam_buf_push(&text, (uint8_t)c);
+        if (c == '\n') break;
+    }
+    if (text.length == 0 && c == EOF) {
+        pam_buf_free(&text);
         return NULL;
     }
+    size_t length = text.length;
+    line = pam_buf_take_string(&text);
     while (length && (line[length - 1] == '\n' || line[length - 1] == '\r')) line[--length] = 0;
     return line;
 }
@@ -766,7 +774,9 @@ static int command(const char *name, int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+#ifdef SIGPIPE
     signal(SIGPIPE, SIG_IGN); /* like the host, like every Rust program */
+#endif
     if (argc < 2) {
         fprintf(stderr, "usage: recorder <command> ...\n");
         return 64;

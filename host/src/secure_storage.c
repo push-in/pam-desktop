@@ -116,7 +116,7 @@ static pam_secret_result vault_get(vault *v, const char *key, size_t key_length,
 static int create_private_directory(const char *path) { return pam_mkdir_all(path, 0700); }
 
 static bool write_private(const char *path, const uint8_t *bytes, size_t length) {
-    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    int fd = pam_open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (fd < 0) return false;
     size_t written = 0;
     while (written < length) {
@@ -145,7 +145,7 @@ static pam_secret_result vault_set(vault *v, const char *key, size_t key_length,
         pam_buf_free(&entry);
         if (result == PAM_SECRET_OK) {
             char *path = vault_file(v, account);
-            unlink(path); /* a previous, larger value is of no use any more */
+            pam_remove_file(path); /* a previous, larger value is of no use any more */
             free(path);
         }
         free(account);
@@ -180,11 +180,11 @@ static pam_secret_result vault_set(vault *v, const char *key, size_t key_length,
         free(encoded);
         if (result == PAM_SECRET_OK) {
             char *path = vault_file(v, account);
-            if (rename(staged, path) != 0) result = PAM_SECRET_UNAVAILABLE;
+            if (pam_rename(staged, path) != 0) result = PAM_SECRET_UNAVAILABLE;
             free(path);
         }
     }
-    if (result != PAM_SECRET_OK) unlink(staged);
+    if (result != PAM_SECRET_OK) pam_remove_file(staged);
     memset(secret, 0, sizeof secret);
     free(staged);
     free(account);
@@ -197,7 +197,7 @@ static pam_secret_result vault_delete(vault *v, const char *key, size_t key_leng
     pam_secret_result result = v->store->remove(v->store, account);
     if (result == PAM_SECRET_OK) {
         char *path = vault_file(v, account);
-        unlink(path);
+        pam_remove_file(path);
         free(path);
     }
     free(account);

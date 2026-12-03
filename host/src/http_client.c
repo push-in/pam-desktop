@@ -8,26 +8,45 @@
  * Every status is a response; no automatic Accept or Accept-Encoding; the
  * caller's framing headers replaced by a fixed Content-Length; a
  * cancellation flag. */
+#ifndef _WIN32
 #define _GNU_SOURCE
+#endif
 #include "pam_http.h"
 
-#include <arpa/inet.h>
-#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <locale.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
-#include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "net.h"
+#ifdef _WIN32
+/* Windows: no system libcurl; curl_windows.c provides the slice in use
+ * over Winsock and SChannel. Socket errors are Winsock codes, shown as
+ * Rust shows them ("... (os error 10061)"). */
+#include "curl_windows.h"
+#define strncasecmp _strnicmp
+#define strcasecmp _stricmp
+#define SOCKET_ERROR_CODE() WSAGetLastError()
+#define CONNECT_PENDING(code) ((code) == WSAEWOULDBLOCK)
+#define CONNECT_TIMED_OUT WSAETIMEDOUT
+#define OS_ERROR(code) pam_os_error(PAM_WIN32_ERROR(code))
+#define poll WSAPoll
+#else
+#include <arpa/inet.h>
+#include <dlfcn.h>
+#include <locale.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <strings.h>
+#define SOCKET_ERROR_CODE() errno
+#define CONNECT_PENDING(code) ((code) == EINPROGRESS)
+#define CONNECT_TIMED_OUT ETIMEDOUT
+#define OS_ERROR(code) pam_os_error(code)
+#endif
 
 #include "stream.h"
 #include "uri.h"
@@ -155,6 +174,27 @@ static curl_api api;
 static bool api_ready;
 static pthread_once_t api_once = PTHREAD_ONCE_INIT;
 
+#ifdef _WIN32
+static void load_api(void) {
+    api.global_init = pam_curl_global_init;
+    api.easy_init = pam_curl_easy_init;
+    api.easy_setopt = pam_curl_easy_setopt;
+    api.easy_getinfo = pam_curl_easy_getinfo;
+    api.easy_pause = pam_curl_easy_pause;
+    api.easy_cleanup = pam_curl_easy_cleanup;
+    api.easy_strerror = pam_curl_easy_strerror;
+    api.slist_append = pam_curl_slist_append;
+    api.slist_free_all = pam_curl_slist_free_all;
+    api.multi_init = pam_curl_multi_init;
+    api.multi_add_handle = pam_curl_multi_add_handle;
+    api.multi_remove_handle = pam_curl_multi_remove_handle;
+    api.multi_perform = pam_curl_multi_perform;
+    api.multi_wait = pam_curl_multi_wait;
+    api.multi_info_read = (CURLMsg * (*)(CURLM *, int *)) pam_curl_multi_info_read;
+    api.multi_cleanup = pam_curl_multi_cleanup;
+    api_ready = api.global_init(3) == E_OK;
+}
+#else
 static void load_api(void) {
     static const char *const names[] = {
 #ifdef __APPLE__
@@ -195,6 +235,7 @@ static void load_api(void) {
     /* CURL_GLOBAL_ALL (SSL | WIN32) */
     api_ready = api.global_init(3) == E_OK;
 }
+#endif
 
 /* ---- requests ------------------------------------------------------------------------------- */
 
@@ -322,7 +363,7 @@ static void *lookup_run(void *data) {
     hints.ai_socktype = SOCK_STREAM;
     struct addrinfo *result = NULL;
     int status = getaddrinfo(l->host, NULL, &hints, &result);
-    int system_error = errno;
+    int system_error = SOCKET_ERROR_CODE();
     pthread_mutex_lock(&l->lock);
     l->status = status;
     l->system_error = system_error;
@@ -373,7 +414,7 @@ static size_t resolve_host(const char *host, unsigned port, uint64_t timeout_ms,
     l->references = 2;
     l->host = pam_strdup(host);
     pthread_t thread;
-    if (pthread_create(&thread, NULL, lookup_run, l) != 0) {
+    if (!pam_net_start() || pthread_create(&thread, NULL, lookup_run, l) != 0) {
         l->references = 1;
         lookup_release(l);
         fail(f, FAIL_IO, pam_os_error(EAGAIN));
@@ -402,9 +443,14 @@ static size_t resolve_host(const char *host, unsigned port, uint64_t timeout_ms,
     if (!done) {
         fail(f, FAIL_TIMEOUT, pam_strdup(reason));
     } else if (l->status != 0) {
+#ifdef _WIN32
+        /* std on Windows: the Winsock error getaddrinfo returned. */
+        fail(f, FAIL_IO, OS_ERROR(l->status));
+#else
         /* std's lookup error: the OS error for EAI_SYSTEM, else gai_strerror. */
         if (l->status == EAI_SYSTEM) fail(f, FAIL_IO, pam_os_error(l->system_error));
         else fail(f, FAIL_IO, pam_format("failed to lookup address information: %s", gai_strerror(l->status)));
+#endif
     } else {
         for (struct addrinfo *at = l->result; at && count < MAX_ADDRS; at = at->ai_next) {
             if (at->ai_family != AF_INET && at->ai_family != AF_INET6) continue;
@@ -421,61 +467,67 @@ static size_t resolve_host(const char *host, unsigned port, uint64_t timeout_ms,
     return count;
 }
 
-/* TcpStream::connect_timeout: the socket, or -1 with *error (an errno, or
- * ETIMEDOUT for the time running out). */
-static int connect_within(const peer_address *to, uint64_t timeout_ms, int *error) {
-    int fd = socket(to->storage.ss_family, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-    if (fd < 0) {
-        *error = errno;
-        return -1;
+/* TcpStream::connect_timeout: the socket, or PAM_NO_SOCKET with *error (an
+ * OS error code, or CONNECT_TIMED_OUT for the time running out). */
+static pam_socket connect_within(const peer_address *to, uint64_t timeout_ms, int *error) {
+    pam_socket fd = pam_net_socket(to->storage.ss_family);
+    if (fd == PAM_NO_SOCKET) {
+        *error = SOCKET_ERROR_CODE();
+        return PAM_NO_SOCKET;
     }
     if (connect(fd, (const struct sockaddr *)&to->storage, to->length) == 0) return fd;
-    if (errno != EINPROGRESS) {
-        *error = errno;
-        close(fd);
-        return -1;
+    int code = SOCKET_ERROR_CODE();
+    if (!CONNECT_PENDING(code)) {
+        *error = code;
+        pam_net_close(fd);
+        return PAM_NO_SOCKET;
     }
     uint64_t start = pam_monotonic_ms();
     for (;;) {
         uint64_t elapsed = pam_monotonic_ms() - start;
         if (elapsed >= timeout_ms) {
-            close(fd);
-            *error = ETIMEDOUT;
-            return -1;
+            pam_net_close(fd);
+            *error = CONNECT_TIMED_OUT;
+            return PAM_NO_SOCKET;
         }
         struct pollfd poller = {fd, POLLOUT, 0};
         int ready = poll(&poller, 1, (int)(timeout_ms - elapsed < 1 ? 1 : timeout_ms - elapsed));
-        if (ready < 0 && errno == EINTR) continue;
+        if (ready < 0 && SOCKET_ERROR_CODE() == EINTR) continue;
         if (ready < 0) {
-            *error = errno;
-            close(fd);
-            return -1;
+            *error = SOCKET_ERROR_CODE();
+            pam_net_close(fd);
+            return PAM_NO_SOCKET;
         }
         if (ready == 0) continue;
         int pending = 0;
         socklen_t size = sizeof pending;
-        getsockopt(fd, SOL_SOCKET, SO_ERROR, &pending, &size);
+        getsockopt(fd, SOL_SOCKET, SO_ERROR, (char *)&pending, &size);
         if (pending) {
             *error = pending;
-            close(fd);
-            return -1;
+            pam_net_close(fd);
+            return PAM_NO_SOCKET;
         }
         if (poller.revents & (POLLHUP | POLLERR)) {
             *error = -1; /* "no error set after POLLHUP" */
-            close(fd);
-            return -1;
+            pam_net_close(fd);
+            return PAM_NO_SOCKET;
         }
         return fd;
     }
 }
 
 static bool address_specific(int error) {
+#ifdef _WIN32
+    return error == WSAECONNREFUSED || error == WSAEHOSTUNREACH || error == WSAENETUNREACH || error == WSAEADDRNOTAVAIL;
+#else
     return error == ECONNREFUSED || error == EHOSTUNREACH || error == ENETUNREACH || error == EADDRNOTAVAIL;
+#endif
 }
 
 /* try_connect: each address in turn, the first getting half the time, the
  * next a quarter, ..., none less than 10 ms. */
-static int connect_any(const peer_address *addresses, size_t count, uint64_t after_ms, const char *reason, failure *f) {
+static pam_socket connect_any(const peer_address *addresses, size_t count, uint64_t after_ms, const char *reason,
+                              failure *f) {
     double half_power = 1.0;
     for (size_t index = 0; index < count; index++) half_power *= 0.5;
     double total_weight = 2.0 * (1.0 - half_power);
@@ -486,39 +538,42 @@ static int connect_any(const peer_address *addresses, size_t count, uint64_t aft
         uint64_t per = (uint64_t)((double)after_ms / 1000.0 * weight / total_weight * 1000.0);
         if (per < 10) per = 10;
         int error = 0;
-        int fd = connect_within(&addresses[index], per, &error);
-        if (fd >= 0) {
+        pam_socket fd = connect_within(&addresses[index], per, &error);
+        if (fd != PAM_NO_SOCKET) {
             free(last.text);
             int on = 1;
-            setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
+            setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (const char *)&on, sizeof on);
             return fd;
         }
-        if (error == ETIMEDOUT) {
+        if (error == CONNECT_TIMED_OUT) {
             if (pam_monotonic_ms() - start > after_ms) {
                 free(last.text);
                 fail(f, FAIL_TIMEOUT, pam_strdup(reason));
-                return -1;
+                return PAM_NO_SOCKET;
             }
             free(last.text);
             last = (failure){FAIL_TIMEOUT, pam_strdup("connect")};
         } else if (error > 0 && address_specific(error)) {
             free(last.text);
-            last = (failure){FAIL_IO, pam_os_error(error)};
+            last = (failure){FAIL_IO, OS_ERROR(error)};
         } else {
             free(last.text);
-            fail(f, FAIL_IO, error > 0 ? pam_os_error(error) : pam_strdup("no error set after POLLHUP"));
-            return -1;
+            fail(f, FAIL_IO, error > 0 ? OS_ERROR(error) : pam_strdup("no error set after POLLHUP"));
+            return PAM_NO_SOCKET;
         }
         weight /= 2.0;
     }
     if (last.kind != FAIL_NONE) fail(f, last.kind, last.text);
     else fail(f, FAIL_IO, pam_strdup("Connection refused"));
-    return -1;
+    return PAM_NO_SOCKET;
 }
 
 /* A proxy from the environment, as ureq's Proxy::try_from_env looks: then
  * libcurl connects (through it) instead. */
 static bool proxy_in_environment(void) {
+#ifdef _WIN32
+    return false; /* curl_windows.c speaks to no proxy: the client always connects itself */
+#endif
     static const char *const names[] = {"ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY",
                                         "http_proxy"};
     for (size_t index = 0; index < sizeof names / sizeof *names; index++) {
@@ -540,7 +595,7 @@ typedef struct exchange {
     pam_http_progress progress;
     void *progress_context;
     const atomic_bool *cancel;
-    int socket; /* connected here; -1 when libcurl connects */
+    pam_socket socket; /* connected here; PAM_NO_SOCKET when libcurl connects */
     /* the upload (first hop only) */
     bool with_body;
     int fd;
@@ -716,13 +771,29 @@ static int on_progress(void *data, int64_t down_total, int64_t down_now, int64_t
 
 /* The errno whose text a libcurl message carries ("Recv failure:
  * Connection reset by peer"), 0 when none. */
+#ifdef _WIN32
+/* Windows: the socket error the transfer stopped on, as Rust shows it. */
+static char *os_error_of(exchange *x, const char *detail) {
+    (void)detail;
+    long error = 0;
+    api.easy_getinfo(x->easy, INFO_OS_ERRNO, &error);
+    return error ? pam_os_error((int)error) : NULL;
+}
+#else
 static int errno_in(const char *detail) {
     static locale_t c_locale;
+#ifndef __APPLE__
     if (!c_locale) c_locale = newlocale(LC_ALL_MASK, "C", (locale_t)0);
+#endif
     int found = 0;
     size_t longest = 0;
     for (int code = 1; code < 200; code++) {
+#ifdef __APPLE__
+        const char *name = strerror(code); /* never localized there */
+        (void)c_locale;
+#else
         const char *name = c_locale ? strerror_l(code, c_locale) : strerror(code);
+#endif
         if (!name || !strncmp(name, "Unknown error", 13)) continue;
         size_t length = strlen(name);
         if (length > longest && strstr(detail, name)) {
@@ -732,6 +803,13 @@ static int errno_in(const char *detail) {
     }
     return found;
 }
+
+static char *os_error_of(exchange *x, const char *detail) {
+    (void)x;
+    int error = errno_in(detail);
+    return error ? pam_os_error(error) : NULL;
+}
+#endif
 
 /* A TLS failure in rustls' words (ureq's Error::Rustls), NULL when `code`
  * is no TLS failure. */
@@ -765,9 +843,17 @@ static bool tls_failure(exchange *x, CURLcode code, failure *f) {
         fail(f, FAIL_IO, pam_strdup("invalid peer certificate: UnknownIssuer"));
         return true;
     }
-    int error = errno_in(detail);
-    if (error) {
-        fail(f, FAIL_IO, pam_os_error(error));
+#ifdef _WIN32
+    /* X509_V_ERR_HOSTNAME_MISMATCH, _CERT_HAS_EXPIRED as SChannel reports them */
+    if (code == E_PEER_FAILED_VERIFICATION && (verdict == 62 || verdict == 10)) {
+        fail(f, FAIL_IO, pam_strdup(verdict == 62 ? "invalid peer certificate: NotValidForName"
+                                                  : "invalid peer certificate: Expired"));
+        return true;
+    }
+#endif
+    char *os = os_error_of(x, detail);
+    if (os) {
+        fail(f, FAIL_IO, os);
         return true;
     }
     return false;
@@ -801,8 +887,8 @@ static void transfer_failure(exchange *x, CURLcode code) {
                                  : "protocol: chunk expected crlf as next character"));
             return;
         }
-        int error = errno_in(detail);
-        fail(f, FAIL_IO, error ? pam_os_error(error) : pam_strdup("Peer disconnected"));
+        char *os = os_error_of(x, detail);
+        fail(f, FAIL_IO, os ? os : pam_strdup("Peer disconnected"));
         return;
     }
     case E_WEIRD_SERVER_REPLY:
@@ -927,7 +1013,7 @@ static void exchange_free(exchange *x) {
     if (x->easy) api.easy_cleanup(x->easy);
     if (x->headers) api.slist_free_all(x->headers);
     if (x->resolve) api.slist_free_all(x->resolve);
-    if (x->socket >= 0) close(x->socket);
+    pam_net_close(x->socket);
     if (x->owns_fd && x->fd >= 0) close(x->fd);
     free(x->upload_error);
     free(x->failure.text);
@@ -1041,7 +1127,7 @@ static exchange *hop(call *c, const pam_uri *uri, failure *f) {
     char *host = pam_uri_host(uri);
     int port = pam_uri_port(uri);
     if (port < 0) port = https ? 443 : 80;
-    int socket = -1;
+    pam_socket socket = PAM_NO_SOCKET;
     struct curl_slist *resolve = NULL;
     uint64_t now = pam_monotonic_ms();
     /* next_timeout(Resolve / Connect): the step's own limit, or the call's
@@ -1070,7 +1156,7 @@ static exchange *hop(call *c, const pam_uri *uri, failure *f) {
             step_reason = "global";
         }
         socket = connect_any(addresses, count, step ? step : 1000, step_reason, f);
-        if (socket < 0) {
+        if (socket == PAM_NO_SOCKET) {
             free(host);
             return NULL;
         }
@@ -1091,7 +1177,7 @@ static exchange *hop(call *c, const pam_uri *uri, failure *f) {
     }
     if (!standard_method(c->method)) {
         fail(f, FAIL_OTHER, pam_format("protocol: %s not valid for HTTP version HTTP/1.1", c->method));
-        if (socket >= 0) close(socket);
+        pam_net_close(socket);
         if (resolve) api.slist_free_all(resolve);
         free(host);
         return NULL;
@@ -1118,7 +1204,7 @@ static exchange *hop(call *c, const pam_uri *uri, failure *f) {
         x->handshake_limit = request->read_timeout_ms;
         x->handshake_reason = "per read";
     }
-    x->phase = https && socket >= 0 ? PHASE_HANDSHAKE : PHASE_SEND;
+    x->phase = https && socket != PAM_NO_SOCKET ? PHASE_HANDSHAKE : PHASE_SEND;
     x->easy = api.easy_init();
     x->multi = api.multi_init();
     if (!x->easy || !x->multi) {
@@ -1137,7 +1223,7 @@ static exchange *hop(call *c, const pam_uri *uri, failure *f) {
     api.easy_setopt(easy, OPT_HTTP_VERSION, HTTP_VERSION_1_1);
     api.easy_setopt(easy, OPT_PROTOCOLS, PROTO_HTTP_HTTPS);
     api.easy_setopt(easy, OPT_USERAGENT, USER_AGENT);
-    if (socket >= 0) {
+    if (socket != PAM_NO_SOCKET) {
         api.easy_setopt(easy, OPT_PROXY, "");
         if (resolve) api.easy_setopt(easy, OPT_RESOLVE, resolve);
         api.easy_setopt(easy, OPT_OPENSOCKETFUNCTION, stream_open_socket);
@@ -1224,7 +1310,7 @@ static int curl_send(pam_http_client *self, const pam_http_request *request, pam
               request->body_kind != PAM_HTTP_BODY_NONE, false, false, -1, 0};
     if (request->total_timeout_ms) c.global_deadline = pam_monotonic_ms() + request->total_timeout_ms;
     if (request->body_kind == PAM_HTTP_BODY_FILE) {
-        c.fd = open(request->path, O_RDONLY | O_CLOEXEC);
+        c.fd = pam_open(request->path, O_RDONLY | O_CLOEXEC, 0);
         if (c.fd < 0) {
             *error = pam_os_error(errno);
             pam_uri_free(&uri);
@@ -1357,13 +1443,8 @@ pam_http_client *pam_http_client_new(void) {
     return client;
 }
 
-/* ---- raw streams (WebSocket) ------------------------------------------------------------------ */
+/* ---- raw streams (WebSocket; stream_windows.c on Windows) ------------------------------------------ */
 
-struct pam_stream {
-    CURL *easy; /* NULL: plain */
-    struct curl_slist *resolve;
-    int fd;
-};
 
 static int stream_open_socket(void *data, int purpose, void *address) {
     (void)purpose, (void)address;
@@ -1380,6 +1461,13 @@ static int stream_socket_options(void *data, int socket, int purpose) {
     (void)data, (void)socket, (void)purpose;
     return 2; /* CURL_SOCKOPT_ALREADY_CONNECTED */
 }
+
+#ifndef _WIN32
+struct pam_stream {
+    CURL *easy; /* NULL: plain */
+    struct curl_slist *resolve;
+    int fd;
+};
 
 pam_stream *pam_stream_plain(int socket) {
     pam_stream *stream = pam_xcalloc(1, sizeof *stream);
@@ -1438,7 +1526,11 @@ pam_stream *pam_stream_tls(int socket, const char *host, unsigned port, uint64_t
 
 long pam_stream_send(pam_stream *stream, const void *bytes, size_t length) {
     if (!stream->easy) {
+#ifdef __APPLE__
+        ssize_t count = send(stream->fd, bytes, length, 0); /* SO_NOSIGPIPE is set */
+#else
         ssize_t count = send(stream->fd, bytes, length, MSG_NOSIGNAL);
+#endif
         if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return PAM_STREAM_AGAIN;
         return count < 0 ? -1 : (long)count;
     }
@@ -1469,3 +1561,4 @@ void pam_stream_close(pam_stream *stream) {
     close(stream->fd);
     free(stream);
 }
+#endif
