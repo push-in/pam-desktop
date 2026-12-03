@@ -110,3 +110,21 @@ On a real Windows 10/11 x64 machine, copy `host/build-windows/` and run from `cm
 Building on Windows itself: MSYS2 *UCRT64* shell, `pacman -S --needed mingw-w64-ucrt-x86_64-gcc make`, then `make windows WINDOWS_CC=gcc WINDOWS_AR=ar`.
 
 The `pam-desktop.exe` executable, with the core and the Win32 backend, is linked by `make windows` at the repository root (release flags: `-O3`, LTO, stripped).
+
+## macOS
+
+Written for macOS (x86_64 and arm64), not yet compiled or run there:
+
+- `keychain_macos.c`: the generic passwords `keyring` 3.6.3 (apple-native) writes in the user domain's default keychain, service = application id, account, UTF-8 data, so the Rust host's entries are read and the other way round (`-framework Security -framework CoreFoundation`, added by the Makefile on Darwin);
+- `updater.c`: `ditto` to extract, `codesign` to check the bundle, `/bin/ps -p` to wait for the parent; `process.c` with `posix_spawn` (and `posix_spawn_file_actions_addchdir_np`); sockets with `SO_NOSIGPIPE`; condition variables on `CLOCK_REALTIME` (macOS has no `pthread_condattr_setclock`); libcurl from the system (`dlopen`).
+- `host_test` has an opt-in Keychain interop check (`PAM_TEST_KEYCHAIN=1`) against the `security` CLI; run it with a throwaway default keychain.
+
+To verify (on the shared macOS VM, headless, through the VM lock, or any Mac with the Command Line Tools):
+
+```sh
+make -j4 test && make -j4 asan
+k=$HOME/s7-test.keychain-db; old=$(security default-keychain -d user | tr -d ' "')
+security create-keychain -p s7test "$k" && security unlock-keychain -p s7test "$k" && security default-keychain -d user -s "$k"
+PAM_TEST_KEYCHAIN=1 ./build/host_test
+security default-keychain -d user -s "$old"; security delete-keychain "$k"
+```
