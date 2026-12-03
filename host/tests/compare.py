@@ -672,7 +672,7 @@ def apply_option_cases():
 
 def authorize_cases():
     fixture = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                           "../../crates/pam-desktop-host/tests/fixtures/pam-v2.2.9-linux-x86_64.update.json")
+                           "fixtures/pam-v2.2.9-linux-x86_64.update.json")
     with open(fixture, "rb") as handle:
         genuine = handle.read()
     issued = 1793159360

@@ -230,12 +230,4 @@ $throws(static fn () => LauncherIcon::write((static function () use ($pe, $signe
     return "{$pe}/signed.exe";
 })(), $resources), "cannot write the application icon into {$pe}/signed.exe: it is already signed");
 
-// ---- the build scripts are the host's ---------------------------------------------------------
-$crate = dirname(__DIR__, 3).'/crates/pam-desktop-host/src';
-foreach (['extension_usage', 'prebuild_components'] as $script) {
-    if (is_file("{$crate}/{$script}.php")) {
-        $assert(file_get_contents("{$crate}/{$script}.php") === file_get_contents(dirname(__DIR__)."/resources/build/{$script}.php"), "resources/build/{$script}.php matches the host's copy");
-    }
-}
-
 $toolingRemove($toolingDirectory);

@@ -1269,31 +1269,34 @@ $assert(
 );
 
 $repositoryRoot = dirname(__DIR__, 3);
-$rustProtocol = file_get_contents(
-    $repositoryRoot.'/crates/pam-desktop-wire/src/lib.rs',
-);
-if ($rustProtocol === false) {
+// The native side of the protocol is C: the property keys of the core
+// (core/include/pd_keys.h, PD_KEY_*) and the capabilities and ABI version of
+// the shared engine (engine/src/protocol.c, engine/include/pam_native_protocol.h).
+$nativeKeys = file_get_contents($repositoryRoot.'/core/include/pd_keys.h');
+$nativeProtocol = file_get_contents($repositoryRoot.'/engine/src/protocol.c');
+$nativeHeader = file_get_contents($repositoryRoot.'/engine/include/pam_native_protocol.h');
+if ($nativeKeys === false || $nativeProtocol === false || $nativeHeader === false) {
     throw new RuntimeException('Cross-language protocol sources must be readable.');
 }
 if (
     preg_match(
-        '/pub enum PropKey \\{(?<body>.*?)\\n\\}/s',
-        $rustProtocol,
-        $rustBlock,
+        '/enum pd_prop_key \{(?<body>.*?)\n\};/s',
+        $nativeKeys,
+        $nativeBlock,
     ) !== 1
 ) {
     throw new RuntimeException('Cross-language protocol enums must be discoverable.');
 }
 preg_match_all(
-    '/^\\s*([A-Za-z][A-Za-z0-9_]*)\\s*=\\s*(\\d+),/m',
-    $rustBlock['body'],
-    $rustValues,
+    '/^\s*PD_KEY_([A-Z0-9_]+)\s*=\s*(\d+),/m',
+    $nativeBlock['body'],
+    $nativeValues,
 );
 $phpPropertyValues = array_map(
     static fn (PropKey $key): int => $key->value,
     PropKey::cases(),
 );
-$rustPropertyValues = array_map('intval', $rustValues[2]);
+$nativePropertyValues = array_map('intval', $nativeValues[2]);
 $normalizeProtocolName = static function (string $name): string {
     $normalized = preg_replace(
         ['/([a-z0-9])([A-Z])/', '/([A-Z])([A-Z][a-z])/'],
@@ -1310,20 +1313,20 @@ $phpPropertyNames = array_map(
     static fn (PropKey $key): string => $normalizeProtocolName($key->name),
     PropKey::cases(),
 );
-$rustPropertyNames = array_map($normalizeProtocolName, $rustValues[1]);
+$nativePropertyNames = $nativeValues[1];
 $assert(
-    $rustPropertyValues === $phpPropertyValues
-        && $rustPropertyNames === $phpPropertyNames,
-    'PHP and Rust property protocol enums must remain byte-for-byte aligned.',
+    $nativePropertyValues === $phpPropertyValues
+        && $nativePropertyNames === $phpPropertyNames,
+    'PHP and C property protocol enums must remain byte-for-byte aligned.',
 );
 foreach (\Pam\Desktop\Protocol::CAPABILITIES as $capability) {
     $assert(
-        str_contains($rustProtocol, '"'.$capability.'"'),
-        "Runtime capability {$capability} must remain aligned across PHP and Rust.",
+        str_contains($nativeProtocol, '"'.$capability.'"'),
+        "Runtime capability {$capability} must remain aligned across PHP and C.",
     );
 }
 $assert(
-    str_contains($rustProtocol, 'pub const ABI_VERSION: u16 = 1;'),
+    str_contains($nativeHeader, '#define PAM_ABI_VERSION 1'),
     'ABI version 1 must remain aligned across every runtime host.',
 );
 
