@@ -1289,6 +1289,13 @@ static int curl_send(pam_http_client *self, const pam_http_request *request, pam
         *error = pam_strdup(CANCELLED);
         return -1;
     }
+    /* libcurl (and its TLS stack, ~6 MB resident) loads with the first
+     * request, not at startup: most runs never make one. */
+    pthread_once(&api_once, load_api);
+    if (!api_ready) {
+        *error = pam_strdup("HTTP is unavailable: libcurl could not be loaded");
+        return -1;
+    }
     if (!valid_token(request->method)) {
         *error = pam_strdup("Unsupported HTTP method");
         return -1;
@@ -1435,8 +1442,6 @@ static int curl_send(pam_http_client *self, const pam_http_request *request, pam
 static void curl_destroy(pam_http_client *self) { free(self); }
 
 pam_http_client *pam_http_client_new(void) {
-    pthread_once(&api_once, load_api);
-    if (!api_ready) return NULL;
     pam_http_client *client = pam_xcalloc(1, sizeof *client);
     client->send = curl_send;
     client->destroy = curl_destroy;

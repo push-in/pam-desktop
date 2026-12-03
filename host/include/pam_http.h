@@ -91,7 +91,9 @@ struct pam_http_client {
 };
 
 /* The system's HTTP stack: libcurl loaded at run time on Linux and macOS
- * (WinHTTP on Windows is still to be written). NULL when unavailable. */
+ * (curl_windows.c over SChannel on Windows). libcurl loads with the first
+ * request; when it cannot, that request fails with "HTTP is unavailable:
+ * libcurl could not be loaded". Never NULL. */
 pam_http_client *pam_http_client_new(void);
 
 #ifdef __cplusplus
