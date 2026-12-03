@@ -22,6 +22,8 @@
 
 #include "pd_context.h"
 #include "pd_controller.h"
+#include "pd_drag_drop.h"
+#include "pd_windows.h"
 #include "pd_printing.h"
 #include "pd_scrolling.h"
 #include "pd_terminals.h"
@@ -53,28 +55,6 @@ void pd_controls_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *ch
 void pd_controls_after_commit(pd_controller *self, pd_ctx *ctx);
 void pd_controls_toggle(pd_controller *self, pd_ctx *ctx, uint64_t id);
 void pd_controls_on_sample(pd_controller *self, pd_ctx *ctx, uint64_t id, float value, bool finished);
-
-PD_CONTROLLER(drag_drop);
-void pd_drag_drop_reset(pd_controller *self);
-bool pd_drag_drop_on_pointer(pd_controller *self, pd_ctx *ctx, const pam_desktop_pointer_event *pointer);
-bool pd_drag_drop_window(const pd_controller *self, pam_desktop_window_id *window);
-void pd_drag_drop_scroll_tick(pd_controller *self, pd_ctx *ctx, pd_scrolling *scrolling);
-void pd_drag_drop_scrolled(pd_controller *self, pd_ctx *ctx);
-void pd_drag_drop_on_text_dropped(pd_controller *self, pd_ctx *ctx, pam_desktop_window_id window,
-                                  pam_desktop_point position, pam_desktop_str text);
-void pd_drag_drop_on_motion(pd_controller *self, pd_ctx *ctx, pam_desktop_window_id window, bool has_position,
-                            pam_desktop_point position);
-void pd_drag_drop_on_drag_finished(pd_controller *self, pd_ctx *ctx, uint64_t source);
-void pd_drag_drop_cancel(pd_controller *self, pd_ctx *ctx);
-
-PD_CONTROLLER(windows);
-void pd_windows_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
-void pd_windows_after_commit(pd_controller *self, pd_ctx *ctx);
-bool pd_windows_has_resized(const pd_controller *self);
-pd_surface_size *pd_windows_take_resized(pd_controller *self, size_t *count);
-bool pd_windows_root_of(const pd_controller *self, pam_desktop_window_id window, uint64_t *root);
-void pd_windows_on_resized(pd_controller *self, pam_desktop_window_id window, pam_desktop_size size);
-void pd_windows_on_close_requested(pd_controller *self, pd_ctx *ctx, pam_desktop_window_id window);
 
 /* ---- shell: ported by stage 5b, see pd_shell.h ---------------------------------------- */
 
