@@ -7,7 +7,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "../include/backend_assumed.h"
+/* The core helpers backends call on core values (docs/backend-abi.md):
+   gradients, styles, backdrop, inline boxes and spacers, web view
+   navigation, i18n, and system.rs locale_tag. */
+#include "pam_desktop_backend.h"
+#include "pd_backend_helpers.h"
+#include "pd_core_modules.h"
+#include "pd_i18n.h"
 #include "../include/pam_desktop_gtk.h"
 
 /* ---- Rust numeric casts (`as`: saturating, NaN to 0) -------------------- */

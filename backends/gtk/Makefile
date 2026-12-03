@@ -9,12 +9,14 @@
 BUILD ?= build
 # The C pam_desktop_pixels of stage 2 (pixels/ at the repository root).
 PIXELS ?= ../../pixels
-# The C core helpers the backend calls (read-only, built here): stage 5f's
-# pd_backend_helpers.h and stage 5h's i18n (see include/backend_assumed.h).
-CORE5F ?= ../../../pam-desktop-s5f-media/core
-CORE5H ?= ../../../pam-desktop-s5h-modules/core
+# The integrated C core (core/ at the repository root): the helpers the
+# backend calls on core values (pd_backend_helpers.h, pd_i18n.h,
+# pd_core_modules.h) and the runtime services. Built here into
+# $(BUILD)/core/libpam_desktop_core.a with this build's flags.
+CORE_DIR ?= ../../core
+VTERM = $(CORE_DIR)/vendor/libvterm
 # The shared C engine (pam-native `engine/`, desktop profile of stage 1):
-# font_family.rs, and pam_native_protocol.h, which the stage 5f headers
+# font_family.rs, and pam_native_protocol.h, which the core headers
 # include. Built read-only into $(BUILD)/engine.
 ENGINE_DIR ?= ../../../pam-native-engine-desktop/engine
 ENGINE_INCLUDE ?= $(ENGINE_DIR)/include
@@ -24,28 +26,30 @@ CC ?= cc
 CFLAGS ?= -O2 -g
 CFLAGS += -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Wno-missing-field-initializers \
           -Wno-unused-parameter -Werror=implicit-function-declaration -ffp-contract=off -fno-fast-math -fPIC \
-          -Iinclude -I$(PIXELS)/include -I$(CORE5F)/include -I$(CORE5H)/include -I$(ENGINE_INCLUDE) \
+          -Iinclude -I$(PIXELS)/include -I$(CORE_DIR)/include -I../../include -I$(ENGINE_INCLUDE) \
           $(shell pkg-config --cflags $(PACKAGES))
-LDLIBS += $(shell pkg-config --libs $(PACKAGES)) -ldl -lm
-CORE_CFLAGS = -std=c11 -D_GNU_SOURCE -O1 -g -ffp-contract=off -fno-fast-math -fPIC -Iinclude \
-              -I$(PIXELS)/include -I$(ENGINE_INCLUDE)
+LDLIBS += $(shell pkg-config --libs $(PACKAGES)) -ldl -lm -lpthread
+CORE_CFLAGS = -std=c11 -D_GNU_SOURCE -O2 -g -ffp-contract=off -fno-fast-math -fPIC -Wno-unused-parameter \
+              -I$(CORE_DIR)/include -I$(CORE_DIR)/src -I../../include -I$(PIXELS)/include -I$(ENGINE_INCLUDE) \
+              -I$(VTERM)/include
+VTERM_CFLAGS = -std=c99 -D_GNU_SOURCE -O2 -g -fPIC -Wno-unused-parameter -I$(VTERM)/include -I$(VTERM)/src
 ENGINE_SANITIZE =
 ifeq ($(SAN),1)
 ENGINE_SANITIZE = -fsanitize=address,undefined -fno-omit-frame-pointer
-CORE_CFLAGS += -fsanitize=address,undefined -fno-omit-frame-pointer
+CORE_CFLAGS += -O1 -fsanitize=address,undefined -fno-omit-frame-pointer
+VTERM_CFLAGS += -O1 -fsanitize=address,undefined -fno-omit-frame-pointer
 CFLAGS += -O1 -fsanitize=address,undefined -fno-omit-frame-pointer
 LDFLAGS += -fsanitize=address,undefined
 endif
 
 SOURCES = $(wildcard src/*.c)
-SHIM = shim/core_shim.c shim/core_link_stubs.c
 TEST_SOURCES = $(wildcard tests/*.c)
 OBJECTS = $(SOURCES:%.c=$(BUILD)/%.o)
-SHIM_OBJECTS = $(SHIM:%.c=$(BUILD)/%.o)
 TEST_OBJECTS = $(TEST_SOURCES:%.c=$(BUILD)/%.o)
-CORE5F_OBJECTS = $(patsubst $(CORE5F)/src/%.c,$(BUILD)/core5f/%.o,$(wildcard $(CORE5F)/src/*.c))
-# Only the objects a link needs are taken from the archive.
-CORE = $(BUILD)/core5h/i18n.o $(BUILD)/libpam_desktop_core5f.a $(ENGINE_LIB)
+CORE_OBJECTS = $(patsubst $(CORE_DIR)/src/%.c,$(BUILD)/core/%.o,$(wildcard $(CORE_DIR)/src/*.c)) \
+               $(patsubst $(VTERM)/src/%.c,$(BUILD)/core/vterm/%.o,$(wildcard $(VTERM)/src/*.c))
+# Only the objects a link needs are taken from the archives.
+CORE = $(BUILD)/core/libpam_desktop_core.a $(ENGINE_LIB)
 REPLAY_SOURCES = $(wildcard replay/*.c)
 REPLAY_OBJECTS = $(REPLAY_SOURCES:%.c=$(BUILD)/%.o)
 
@@ -55,15 +59,16 @@ $(BUILD)/%.o: %.c $(wildcard src/*.h include/*.h tests/*.h replay/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/core5f/%.o: $(CORE5F)/src/%.c $(wildcard $(CORE5F)/include/*.h $(CORE5F)/src/*.h)
+$(BUILD)/core/%.o: $(CORE_DIR)/src/%.c $(wildcard $(CORE_DIR)/include/*.h $(CORE_DIR)/src/*.h $(CORE_DIR)/src/*.inc)
 	@mkdir -p $(dir $@)
-	$(CC) $(CORE_CFLAGS) -I$(CORE5F)/include -I$(CORE5F)/src -c $< -o $@
+	$(CC) $(CORE_CFLAGS) -c $< -o $@
 
-$(BUILD)/core5h/i18n.o: $(CORE5H)/src/i18n.c $(wildcard $(CORE5H)/include/*.h)
+$(BUILD)/core/vterm/%.o: $(VTERM)/src/%.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CORE_CFLAGS) -I$(CORE5H)/include -c $< -o $@
+	$(CC) $(VTERM_CFLAGS) -c $< -o $@
 
-$(BUILD)/libpam_desktop_core5f.a: $(CORE5F_OBJECTS)
+$(BUILD)/core/libpam_desktop_core.a: $(CORE_OBJECTS)
+	rm -f $@
 	ar rcs $@ $^
 
 $(ENGINE_LIB): $(wildcard $(ENGINE_DIR)/src/*.c $(ENGINE_DIR)/src/*.h $(ENGINE_DIR)/include/*.h)
@@ -77,11 +82,11 @@ $(BUILD)/pixels.o: $(PIXELS)/src/pixels.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/pam-desktop-gtk-tests: $(TEST_OBJECTS) $(OBJECTS) $(SHIM_OBJECTS) $(CORE) $(BUILD)/pixels.o
+$(BUILD)/pam-desktop-gtk-tests: $(TEST_OBJECTS) $(OBJECTS) $(CORE) $(BUILD)/pixels.o
 	$(CC) $(LDFLAGS) $^ -o $@ $(LDLIBS)
 
 # The C side of the trace parity proof (docs/trace-format.md).
-$(BUILD)/pam-desktop-gtk-replay: $(REPLAY_OBJECTS) $(OBJECTS) $(SHIM_OBJECTS) $(CORE) $(BUILD)/pixels.o
+$(BUILD)/pam-desktop-gtk-replay: $(REPLAY_OBJECTS) $(OBJECTS) $(CORE) $(BUILD)/pixels.o
 	$(CC) $(LDFLAGS) $^ -o $@ $(LDLIBS)
 
 replay: $(BUILD)/pam-desktop-gtk-replay
