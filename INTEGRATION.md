@@ -27,6 +27,11 @@ Compile flags that matter for parity: `-std=c11 -ffp-contract=off
 (for `pam_desktop_backend.h`), `ENGINE_DIR/include`, `PIXELS_DIR/include`,
 `core/vendor/libvterm/include`.
 
+Release build (what the Rust-vs-C numbers were measured with; Rust ships
+with `opt-level=3`, fat LTO): `make CFLAGS="-O3 -flto=4" OPT="-O3 -flto=4"
+LDFLAGS="-flto=4 -O3" AR=gcc-ar`. The 56-trace corpus is byte-identical at
+`-O2` and at `-O3 -flto`; never add `-ffast-math` or allow FP contraction.
+
 Windows (mingw-w64): `make CC=x86_64-w64-mingw32-gcc AR=x86_64-w64-mingw32-ar
 EXE=.exe LDFLAGS=-static`; `src/platform_win32.c` replaces
 `platform_posix.c` by `#ifdef`, nothing to select by hand.
