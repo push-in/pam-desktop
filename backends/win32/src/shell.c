@@ -424,6 +424,27 @@ static bool main_window(w32_app *app, HWND *hwnd, bool *decorated)
     return found;
 }
 
+/* Attaching or removing the menu bar of a normal window keeps its client
+   area: the bar is added to the frame, as the window's size is its content's.
+   (Rust let the bar take the content's top rows; with the remembered size,
+   the content then shrank by one bar on every launch.) */
+static void keep_client_size(HWND hwnd, bool had_menu, const RECT *before)
+{
+    bool has_menu = GetMenu(hwnd) != NULL;
+    if (had_menu == has_menu || IsZoomed(hwnd) || IsIconic(hwnd) || before->right <= 0 || before->bottom <= 0)
+        return;
+    RECT after = {0};
+    GetClientRect(hwnd, &after);
+    if (after.right == before->right && after.bottom == before->bottom)
+        return;
+    RECT frame = {0, 0, before->right, before->bottom};
+    DWORD style = (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE), ex_style = (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (!AdjustWindowRectExForDpi(&frame, style, has_menu, ex_style, GetDpiForWindow(hwnd)))
+        return;
+    SetWindowPos(hwnd, NULL, 0, 0, frame.right - frame.left, frame.bottom - frame.top,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 /* Backend::set_menu_bar. Runs outside any state borrow. */
 void shell_set_menu_bar(w32_app *app, pam_desktop_menu menu)
 {
@@ -457,8 +478,12 @@ void shell_set_menu_bar(w32_app *app, pam_desktop_menu menu)
     if (main_window(app, &hwnd, &decorated) && decorated) {
         /* A window that draws its own frame has no place for a menu bar;
            its accelerators still work. */
+        RECT before = {0};
+        bool had_menu = GetMenu(hwnd) != NULL;
+        GetClientRect(hwnd, &before);
         SetMenu(hwnd, attach);
         DrawMenuBar(hwnd);
+        keep_client_size(hwnd, had_menu, &before);
     }
     menu_bar *drops[2] = {previous, built};
     for (int i = 0; i < 2; i++) {
