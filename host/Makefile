@@ -56,6 +56,12 @@ DELAY_LINK = $(DELAY_LIBS)
 endif
 LDLIBS = $(DELAY_LINK) $(filter-out $(DELAY_DLLS:%=-l%),$(WIN32_LIBS) $(WINDOWS_LIBS)) -lm
 DLLTOOL ?= $(patsubst %gcc,%dlltool,$(CC))
+# The application manifest (windows/pam-desktop.manifest) as a resource.
+WINDRES ?= $(patsubst %gcc,%windres,$(patsubst %clang,%windres,$(CC)))
+APP_RESOURCES = $(BUILD)/pam-desktop.res.o
+$(APP_RESOURCES): windows/pam-desktop.rc windows/pam-desktop.manifest
+	@mkdir -p $(dir $@)
+	$(WINDRES) -I windows -i $< -o $@
 $(BUILD)/delay/lib%_delay.a: windows/delay/%.def
 	@mkdir -p $(dir $@)
 	$(DLLTOOL) -d $< -y $@ -D $*.dll
@@ -280,8 +286,8 @@ $(CORE_BUILD)/host/backend_link.o: adapters/backend_link.c src/core_adapter.h sr
 APP_OBJECTS = $(CORE_BUILD)/host/backend_link.o $(CORE_BUILD)/host/core_adapter.o \
 	$(CORE_BUILD)/host/ssh_core_adapter.o $(SSH_OBJECTS)
 
-$(BUILD)/pam-desktop$(EXE): src/main.c APP_CORE_LIBS $(BACKEND_LIB) $(APP_OBJECTS) $(LIBRARY) $(SSH_VENDOR) $(if $(findstring clang,$(CC)),,$(filter %_delay.a,$(DELAY_LIBS)))
-	$(CC) $(CFLAGS_ALL) src/main.c $(APP_OBJECTS) $(GROUP_START) $(LIBRARY) $(BACKEND_LIB) $(CORE_LIBS) \
+$(BUILD)/pam-desktop$(EXE): src/main.c APP_CORE_LIBS $(BACKEND_LIB) $(APP_OBJECTS) $(APP_RESOURCES) $(LIBRARY) $(SSH_VENDOR) $(if $(findstring clang,$(CC)),,$(filter %_delay.a,$(DELAY_LIBS)))
+	$(CC) $(CFLAGS_ALL) src/main.c $(APP_OBJECTS) $(APP_RESOURCES) $(GROUP_START) $(LIBRARY) $(BACKEND_LIB) $(CORE_LIBS) \
 		$(SSH_VENDOR) $(GROUP_END) -o $@ $(LDFLAGS_ALL) $(APP_LIBS) $(LDLIBS)
 
 app: $(BUILD)/pam-desktop$(EXE)
