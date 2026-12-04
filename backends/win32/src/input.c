@@ -764,9 +764,9 @@ void input_edit_command(UINT message)
 static void release_task(w32_app *app, void *data)
 {
     w32_input *host = data;
-    /* The GDI objects go after the control that used them. */
+    /* The GDI objects go after the control that used them: the task's drop
+       (host_free) runs after this, so freeing here was a double free. */
     destroy_control(host->hwnd);
-    host_free(host);
 }
 
 /* Releases the control of a destroyed view. The window is hidden at once
