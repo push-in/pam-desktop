@@ -19,7 +19,11 @@ void pd_str_release(pam_desktop_str *s) {
     s->len = 0;
 }
 
-static const pam_desktop_str EMPTY_STR = {"", 0};
+/* A named object, not a "" literal: release() compares addresses, and GCC's
+ * LTO partitions may each emit their own copy of a literal (the mingw build
+ * then freed a "" from .rdata: heap corruption on Windows). */
+static const char EMPTY_CHARS[1] = {0};
+static const pam_desktop_str EMPTY_STR = {EMPTY_CHARS, 0};
 
 /* ---- enum names --------------------------------------------------------------------- */
 
