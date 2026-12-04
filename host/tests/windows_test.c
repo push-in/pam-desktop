@@ -503,6 +503,49 @@ static void processes_start_wait_and_report(void) {
     free(message);
     free(cmd);
 }
+
+/* pam_canonicalize gives \\?\ paths, which Windows does not normalize: a
+ * joined "a/b" must come out as a\b, as Rust's PathBuf::push makes it. */
+static void joins_onto_verbatim_paths_like_rust(void) {
+    char *joined = pam_path_join("\\\\?\\C:\\app", "vendor/pushinbr/pam-desktop");
+    CHECK_STR(joined, "\\\\?\\C:\\app\\vendor\\pushinbr\\pam-desktop");
+    free(joined);
+    joined = pam_path_join("\\\\?\\C:\\app\\", "./a/../b//c/");
+    CHECK_STR(joined, "\\\\?\\C:\\app\\b\\c");
+    free(joined);
+    joined = pam_path_join("\\\\?\\C:\\", "../x");
+    CHECK_STR(joined, "\\\\?\\C:\\x");
+    free(joined);
+    joined = pam_path_join("\\\\?\\UNC\\server\\share", "../d/e");
+    CHECK_STR(joined, "\\\\?\\UNC\\server\\share\\d\\e");
+    free(joined);
+    joined = pam_path_join("C:\\app", "vendor/x");
+    CHECK_STR(joined, "C:\\app\\vendor/x");
+    free(joined);
+}
+
+/* Rust's verbatim_paths_become_plain_while_short (PHP cannot chdir into or
+ * include from \\?\ paths). */
+static void verbatim_paths_become_plain_while_short(void) {
+    char *plain = pam_plain_path(pam_strdup("\\\\?\\C:\\app\\index.php"));
+    CHECK_STR(plain, "C:\\app\\index.php");
+    free(plain);
+    plain = pam_plain_path(pam_strdup("\\\\?\\UNC\\host\\share\\app"));
+    CHECK_STR(plain, "\\\\host\\share\\app");
+    free(plain);
+    plain = pam_plain_path(pam_strdup("C:\\app"));
+    CHECK_STR(plain, "C:\\app");
+    free(plain);
+    plain = pam_plain_path(pam_strdup("\\\\?\\Volume{x}\\app"));
+    CHECK_STR(plain, "\\\\?\\Volume{x}\\app");
+    free(plain);
+    char long_path[320] = "\\\\?\\C:\\";
+    memset(long_path + 7, 'a', 300);
+    long_path[307] = 0;
+    plain = pam_plain_path(pam_strdup(long_path));
+    CHECK_STR(plain, long_path);
+    free(plain);
+}
 #endif
 
 int main(void) {
@@ -516,6 +559,8 @@ int main(void) {
     RUN(follows_only_the_libraries_that_are_loaded);
     RUN(managed_runtimes_lie_under_local_app_data);
 #ifdef _WIN32
+    RUN(joins_onto_verbatim_paths_like_rust);
+    RUN(verbatim_paths_become_plain_while_short);
     RUN(credential_manager_entries_are_keyrings);
     RUN(processes_start_wait_and_report);
 #endif

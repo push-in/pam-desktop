@@ -567,8 +567,79 @@ bool pam_path_is_absolute(const char *path) {
 #endif
 }
 
+#ifdef _WIN32
+/* Rust's PathBuf::push onto a verbatim base (\\?\C:\…, what
+ * pam_canonicalize returns): Windows does not normalize those, so the
+ * relative part's components are joined with '\', "." is dropped and ".."
+ * removes the last normal component (never the prefix or the root). */
+static char *join_verbatim(const char *base, const char *relative) {
+    size_t base_length = strlen(base), size = base_length + strlen(relative) + 2;
+    char *out = pam_xmalloc(size);
+    memcpy(out, base, base_length + 1);
+    size_t root = 4;
+    if (strncmp(base + 4, "UNC\\", 4) == 0) {
+        root += 4;
+        for (int part = 0; part < 2 && base[root]; part++) {
+            while (base[root] && base[root] != '\\') root++;
+            if (part == 0 && base[root]) root++;
+        }
+    } else {
+        while (base[root] && base[root] != '\\') root++;
+    }
+    if (base[root] == '\\') root++;
+    size_t length = base_length;
+    while (length > root && out[length - 1] == '\\') length--;
+    const char *cursor = relative;
+    while (*cursor) {
+        while (is_separator(*cursor)) cursor++;
+        const char *start = cursor;
+        while (*cursor && !is_separator(*cursor)) cursor++;
+        size_t part = (size_t)(cursor - start);
+        if (part == 0 || (part == 1 && start[0] == '.')) continue;
+        if (part == 2 && start[0] == '.' && start[1] == '.') {
+            if (length > root) {
+                while (length > root && out[length - 1] != '\\') length--;
+                while (length > root && out[length - 1] == '\\') length--;
+            }
+            continue;
+        }
+        if (length > 0 && out[length - 1] != '\\') out[length++] = '\\';
+        memcpy(out + length, start, part);
+        length += part;
+    }
+    out[length] = 0;
+    return out;
+}
+#endif
+
+/* Rust's plain_path: on Windows, pam_canonicalize gives verbatim paths
+ * (\\?\C:\app), which PHP's realpath, chdir and includes do not resolve;
+ * the prefix goes while the path does not need it (shorter than MAX_PATH).
+ * \\?\C:\a is C:\a, \\?\UNC\host\share is \\host\share; anything else is
+ * kept. Takes ownership of `path`. Elsewhere it returns `path` as is. */
+char *pam_plain_path(char *path) {
+#ifdef _WIN32
+    if (!path) return NULL;
+    char *plain = NULL;
+    if (strncmp(path, "\\\\?\\UNC\\", 8) == 0) {
+        plain = pam_format("\\\\%s", path + 8);
+    } else if (strncmp(path, "\\\\?\\", 4) == 0 && path[4] && path[5] == ':') {
+        plain = pam_strdup(path + 4);
+    }
+    if (plain && strlen(plain) < 260) {
+        free(path);
+        return plain;
+    }
+    free(plain);
+#endif
+    return path;
+}
+
 char *pam_path_join(const char *base, const char *relative) {
     if (pam_path_is_absolute(relative) || !base[0]) return pam_strdup(relative);
+#ifdef _WIN32
+    if (strncmp(base, "\\\\?\\", 4) == 0 && relative[0]) return join_verbatim(base, relative);
+#endif
     size_t length = strlen(base);
     if (is_separator(base[length - 1])) return pam_format("%s%s", base, relative);
     return pam_format("%s%c%s", base, PAM_PATH_SEPARATOR, relative);
@@ -765,6 +836,12 @@ int pam_write_file(const char *path, const void *bytes, size_t length) {
     int error = write_all(file, bytes, length);
     if (close(file) != 0 && !error) error = errno;
     return error;
+}
+
+/* std::env::temp_dir: TMPDIR, else /tmp. */
+char *pam_temp_dir(void) {
+    const char *temporary = pam_env("TMPDIR");
+    return pam_strdup(temporary ? temporary : "/tmp");
 }
 
 char *pam_canonicalize(const char *path) {
@@ -1087,6 +1164,21 @@ int pam_write_file(const char *path, const void *bytes, size_t length) {
     int error = write_all(file, bytes, length);
     if (!CloseHandle(file) && !error) error = errno_of(GetLastError());
     return error;
+}
+
+/* std::env::temp_dir: GetTempPath2W where it exists (TMP, TEMP,
+ * USERPROFILE, the Windows folder; SYSTEM gets its own), else GetTempPathW.
+ * The trailing backslash stays, as in Rust. */
+char *pam_temp_dir(void) {
+    typedef DWORD(WINAPI * temp_path_fn)(DWORD, LPWSTR);
+    temp_path_fn get = NULL;
+    HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+    if (kernel) get = (temp_path_fn)(void (*)(void))GetProcAddress(kernel, "GetTempPath2W");
+    if (!get) get = GetTempPathW;
+    wchar_t buffer[MAX_PATH + 2];
+    DWORD length = get(MAX_PATH + 2, buffer);
+    char *path = length && length <= MAX_PATH + 1 ? utf8_path(buffer) : NULL;
+    return path ? path : pam_strdup("C:\\Windows\\Temp\\");
 }
 
 char *pam_canonicalize(const char *path) {

@@ -12,9 +12,7 @@ static char *home(void) {
     const char *value = pam_env("HOME");
 #endif
     if (value) return pam_strdup(value);
-    /* std::env::temp_dir */
-    const char *temporary = pam_env("TMPDIR");
-    return pam_strdup(temporary ? temporary : "/tmp");
+    return pam_temp_dir(); /* home_dir falls back to std::env::temp_dir */
 }
 
 static char *from_env(const char *name) {

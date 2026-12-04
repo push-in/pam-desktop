@@ -183,6 +183,11 @@ int pam_read_file(const char *path, size_t limit, pam_buf *output);
 int pam_write_file(const char *path, const void *bytes, size_t length);
 /* `fs::canonicalize`; NULL with errno set. */
 char *pam_canonicalize(const char *path);
+/* Rust's plain_path: a verbatim Windows path without its \\?\ prefix while
+ * shorter than MAX_PATH (owns and returns `path`; as is elsewhere). */
+char *pam_plain_path(char *path);
+/* std::env::temp_dir (TMPDIR or /tmp; GetTempPath2W on Windows). */
+char *pam_temp_dir(void);
 /* Copies a regular file with its permission bits (`fs::copy`). */
 int pam_copy_file(const char *from, const char *to);
 /* The running executable (`std::env::current_exe`). */

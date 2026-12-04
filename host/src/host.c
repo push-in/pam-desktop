@@ -230,7 +230,7 @@ static void push_argument(pam_runtime_config *config, size_t at, const char *val
 }
 
 static int run(const char *target, bool development, const char *link) {
-    char *directory = pam_is_dir(target) ? pam_canonicalize(target) : NULL;
+    char *directory = pam_is_dir(target) ? pam_plain_path(pam_canonicalize(target)) : NULL;
     char *entry_path;
     if (directory) {
         pam_manifest manifest;
@@ -242,7 +242,7 @@ static int run(const char *target, bool development, const char *link) {
     } else {
         entry_path = pam_strdup(target);
     }
-    char *entry = pam_canonicalize(entry_path);
+    char *entry = pam_plain_path(pam_canonicalize(entry_path));
     if (!entry) {
         char *shown = lossy(entry_path);
         fprintf(stderr, "pam-desktop: %s does not exist\n", shown);

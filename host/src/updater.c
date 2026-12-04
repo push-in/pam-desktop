@@ -990,8 +990,7 @@ static void progress_change(pam_updater *updater, void *data) { updater->snapsho
 static char *download_inner(pam_updater *updater, const candidate *c, char **archive_path) {
     char *parent = updater->installed ? pam_path_parent(updater->installed->root) : NULL;
     if (!parent) {
-        const char *temporary = pam_env("TMPDIR");
-        parent = pam_strdup(temporary ? temporary : "/tmp");
+        parent = pam_temp_dir();
     }
     char *stage = NULL;
     char *error = update_stage(parent, updater->application_id, c->version, &stage);
