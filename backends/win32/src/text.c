@@ -242,6 +242,10 @@ void text_engine_free(w32_text_engine *engine)
 
 static const w32_asset_font *engine_asset(w32_text_engine *engine, const pam_desktop_font_spec *font)
 {
+    /* A run without a family can carry a null pointer (the specs a DPI
+       change re-lays out at 125% reached here with one). */
+    if (font->family.len == 0 || !font->family.ptr)
+        return NULL;
     return fonts_asset(engine->dwrite, font->family.ptr);
 }
 
