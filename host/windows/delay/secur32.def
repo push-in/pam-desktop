@@ -1,0 +1,11 @@
+LIBRARY secur32.dll
+EXPORTS
+AcquireCredentialsHandleW
+ApplyControlToken
+DecryptMessage
+DeleteSecurityContext
+EncryptMessage
+FreeContextBuffer
+FreeCredentialsHandle
+InitializeSecurityContextW
+QueryContextAttributesW

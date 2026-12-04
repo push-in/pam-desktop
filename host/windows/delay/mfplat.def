@@ -1,0 +1,6 @@
+LIBRARY mfplat.dll
+EXPORTS
+MFCreateAttributes
+MFCreateDXGIDeviceManager
+MFShutdown
+MFStartup

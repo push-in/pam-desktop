@@ -1,0 +1,10 @@
+LIBRARY uiautomationcore.dll
+EXPORTS
+UiaClientsAreListening
+UiaHostProviderFromHwnd
+UiaRaiseAutomationEvent
+UiaRaiseAutomationPropertyChangedEvent
+UiaRaiseNotificationEvent
+UiaReturnRawElementProvider
+UiaDisconnectProvider
+UiaRaiseStructureChangedEvent
