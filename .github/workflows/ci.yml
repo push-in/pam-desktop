@@ -42,6 +42,12 @@ jobs:
         run: xvfb-run -a make test
       - name: The same under ASan, UBSan and LSan
         run: xvfb-run -a make asan
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: asan-fixture-outputs
+          path: build/asan/core/asan_*/out-*.txt
+          retention-days: 3
       - name: GTK backend tests
         run: dbus-run-session -- xvfb-run -a make -C backends/gtk -j4 test
       - name: Release build (-O3, LTO, stripped)
