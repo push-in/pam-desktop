@@ -1,6 +1,7 @@
 /* Battery, connectivity and power-saving state as each operating system
  * reports them (modules/probe.rs). Every probe is cheap enough to run on a
  * polling thread. */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 

@@ -1,0 +1,327 @@
+/* Runs one host process and measures it (scripts/bench/compare.py drives it):
+ *
+ *   probe <timeout-seconds> -- <command> [args...]
+ *
+ * prints one JSON object on stdout:
+ *   first_frame_ms  spawn to the first on-screen window of the process wider
+ *                   than 200 px (polled every 2 ms; -1 when none showed up)
+ *   exit_ms         spawn to exit
+ *   status          exit status (-1 when killed by the timeout or a signal)
+ *   cpu_host_s      user + system time of the host process alone (last
+ *                   sample, taken every 2 ms)
+ *   cpu_total_s     user + system time of the host and every descendant it
+ *                   waited for (getrusage RUSAGE_CHILDREN)
+ *   rss             [[ms, host bytes, host + descendants bytes], ...] every
+ *                   100 ms
+ *
+ * The command's stdout and stderr go to $PROBE_LOG (default /dev/null).
+ *
+ * macOS: CoreGraphics window list and libproc. Linux: Xlib on $DISPLAY
+ * (top-level windows with _NET_WM_PID) and /proc. */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <sys/time.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#if defined(__APPLE__)
+#include <ApplicationServices/ApplicationServices.h>
+#include <libproc.h>
+#include <mach/mach_time.h>
+#include <sys/proc_info.h>
+#else
+#include <dirent.h>
+#include <X11/Xatom.h>
+#include <X11/Xlib.h>
+#endif
+
+extern char **environ;
+
+static double now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
+}
+
+#define MAX_PIDS 256
+
+#if defined(__APPLE__)
+static int children_of(pid_t parent, pid_t *out, int room)
+{
+    int bytes = proc_listpids(PROC_PPID_ONLY, (uint32_t)parent, out, room * (int)sizeof(pid_t));
+    return bytes <= 0 ? 0 : bytes / (int)sizeof(pid_t);
+}
+
+static uint64_t rss_of(pid_t pid)
+{
+    struct proc_taskinfo info;
+    if (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, sizeof info) != (int)sizeof info) {
+        return 0;
+    }
+    return info.pti_resident_size;
+}
+
+static double cpu_of(pid_t pid)
+{
+    static mach_timebase_info_data_t base;
+    if (base.denom == 0) {
+        mach_timebase_info(&base);
+    }
+    struct rusage_info_v2 info;
+    if (proc_pid_rusage(pid, RUSAGE_INFO_V2, (rusage_info_t *)&info) != 0) {
+        return -1;
+    }
+    double ticks = (double)(info.ri_user_time + info.ri_system_time);
+    return ticks * base.numer / base.denom / 1e9;
+}
+
+static int has_window(pid_t pid)
+{
+    CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+                                                 kCGNullWindowID);
+    if (list == NULL) {
+        return 0;
+    }
+    int found = 0;
+    for (CFIndex i = 0; i < CFArrayGetCount(list) && !found; i++) {
+        CFDictionaryRef window = CFArrayGetValueAtIndex(list, i);
+        CFNumberRef owner = CFDictionaryGetValue(window, kCGWindowOwnerPID);
+        int owner_pid = 0;
+        if (owner == NULL || !CFNumberGetValue(owner, kCFNumberIntType, &owner_pid) || owner_pid != pid) {
+            continue;
+        }
+        CFDictionaryRef bounds = CFDictionaryGetValue(window, kCGWindowBounds);
+        CGRect rect;
+        if (bounds != NULL && CGRectMakeWithDictionaryRepresentation(bounds, &rect) && rect.size.width > 200) {
+            found = 1;
+        }
+    }
+    CFRelease(list);
+    return found;
+}
+#else
+static int children_of(pid_t parent, pid_t *out, int room)
+{
+    int count = 0;
+    DIR *proc = opendir("/proc");
+    if (proc == NULL) {
+        return 0;
+    }
+    struct dirent *entry;
+    while ((entry = readdir(proc)) != NULL && count < room) {
+        char *end;
+        long pid = strtol(entry->d_name, &end, 10);
+        if (*end != '\0' || pid <= 0) {
+            continue;
+        }
+        char path[64], line[512];
+        snprintf(path, sizeof path, "/proc/%ld/stat", pid);
+        FILE *file = fopen(path, "r");
+        if (file == NULL) {
+            continue;
+        }
+        if (fgets(line, sizeof line, file) != NULL) {
+            char *close = strrchr(line, ')');
+            int ppid = 0;
+            if (close != NULL && sscanf(close + 2, "%*c %d", &ppid) == 1 && ppid == parent) {
+                out[count++] = (pid_t)pid;
+            }
+        }
+        fclose(file);
+    }
+    closedir(proc);
+    return count;
+}
+
+static uint64_t rss_of(pid_t pid)
+{
+    char path[64], line[256];
+    snprintf(path, sizeof path, "/proc/%d/status", (int)pid);
+    FILE *file = fopen(path, "r");
+    if (file == NULL) {
+        return 0;
+    }
+    uint64_t kb = 0;
+    while (fgets(line, sizeof line, file) != NULL) {
+        if (strncmp(line, "VmRSS:", 6) == 0) {
+            kb = strtoull(line + 6, NULL, 10);
+            break;
+        }
+    }
+    fclose(file);
+    return kb * 1024;
+}
+
+static double cpu_of(pid_t pid)
+{
+    char path[64], line[1024];
+    snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);
+    FILE *file = fopen(path, "r");
+    if (file == NULL) {
+        return -1;
+    }
+    double seconds = -1;
+    if (fgets(line, sizeof line, file) != NULL) {
+        char *close = strrchr(line, ')');
+        unsigned long user = 0, system = 0;
+        if (close != NULL &&
+            sscanf(close + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu", &user, &system) == 2) {
+            seconds = (double)(user + system) / (double)sysconf(_SC_CLK_TCK);
+        }
+    }
+    fclose(file);
+    return seconds;
+}
+
+static Display *display;
+static Atom wm_pid;
+
+static int has_window(pid_t pid)
+{
+    if (display == NULL) {
+        return 0;
+    }
+    Window root, parent, *children = NULL;
+    unsigned int count = 0;
+    if (!XQueryTree(display, DefaultRootWindow(display), &root, &parent, &children, &count)) {
+        return 0;
+    }
+    int found = 0;
+    for (unsigned int i = 0; i < count && !found; i++) {
+        XWindowAttributes attributes;
+        if (!XGetWindowAttributes(display, children[i], &attributes) || attributes.map_state != IsViewable ||
+            attributes.width <= 200) {
+            continue;
+        }
+        Atom type;
+        int format;
+        unsigned long items, after;
+        unsigned char *data = NULL;
+        if (XGetWindowProperty(display, children[i], wm_pid, 0, 1, False, XA_CARDINAL, &type, &format, &items, &after,
+                               &data) == Success &&
+            data != NULL && items == 1 && format == 32) {
+            found = (pid_t)(*(unsigned long *)data) == pid;
+        }
+        if (data != NULL) {
+            XFree(data);
+        }
+    }
+    if (children != NULL) {
+        XFree(children);
+    }
+    return found;
+}
+
+static int ignore_x_errors(Display *d, XErrorEvent *e)
+{
+    (void)d;
+    (void)e;
+    return 0;
+}
+#endif
+
+/* The host and every process under it. */
+static int tree_of(pid_t root, pid_t *out, int room)
+{
+    int count = 0;
+    out[count++] = root;
+    for (int i = 0; i < count && count < room; i++) {
+        count += children_of(out[i], out + count, room - count);
+    }
+    return count;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 4 || strcmp(argv[2], "--") != 0) {
+        fprintf(stderr, "usage: probe <timeout-seconds> -- <command> [args...]\n");
+        return 2;
+    }
+    double timeout_ms = atof(argv[1]) * 1e3;
+#if !defined(__APPLE__)
+    display = XOpenDisplay(NULL);
+    if (display != NULL) {
+        XSetErrorHandler(ignore_x_errors);
+        wm_pid = XInternAtom(display, "_NET_WM_PID", False);
+    }
+#endif
+    struct rusage before;
+    getrusage(RUSAGE_CHILDREN, &before);
+    pid_t pid;
+    double start = now_ms();
+    const char *log = getenv("PROBE_LOG");
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addopen(&actions, 1, log ? log : "/dev/null", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    posix_spawn_file_actions_adddup2(&actions, 1, 2);
+    int failed = posix_spawn(&pid, argv[3], &actions, NULL, argv + 3, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    if (failed != 0) {
+        fprintf(stderr, "probe: cannot start %s: %s\n", argv[3], strerror(failed));
+        return 2;
+    }
+    double first_frame = -1, cpu_host = 0, next_sample = start;
+    size_t samples = 0, room = 1024;
+    double (*rss)[3] = malloc(room * sizeof *rss);
+    int status = 0, killed = 0;
+    for (;;) {
+        pid_t done = waitpid(pid, &status, WNOHANG);
+        if (done == pid) {
+            break;
+        }
+        double t = now_ms();
+        if (t - start > timeout_ms && !killed) {
+            kill(pid, SIGKILL);
+            killed = 1;
+        }
+        double cpu = cpu_of(pid);
+        if (cpu >= 0) {
+            cpu_host = cpu;
+        }
+        if (first_frame < 0 && has_window(pid)) {
+            first_frame = now_ms() - start;
+        }
+        if (t >= next_sample) {
+            pid_t tree[MAX_PIDS];
+            int count = tree_of(pid, tree, MAX_PIDS);
+            uint64_t host = rss_of(pid), total = host;
+            for (int i = 1; i < count; i++) {
+                total += rss_of(tree[i]);
+            }
+            if (samples == room) {
+                room *= 2;
+                rss = realloc(rss, room * sizeof *rss);
+            }
+            rss[samples][0] = t - start;
+            rss[samples][1] = (double)host;
+            rss[samples][2] = (double)total;
+            samples++;
+            next_sample = t + 100;
+        }
+        usleep(2000);
+    }
+    double end = now_ms();
+    struct rusage after;
+    getrusage(RUSAGE_CHILDREN, &after);
+    double cpu_total = (after.ru_utime.tv_sec - before.ru_utime.tv_sec) + (after.ru_stime.tv_sec - before.ru_stime.tv_sec) +
+                       ((after.ru_utime.tv_usec - before.ru_utime.tv_usec) + (after.ru_stime.tv_usec - before.ru_stime.tv_usec)) / 1e6;
+    int code = (!killed && WIFEXITED(status)) ? WEXITSTATUS(status) : -1;
+    printf("{\"first_frame_ms\":%.2f,\"exit_ms\":%.2f,\"status\":%d,\"cpu_host_s\":%.4f,\"cpu_total_s\":%.4f,\"rss\":[",
+           first_frame, end - start, code, cpu_host, cpu_total);
+    for (size_t i = 0; i < samples; i++) {
+        printf("%s[%.0f,%.0f,%.0f]", i ? "," : "", rss[i][0], rss[i][1], rss[i][2]);
+    }
+    printf("]}\n");
+    free(rss);
+    return 0;
+}

@@ -1,0 +1,275 @@
+name: macOS and arm64
+
+# What the release builds on macOS (arm64, Intel) and Linux arm64, checked on
+# every pull request without publishing anything: the release archive of each
+# target, the C tests, the trace corpus against Linux x86_64, the clones'
+# end-to-end scripts, and the six real applications measured against the
+# last Rust release (2.3.1) on the same runner (scripts/bench/compare.py).
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: Rounds per application (C and Rust alternating)
+        default: "9"
+      extra:
+        description: More rounds for an application where C is not lower in every cell
+        default: "12"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platforms-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_RELEASE: "2.3.1"
+
+jobs:
+  package:
+    name: Package ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the C toolchain and GTK 4
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config python3 zlib1g-dev \
+            libgtk-4-dev libpng-dev libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+      - name: Build the host (release flags, as release.yml)
+        run: make
+      - name: The host runs on glibc 2.35
+        if: runner.os == 'Linux'
+        run: scripts/check-glibc.sh build/pam-desktop 2.35
+      - name: The binary is for the target
+        run: |
+          file build/pam-desktop
+          case "${{ matrix.target }}" in
+            aarch64-apple-darwin) file build/pam-desktop | grep -q 'arm64' ;;
+            x86_64-apple-darwin) file build/pam-desktop | grep -q 'x86_64' ;;
+            aarch64-unknown-linux-gnu) file build/pam-desktop | grep -q 'aarch64' ;;
+          esac
+          [ "$(uname -s)" != Darwin ] || otool -L build/pam-desktop
+      - name: Pack the host (not published)
+        run: |
+          version=$(sed -n 's/^#define PAM_DESKTOP_VERSION "\(.*\)"$/\1/p' host/src/host.h)
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) scripts/package-host.sh build/pam-desktop dist "${version}" "${{ matrix.target }}"
+          tar -tzvf dist/*.tar.gz
+          cd dist && { sha256sum -c ./*.sha256 2>/dev/null || shasum -a 256 -c ./*.sha256; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host-${{ matrix.target }}
+          path: dist/pam-desktop-*
+          if-no-files-found: error
+          retention-days: 5
+
+  corpus:
+    name: Trace corpus (recorded on Linux x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.5"
+          extensions: sodium, intl
+          coverage: none
+      - name: Install the C toolchain, GTK 4 and a virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config python3 zlib1g-dev \
+            libgtk-4-dev libpng-dev libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libwebkitgtk-6.0-4 gstreamer1.0-plugins-good xvfb dbus
+      - name: Build the host and the trace driver (release flags)
+        run: |
+          make
+          make -C core BUILD="$PWD/build/corpus" CFLAGS="-O3 -flto=auto -ffat-lto-objects" all
+      - name: Record live runs of the examples
+        run: |
+          composer install --no-interaction --prefer-dist
+          scripts/e2e-setup.sh
+          scripts/bench/record-corpus.sh build/pam-desktop corpus
+      - name: The driver writes every live trace again, byte for byte
+        run: DRIVER=build/corpus/trace_driver scripts/bench/drive-corpus.sh corpus corpus/driven corpus
+      - uses: actions/upload-artifact@v4
+        with:
+          name: corpus
+          path: corpus
+          retention-days: 5
+
+  test:
+    name: Tests ${{ matrix.name }}
+    needs: corpus
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            runner: macos-15
+          - name: macOS Intel
+            runner: macos-15-intel
+          - name: Linux arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.5"
+          extensions: sodium, intl
+          coverage: none
+      - name: Install the C toolchain, GTK 4 and a virtual display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config python3 zlib1g-dev \
+            libgtk-4-dev libpng-dev libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libwebkitgtk-6.0-4 gstreamer1.0-plugins-good xvfb xdotool dbus
+      - name: AppKit backend tests (and under ASan + UBSan)
+        if: runner.os == 'macOS'
+        run: |
+          make -C backends/appkit -j4 test
+          make -C backends/appkit -j4 SAN=1 test
+      - name: GTK backend tests
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- xvfb-run -a make -C backends/gtk -j4 test
+      - name: Unit tests (core, host, ssh module, pixels)
+        run: make test
+      - name: The same under ASan and UBSan
+        run: make asan
+      - name: Keychain interop with the security CLI (throwaway keychain)
+        if: runner.os == 'macOS'
+        run: |
+          k="$RUNNER_TEMP/pam-test.keychain-db"
+          old=$(security default-keychain -d user | tr -d ' "')
+          security create-keychain -p pamtest "$k"
+          security unlock-keychain -p pamtest "$k"
+          security default-keychain -d user -s "$k"
+          status=0
+          PAM_TEST_KEYCHAIN=1 build/test/host/host_test || status=$?
+          security default-keychain -d user -s "$old"
+          security delete-keychain "$k"
+          exit $status
+      - uses: actions/download-artifact@v4
+        with:
+          name: corpus
+          path: corpus
+      - name: The trace driver gives the Linux x86_64 bytes on every trace
+        run: |
+          make -C core BUILD="$PWD/build/corpus" CFLAGS="-O3 -flto=thin" all
+          DRIVER=build/corpus/trace_driver scripts/bench/drive-corpus.sh corpus "$RUNNER_TEMP/driven" corpus/driven
+      - name: Build the host
+        run: make
+      - name: End-to-end scripts of the four clones
+        run: |
+          composer install --no-interaction --prefer-dist
+          scripts/e2e-setup.sh
+          if [ "$(uname -s)" = Linux ]; then
+            PAM_DESKTOP_HOST=build/pam-desktop dbus-run-session -- scripts/e2e.sh
+          else
+            PAM_DESKTOP_HOST=build/pam-desktop scripts/e2e.sh
+          fi
+
+  bench:
+    name: C vs Rust 2.3.1 ${{ matrix.name }}
+    needs: package
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+          - name: macOS Intel
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - name: Linux arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.5"
+          extensions: sodium, intl
+          coverage: none
+      - name: Install GTK 4, WebKitGTK, Xvfb and an SSH server
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential libx11-dev libgtk-4-1 libwebkitgtk-6.0-4 libgstreamer1.0-0 \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good xvfb dbus openssh-server
+      - uses: actions/download-artifact@v4
+        with:
+          name: host-${{ matrix.target }}
+          path: c
+      - name: The Rust ${{ env.RUST_RELEASE }} archive of the same target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p rust
+          gh release download "v${RUST_RELEASE}" --repo "${{ github.repository }}" --dir rust \
+            --pattern "pam-desktop-${RUST_RELEASE}-${{ matrix.target }}.tar.gz*"
+          (cd rust && { sha256sum -c ./*.sha256 2>/dev/null || shasum -a 256 -c ./*.sha256; })
+          (cd rust && tar -xzf ./*.tar.gz)
+          (cd c && tar -xzf ./*.tar.gz)
+          c/pam-desktop-*/bin/pam-desktop --version
+          rust/pam-desktop-*/bin/pam-desktop --version
+      - name: The applications (against this tree) and a private SSH server for the terminal
+        run: |
+          composer install --no-interaction --prefer-dist
+          scripts/e2e-setup.sh slack spotify trello vscode
+          scripts/bench/sshd.sh start "$RUNNER_TEMP/sshd" >> "$GITHUB_ENV"
+      - name: Build the probe
+        run: |
+          mkdir -p build/bench
+          if [ "$(uname -s)" = Darwin ]; then
+            cc -O2 -o build/bench/probe scripts/bench/probe.c -framework ApplicationServices
+          else
+            cc -O2 -o build/bench/probe scripts/bench/probe.c -lX11
+          fi
+      - name: Measure (C and Rust alternating)
+        run: |
+          set -- python3 scripts/bench/compare.py --probe build/bench/probe \
+            --c c/pam-desktop-*/bin/pam-desktop --rust rust/pam-desktop-*/bin/pam-desktop \
+            --c-binary c/pam-desktop-*/bin/pam-desktop --rust-binary rust/pam-desktop-*/bin/pam-desktop \
+            --c-archive c/pam-desktop-*.tar.gz --rust-archive rust/pam-desktop-*.tar.gz \
+            --apps "$RUNNER_TEMP/pam-e2e" --examples examples \
+            --rounds "${{ inputs.rounds || '9' }}" --extra "${{ inputs.extra || '12' }}" \
+            --label "${{ matrix.name }} (${{ matrix.runner }})" --json bench.json
+          if [ "$(uname -s)" = Linux ]; then
+            dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24 -nolisten tcp" "$@"
+          else
+            "$@"
+          fi
+      - name: Stop the SSH server
+        if: always()
+        run: scripts/bench/sshd.sh stop "$RUNNER_TEMP/sshd" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-${{ matrix.target }}
+          path: bench.json
+          if-no-files-found: ignore
+          retention-days: 14

@@ -34,7 +34,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config python3 zlib1g-dev \
-            libgtk-4-dev libpng-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libgtk-4-dev libpng-dev libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             libwebkitgtk-6.0-4 gstreamer1.0-plugins-good xvfb xdotool dbus
       - name: The vendored engine matches engine/UPSTREAM
         run: make check-engine
@@ -100,7 +100,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config python3 zlib1g-dev \
-            libgtk-4-dev libpng-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev xvfb dbus
+            libgtk-4-dev libpng-dev libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev xvfb dbus
       - run: dbus-run-session -- xvfb-run -a make -C backends/gtk -j4 test
       - run: make
       - name: The host runs on glibc 2.35
