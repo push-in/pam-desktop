@@ -228,6 +228,12 @@ jobs:
         run: make test
       - name: The same under ASan and UBSan
         run: make asan
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: asan-fixture-outputs-${{ matrix.runner }}
+          path: build/asan/core/asan_*/out-*.txt
+          retention-days: 3
       - name: Keychain interop with the security CLI (throwaway keychain)
         if: runner.os == 'macOS'
         run: |
