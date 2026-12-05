@@ -243,7 +243,9 @@ static bool split_decimal(pd_str value, pd_str prefix, pd_str suffix, pd_str loc
     while (zeros < kept.len && kept.ptr[zeros] == '0') {
         zeros++;
     }
-    pd_string_push(&out->whole, kept.ptr + zeros, kept.len - zeros);
+    if (kept.len > zeros) { /* kept.ptr is NULL when empty: no NULL + 0 */
+        pd_string_push(&out->whole, kept.ptr + zeros, kept.len - zeros);
+    }
     pd_string_free(&kept);
     if (out->whole.len == 0 && (out->fraction.len > 0 || had_decimal)) {
         pd_string_push(&out->whole, "0", 1);

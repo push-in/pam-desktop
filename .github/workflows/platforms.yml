@@ -26,6 +26,8 @@ concurrency:
 
 env:
   RUST_RELEASE: "2.3.1"
+  # The last commit with the Rust sources (docs/parity.md).
+  RUST_SOURCES: 33c43cd3cbed0aa3313e57a74b60080974e13908
 
 jobs:
   package:
@@ -117,7 +119,7 @@ jobs:
     name: Trace corpus on ${{ matrix.name }}
     needs: corpus
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -130,16 +132,60 @@ jobs:
             runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
+      # The Rust references are built here, from the last commit with the
+      # Rust sources (docs/parity.md): the same platform, the same libm.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RUST_SOURCES }}
+          path: rust-reference
       - uses: actions/download-artifact@v4
         with:
           name: corpus
           path: corpus
-      - name: The trace driver (release flags) writes the Linux x86_64 bytes on every trace
+      - name: Rust toolchain for the references
+        run: |
+          command -v cargo >/dev/null || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; }
+      - name: The Rust core's trace driver (33c43cd)
+        working-directory: rust-reference
+        run: cargo build --release --locked --example trace_driver -p pam-desktop-ui
+      - name: The C trace driver (release flags) writes the Rust driver's bytes on every trace
         run: |
           lto=-flto=thin
           cc --version | grep -qi clang || lto="-flto=auto -ffat-lto-objects"
           make -C core BUILD="$PWD/build/corpus" CFLAGS="-O3 $lto" all
-          DRIVER=build/corpus/trace_driver scripts/bench/drive-corpus.sh corpus "$RUNNER_TEMP/driven" corpus/driven
+          mkdir -p "$RUNNER_TEMP/rust"
+          for trace in corpus/*.pdt; do
+            rust-reference/target/release/examples/trace_driver "$trace" "$RUNNER_TEMP/rust/$(basename "$trace")"
+          done
+          DRIVER=build/corpus/trace_driver scripts/bench/drive-corpus.sh corpus "$RUNNER_TEMP/driven" "$RUNNER_TEMP/rust"
+      - name: Same bytes as on Linux x86_64 (informational; macOS has its own libm, shortcuts and scrollbar gutter)
+        run: |
+          for trace in "$RUNNER_TEMP"/driven/*.pdt; do
+            cmp -s "$trace" "corpus/driven/$(basename "$trace")" && echo "same $(basename "$trace")" || echo "differs $(basename "$trace")"
+          done
+      - name: AppKit replay, C against Rust (pixels and events)
+        if: runner.os == 'macOS'
+        run: |
+          (cd rust-reference && cargo build --release --locked --example trace_replay -p pam-desktop-appkit)
+          make -C backends/appkit -j4
+          # The traces point at the Linux checkout's examples: point them at this one.
+          mkdir -p "$RUNNER_TEMP/traces"
+          for trace in corpus/*.pdt; do
+            sed "s#/home/runner/work/pam-desktop/pam-desktop/#$PWD/#g" "$trace" > "$RUNNER_TEMP/traces/$(basename "$trace")"
+          done
+          backends/appkit/tools/proof.sh rust-reference/target/release/examples/trace_replay backends/appkit/build/trace_replay \
+            "$RUNNER_TEMP/traces" "$RUNNER_TEMP/proof" | tee "$RUNNER_TEMP/proof.txt"
+          total=$(ls "$RUNNER_TEMP"/traces/*.pdt | wc -l | tr -d ' ')
+          grep -q "^PNG $total/$total, events [0-9]*/$total, events masked $total/$total$" "$RUNNER_TEMP/proof.txt"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: corpus-${{ matrix.runner }}
+          path: |
+            ${{ runner.temp }}/driven
+            ${{ runner.temp }}/rust
+            ${{ runner.temp }}/proof
+          retention-days: 5
 
   test:
     name: Tests ${{ matrix.name }}
