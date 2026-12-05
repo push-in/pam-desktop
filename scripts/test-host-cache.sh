@@ -22,9 +22,9 @@ mkdir -p "${FIXTURE}/.download-1.2.0.stale"
 touch -d '3 days ago' "${FIXTURE}/.download-1.2.0.stale"
 
 output=$(PAM_DESKTOP_HOST_CACHE_DIR="$FIXTURE" \
-    "$ROOT/packages/desktop/bin/pam-desktop" doctor)
+    "$ROOT/packages/desktop/bin/pam-desktop" run)
 
-[ "$output" = 'host doctor' ]
+[ "$output" = 'host run' ]
 [ ! -e "${FIXTURE}/0.9.0" ]
 [ ! -e "${FIXTURE}/1.0.0" ]
 [ ! -e "${FIXTURE}/1.1.0" ]

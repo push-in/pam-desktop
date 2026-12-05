@@ -13,9 +13,14 @@ SANITIZE ?=
 CFLAGS_BASE = -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Wshadow -Wno-unused-parameter \
 	-ffp-contract=off -fno-fast-math -fPIC -Iinclude -Isrc -Ivendor/ryu -Ivendor/monocypher -Ivendor/bearssl/inc
 CFLAGS_ALL = $(CFLAGS_BASE) $(OPT) $(SANITIZE) $(CFLAGS)
+# BearSSL calls its implementations through vtables of a generic type, by
+# design: clang's -fsanitize=function (part of `undefined` for C since clang
+# 17) reports every such call, so vendored code goes without that check.
+NO_FUNCTION_SANITIZER = $(if $(SANITIZE),$(shell $(CC) -fsanitize=undefined -fno-sanitize=function -Werror -x c -c /dev/null -o /dev/null 2>/dev/null && echo -fno-sanitize=function))
 # Vendored code keeps its own warnings to itself.
 CFLAGS_VENDOR = -std=c11 -D_DEFAULT_SOURCE -w -ffp-contract=off -fno-fast-math -fPIC -Ivendor/ryu \
-	-Ivendor/monocypher -Ivendor/bearssl/inc -Ivendor/bearssl/src -Ivendor/sqlite $(OPT) $(SANITIZE) $(CFLAGS)
+	-Ivendor/monocypher -Ivendor/bearssl/inc -Ivendor/bearssl/src -Ivendor/sqlite $(OPT) $(SANITIZE) \
+	$(NO_FUNCTION_SANITIZER) $(CFLAGS)
 # The flags libsqlite3-sys 0.36 (`bundled`) compiles SQLite with.
 SQLITE_FLAGS = -DSQLITE_CORE -DSQLITE_DEFAULT_FOREIGN_KEYS=1 -DSQLITE_ENABLE_API_ARMOR \
 	-DSQLITE_ENABLE_COLUMN_METADATA -DSQLITE_ENABLE_DBSTAT_VTAB -DSQLITE_ENABLE_FTS3 \
@@ -265,7 +270,8 @@ ifeq ($(shell uname -s),Darwin)
 GROUP_START =
 GROUP_END =
 BACKEND_LIB = $(BACKEND_BUILD)/libpam_desktop_appkit_app.a
-BACKEND_MAKEFLAGS += OUT=$(BACKEND_BUILD) ARCHS="-arch $(shell uname -m)"
+# `override`: the top-level Makefile passes BACKEND_MAKEFLAGS on the command line.
+override BACKEND_MAKEFLAGS += OUT=$(BACKEND_BUILD) ARCHS="-arch $(shell uname -m)"
 else
 GROUP_START = -Wl,--start-group
 GROUP_END = -Wl,--end-group

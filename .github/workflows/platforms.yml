@@ -374,13 +374,28 @@ jobs:
               done
             done
           done
-      - name: Where the CPU goes on macOS (sample, both hosts)
+      # Diagnostics only: the Rust host built from the same sources as the
+      # release (fat LTO, codegen-units 1) but with symbols, so the samples
+      # can be set side by side function by function.
+      - uses: actions/checkout@v7
+        if: runner.os == 'macOS'
+        with:
+          ref: ${{ env.RUST_SOURCES }}
+          path: rust-reference
+      - name: The Rust host with symbols (33c43cd, profile performance)
         if: runner.os == 'macOS'
         run: |
-          # The whole startup and the first 8 steps, sampled every 1 ms; the
-          # frames the main thread spends its running samples under.
+          command -v cargo >/dev/null || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; export PATH="$HOME/.cargo/bin:$PATH"; }
+          (cd rust-reference && cargo build --profile performance --locked -p pam-desktop-host)
+          ls -la rust-reference/target/performance/pam-desktop
+      - name: Where the CPU goes on macOS (sample, C and Rust with symbols)
+        if: runner.os == 'macOS'
+        run: |
+          # The whole startup and the first 8 steps, sampled every 1 ms: the
+          # frames the main thread is busy under, then the breakdown under
+          # the runtime's pump and under Core Animation's commit (drawing).
           for app in slack spotify vscode; do
-            for host in c/pam-desktop-*/bin/pam-desktop rust/pam-desktop-*/bin/pam-desktop; do
+            for host in c/pam-desktop-*/bin/pam-desktop rust-reference/target/performance/pam-desktop; do
               state=$(mktemp -d)
               python3 -c "import json,sys; s=json.load(open(sys.argv[1])); json.dump(s[:8], open(sys.argv[2],'w'))" \
                 "$RUNNER_TEMP/pam-e2e/$app/tests/e2e.json" "$state/script.json"
@@ -390,7 +405,13 @@ jobs:
                 PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/log" 2>&1 || true
               wait "$sampler" || true
               echo "== sample $app $host: $(tail -1 "$state/log")"
-              [ -s "$state/sample.txt" ] && python3 scripts/bench/sample_top.py "$state/sample.txt" 45 || tail -5 "$state/sample.log"
+              if [ -s "$state/sample.txt" ]; then
+                python3 scripts/bench/sample_top.py "$state/sample.txt" 30
+                python3 scripts/bench/sample_top.py "$state/sample.txt" 30 __NSThreadPerformPerform
+                python3 scripts/bench/sample_top.py "$state/sample.txt" 30 "CA::Transaction::commit()"
+              else
+                tail -5 "$state/sample.log"
+              fi
               rm -rf "$state"
             done
           done

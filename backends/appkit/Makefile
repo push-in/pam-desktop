@@ -7,6 +7,7 @@
 #   make SAN=1      the same with AddressSanitizer + UBSan (build-san/, host
 #                   architecture only: the sanitizer runtimes are not fat)
 #   make check      the portable C files through the compiler only
+#   make RELEASE=1  with thin LTO (the host's release build)
 #
 # PIXELS points at the C pam-desktop-pixels of stage 2 (include/ and src/).
 PIXELS ?= ../../pixels
@@ -23,6 +24,12 @@ OUT ?= build
 ARCHS ?= -arch arm64 -arch x86_64
 SANFLAGS =
 OPT ?= -O3 -g
+endif
+
+# RELEASE=1 (the host's release build, see the top-level Makefile): thin LTO
+# like the core and the engine, so the final link optimizes across them.
+ifeq ($(RELEASE),1)
+OPT += -flto=thin
 endif
 
 # -ffp-contract=off: no FMA contraction, every float operation rounds like

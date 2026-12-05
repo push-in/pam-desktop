@@ -1570,10 +1570,16 @@ static void decode_image(Decode *decode)
     g_object_unref(loader);
 }
 
+typedef struct Waiting Waiting;
+
 typedef struct {
     Decode *decode;
     GAsyncQueue *results;
+    Waiting *waiting;
 } Job;
+
+static gboolean receive_image(gpointer data);
+static void waiting_free(gpointer data);
 
 static gpointer decode_worker(gpointer data)
 {
@@ -1583,7 +1589,10 @@ static gpointer decode_worker(gpointer data)
     if (job->decode->kind == PAM_DESKTOP_IMAGE_SOURCE_BYTES && job->decode->bytes.release)
         job->decode->bytes.release(job->decode->bytes.owner);
     g_async_queue_push(job->results, job->decode);
-    g_main_context_wakeup(NULL);
+    /* The result reaches the UI thread at default priority once it is
+       there: nothing polls for it meanwhile (an idle source that kept
+       returning "continue" spun the main loop and held back redraws). */
+    g_idle_add_full(G_PRIORITY_DEFAULT, receive_image, job->waiting, waiting_free);
     g_async_queue_unref(job->results);
     g_free(job);
     return NULL;
@@ -1606,13 +1615,13 @@ static void decode_free(Decode *decode)
     g_free(decode);
 }
 
-typedef struct {
+struct Waiting {
     PgtkBackend *self;
     GAsyncQueue *results;
     pam_desktop_image_key key;
-} Waiting;
+};
 
-/* Polled at default priority like the Rust backend's idle source. */
+/* Runs once, when the worker has pushed its result. */
 static gboolean receive_image(gpointer data)
 {
     Waiting *waiting = data;
@@ -1659,26 +1668,26 @@ static void load_image(void *data, pam_desktop_image_key key, const pam_desktop_
     /* Decoding runs on a worker thread; only plain pixels cross back to the
        UI thread, where they become a texture without another copy. */
     GAsyncQueue *results = g_async_queue_new();
+    Waiting *waiting = g_new0(Waiting, 1);
+    waiting->self = self;
+    waiting->results = results;
+    waiting->key = key;
     Job *job = g_new0(Job, 1);
     job->decode = decode;
     job->results = g_async_queue_ref(results);
+    job->waiting = waiting;
     GThread *thread = g_thread_try_new("pam-image-decode", decode_worker, job, NULL);
     if (!thread) {
         if (source->kind == PAM_DESKTOP_IMAGE_SOURCE_BYTES && source->bytes.release)
             source->bytes.release(source->bytes.owner);
         g_async_queue_unref(results);
-        g_async_queue_unref(results);
         g_free(job);
+        waiting_free(waiting);
         decode_free(decode);
         push_image_failed(self, key, "image decoder could not start");
         return;
     }
     g_thread_unref(thread);
-    Waiting *waiting = g_new0(Waiting, 1);
-    waiting->self = self;
-    waiting->results = results;
-    waiting->key = key;
-    g_idle_add_full(G_PRIORITY_DEFAULT, receive_image, waiting, waiting_free);
 }
 
 static void release_image(void *data, pam_desktop_image_key key)

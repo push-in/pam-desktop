@@ -141,7 +141,8 @@ static void *test_server_loop(void *data) {
             size_t head = (size_t)(end - input.data) + 4;
             pam_buf_append(&request.head, input.data, head);
             pam_buf_push(&request.head, 0);
-            sscanf((const char *)input.data, "%15s %255s", request.method, request.path);
+            /* The head is NUL-terminated; the input is not (macOS sscanf runs strlen). */
+            sscanf((const char *)request.head.data, "%15s %255s", request.method, request.path);
             char value[64];
             size_t wanted = received_header(&request, "content-length", value, sizeof value) ? strtoul(value, NULL, 10) : 0;
             pam_buf_append(&request.body, input.data + head, input.length - head);
