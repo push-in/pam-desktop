@@ -377,19 +377,20 @@ jobs:
       - name: Where the CPU goes on macOS (sample, both hosts)
         if: runner.os == 'macOS'
         run: |
-          for app in slack vscode; do
+          # The whole startup and the first 8 steps, sampled every 1 ms; the
+          # frames the main thread spends its running samples under.
+          for app in slack spotify vscode; do
             for host in c/pam-desktop-*/bin/pam-desktop rust/pam-desktop-*/bin/pam-desktop; do
               state=$(mktemp -d)
               python3 -c "import json,sys; s=json.load(open(sys.argv[1])); json.dump(s[:8], open(sys.argv[2],'w'))" \
                 "$RUNNER_TEMP/pam-e2e/$app/tests/e2e.json" "$state/script.json"
+              sample -wait -mayDie pam-desktop 12 1 -file "$state/sample.txt" > "$state/sample.log" 2>&1 &
+              sampler=$!
               PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
-                PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/log" 2>&1 &
-              pid=$!
-              sample "$pid" 10 1 -mayDie -file "$state/sample.txt" > /dev/null 2>&1 || true
-              wait "$pid" || true
-              echo "== sample $app $host"
-              sed -n '/Sort by top of stack/,/Binary Images/p' "$state/sample.txt" \
-                | grep -v '_trap\|kernreturn\|_wait\|cvwait\|mutexwait\|semwait\|^ *read \|kevent\|Binary Images\|^ *$' | head -40
+                PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/log" 2>&1 || true
+              wait "$sampler" || true
+              echo "== sample $app $host: $(tail -1 "$state/log")"
+              [ -s "$state/sample.txt" ] && python3 scripts/bench/sample_top.py "$state/sample.txt" 45 || tail -5 "$state/sample.log"
               rm -rf "$state"
             done
           done

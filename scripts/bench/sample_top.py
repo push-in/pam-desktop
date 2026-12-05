@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""The busiest frames of a macOS `sample` report (bench diagnostics).
+
+    python3 scripts/bench/sample_top.py sample.txt [count]
+
+Reads the call graph of each thread and counts, per frame, the samples in
+which the thread was running under it (samples whose innermost frame is a
+wait, such as mach_msg in the run loop, are left out). A frame that calls
+itself counts once per stack. The system frameworks' frames are named in
+both hosts, so the C and Rust reports can be set side by side even where the
+Rust binary has no symbols."""
+import re
+import sys
+from collections import defaultdict
+
+LINE = re.compile(r"^(?P<indent>[ +!:|]*)(?P<count>\d+) (?P<name>.+?)(?:  \(in (?P<image>[^)]+)\))?"
+                  r"(?: \+ \d+)?(?:  \[[^\]]*\])?\s*$")
+THREAD = re.compile(r"^ {4}(?P<count>\d+) Thread_\d+(?P<label>.*)$")
+WAITS = ("mach_msg", "__workq_kernreturn", "semaphore_wait", "semaphore_timedwait", "__psynch_cvwait",
+         "__psynch_mutexwait", "kevent", "__select", "__semwait_signal", "__ulock_wait", "__sigsuspend",
+         "nanosleep", "__wait4", "poll", "read", "__read_nocancel", "start_wqthread", "_pthread_wqthread")
+
+
+class Node:
+    __slots__ = ("name", "count", "children")
+
+    def __init__(self, name, count):
+        self.name, self.count, self.children = name, count, []
+
+
+def busy_of(node, totals, outer):
+    inner = sum(child.count for child in node.children)
+    own = max(node.count - inner, 0)
+    first = node.name.split(" ")[0]
+    waiting = first in WAITS or first.startswith(("mach_msg", "semaphore_", "__psynch", "__ulock", "kevent"))
+    busy = 0 if waiting else own
+    for child in node.children:
+        busy += busy_of(child, totals, outer | {node.name})
+    if node.name not in outer:
+        totals[node.name] += busy
+    return busy
+
+
+def main():
+    path = sys.argv[1]
+    top = int(sys.argv[2]) if len(sys.argv) > 2 else 40
+    with open(path, errors="replace") as f:
+        lines = f.read().split("\n")
+    try:
+        start = next(i for i, line in enumerate(lines) if line.startswith("Call graph:"))
+    except StopIteration:
+        print("  (no call graph)")
+        return
+    threads = []
+    stack = []  # (depth, node)
+    for line in lines[start + 1:]:
+        if not line.strip() or line.startswith("Total number in stack"):
+            break
+        thread = THREAD.match(line)
+        if thread:
+            root = Node("Thread" + thread.group("label"), int(thread.group("count")))
+            threads.append(root)
+            stack = [(-1, root)]
+            continue
+        match = LINE.match(line)
+        if not match or not stack:
+            continue
+        depth = len(match.group("indent"))
+        name = match.group("name").strip()
+        if name.startswith("???") and match.group("image"):
+            name = "??? (%s)" % match.group("image")
+        node = Node(name, int(match.group("count")))
+        while stack[-1][0] >= depth:
+            stack.pop()
+        stack[-1][1].children.append(node)
+        stack.append((depth, node))
+    ranked = []
+    for root in threads:
+        totals = defaultdict(int)
+        busy = sum(busy_of(child, totals, set()) for child in root.children)
+        ranked.append((busy, root.name, totals))
+    for busy, name, totals in sorted(ranked, key=lambda r: -r[0])[:3]:
+        print("  %s: %d busy samples" % (name[:80], busy))
+        for frame, count in sorted(totals.items(), key=lambda item: -item[1])[:top]:
+            print("    %6d  %s" % (count, frame[:150]))
+
+
+if __name__ == "__main__":
+    main()
