@@ -23,7 +23,7 @@ PidFile $dir/sshd.pid
 AuthorizedKeysFile $dir/authorized_keys
 PasswordAuthentication no
 KbdInteractiveAuthentication no
-UsePAM no
+UsePAM $([ "$(uname -s)" = Darwin ] && echo no || echo yes)
 StrictModes no
 AllowUsers $(id -un)
 ForceCommand /bin/sh -i
@@ -32,7 +32,7 @@ CONFIG
     sudo /usr/sbin/sshd -f "$dir/sshd_config" -E "$dir/sshd.log"
     for _ in $(seq 1 50); do [ -s "$dir/sshd.pid" ] && break; sleep 0.1; done
     ssh -q -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "$dir/client_key" \
-        -p 2222 "$(id -un)@127.0.0.1" true </dev/null >&2 || { cat "$dir/sshd.log" >&2; exit 1; }
+        -p 2222 "$(id -un)@127.0.0.1" true </dev/null >&2 || { sudo cat "$dir/sshd.log" >&2; exit 1; }
     echo "PAM_SSH_HOST=127.0.0.1"
     echo "PAM_SSH_PORT=2222"
     echo "PAM_SSH_USER=$(id -un)"

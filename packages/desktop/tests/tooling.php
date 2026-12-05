@@ -103,7 +103,8 @@ $throws(static fn () => Manifest::read($write('manifest-https', ['applicationId'
 $key = "{$toolingDirectory}/feed/update.key";
 @mkdir(dirname($key), 0o700, true);
 $publicKey = UpdateFeed::generateKey($key);
-$assert(strlen($publicKey) === 64 && (fileperms($key) & 0o777) === 0o600, 'update keys are private files');
+// Unix modes only: Windows has none to set (the Rust host set them under #[cfg(unix)]).
+$assert(strlen($publicKey) === 64 && (PHP_OS_FAMILY === 'Windows' || (fileperms($key) & 0o777) === 0o600), 'update keys are private files');
 $throws(static fn () => UpdateFeed::generateKey($key), "update private key {$key} already exists");
 $feedProject = $write('feed', ['applicationId' => 'com.example.feed', 'name' => 'Feed', 'version' => '1.0.0', 'updates' => ['endpoint' => 'https://example.com/feed.json', 'publicKey' => $publicKey]]);
 file_put_contents("{$feedProject}/app.tar.gz", 'archive');

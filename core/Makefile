@@ -35,7 +35,9 @@ VTERM_SOURCES = $(wildcard $(VTERM)/src/*.c)
 VTERM_HEADERS = $(VTERM)/include/vterm.h $(VTERM)/src/vterm_internal.h $(wildcard $(VTERM)/src/*.inc) \
 	$(wildcard $(VTERM)/src/encoding/*.inc)
 SAN = -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
-RUN_SAN = ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
+# LeakSanitizer does not run on macOS (Apple's ASan has no leak checker).
+DETECT_LEAKS = $(if $(filter Darwin,$(shell uname -s)),0,1)
+RUN_SAN = ASAN_OPTIONS=detect_leaks=$(DETECT_LEAKS):abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 LIBS = -lm -lpthread $(if $(filter .exe,$(EXE)),-liphlpapi -lbcrypt -lws2_32)
 LDFLAGS ?=
 EXE ?=

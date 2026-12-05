@@ -16,6 +16,9 @@ first flips every round), after one warm-up run of each. Per application:
   3 s of 6 s idle after that text, median of the samples of one run;
 - CPU: user + system time of the host (and +PHP: with its children) over
   the app's tests/e2e.json (terminal and counter: the text, then 3 s).
+  When one host cannot finish the script on this platform (a step fails in
+  the warm-up run), both run its steps before that one, then 1 s; the
+  table says so.
 
 Every cell is the median of the rounds. When C does not have the lower
 median in some cell of an application, that application gets --extra more
@@ -25,6 +28,7 @@ again over every round. Exits 1 unless C is lower in every cell.
 import argparse
 import json
 import os
+import re
 import shutil
 import statistics
 import subprocess
@@ -50,14 +54,20 @@ CELLS = (
 )
 
 
-def script_for(app_dir, wait, kind, cpu):
+CPU_STEPS = {}  # app -> number of e2e steps both hosts finish
+
+
+def script_for(app, app_dir, wait, kind, cpu):
     if kind == "startup":
         return [{"wait": wait}]
     if kind == "idle":
         return [{"wait": wait}, {"sleep": 6000}]
     if cpu == "e2e":
         with open(os.path.join(app_dir, "tests", "e2e.json")) as f:
-            return json.load(f)
+            steps = json.load(f)
+        if app in CPU_STEPS:
+            steps = steps[:CPU_STEPS[app]] + [{"sleep": 1000}]
+        return steps
     return [{"wait": wait}, {"sleep": cpu}]
 
 
@@ -68,7 +78,7 @@ def run_once(args, host, app, kind, logs):
     try:
         script = os.path.join(work, "script.json")
         with open(script, "w") as f:
-            json.dump(script_for(app_dir, wait, kind, cpu), f)
+            json.dump(script_for(app, app_dir, wait, kind, cpu), f)
         env = dict(os.environ)
         env.update(
             PAM_DESKTOP_SCRIPT=script,
@@ -88,6 +98,8 @@ def run_once(args, host, app, kind, logs):
         with open(env["PROBE_LOG"], errors="replace") as f:
             log = f.read()
         result["passed"] = result["status"] == 0 and "pam-desktop script: passed" in log
+        failed = re.search(r"pam-desktop script: FAILED at step (\d+)", log)
+        result["failed_step"] = int(failed.group(1)) if failed else None
         if not result["passed"]:
             logs.append(f"--- {app} {kind} {host} (exit {result['status']})\n" + "\n".join(log.splitlines()[-25:]))
         return result
@@ -165,9 +177,19 @@ def main():
     logs = []
     store = {side: {app: {key: [] for key, _, _ in CELLS} for app in args.only} for side in ("c", "rust")}
     rounds = {}
+    notes = []
     for app in args.only:
         for host in (args.c, args.rust):
             run_once(args, host, app, "startup", logs)
+        if APPS[app][2] == "e2e":
+            for side, host in (("C", args.c), ("Rust", args.rust)):
+                failures = [run_once(args, host, app, "cpu", logs) for _ in range(2)]
+                steps = [r["failed_step"] for r in failures if not r["passed"] and r["failed_step"]]
+                if len(steps) == 2 and app not in CPU_STEPS:
+                    CPU_STEPS[app] = min(steps) - 1
+                    note = f"{app}: the {side} host fails step {min(steps)} of tests/e2e.json here; CPU over steps 1-{CPU_STEPS[app]} and 1 s for both"
+                    notes.append(note)
+                    print(note, flush=True)
         for number in range(args.rounds):
             round_of(args, store, app, number, logs)
         rounds[app] = args.rounds
@@ -194,7 +216,7 @@ def main():
                 row.append(f"{a} / **{b}**")
                 lost.append(f"{app} {key}")
         lines.append(f"| {app} | {rounds[app]} | " + " | ".join(row) + " |")
-    lines += ["", "C / Rust, medians; bold is the lower."]
+    lines += ["", "C / Rust, medians; bold is the lower."] + [f"- {note}" for note in notes]
     sizes = []
     for what, c_path, r_path in (("binary", args.c_binary, args.rust_binary), ("archive (.tar.gz)", args.c_archive, args.rust_archive)):
         if c_path and r_path:
@@ -212,7 +234,7 @@ def main():
             f.write(text + "\n")
     if args.json:
         with open(args.json, "w") as f:
-            json.dump({"label": args.label, "rounds": rounds, "samples": store, "lost": lost}, f)
+            json.dump({"label": args.label, "rounds": rounds, "notes": notes, "samples": store, "lost": lost}, f)
     if lost:
         print("C is not lower in: " + ", ".join(lost))
         return 1
