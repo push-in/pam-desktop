@@ -518,7 +518,7 @@ jobs:
         run: |
           # Diagnostics only. The Rust host from the release's sources with
           # symbols (profile performance: fat LTO, codegen-units 1). Per
-          # case, 5 runs of each host alternating (after one of each not
+          # case, 5 runs of each host in ABBA order (after one of each not
           # counted), the pam-desktop process sampled on CPU at 997 Hz
           # (scripts/bench/dtrace_run.sh); the main thread's ms per
           # function, C minus Rust (scripts/bench/dtrace_top.py). Cases: the
@@ -542,7 +542,9 @@ jobs:
             seconds=6; [ "$kind" = cpu ] && seconds=12
             cs="" rs=""
             for run in 0 1 2 3 4 5; do
-              for side in c rust; do
+              # ABBA: C first on even runs, Rust first on odd ones.
+              order="c rust"; [ $((run % 2)) = 1 ] && order="rust c"
+              for side in $order; do
                 host=$c; [ $side = rust ] && host=$rust
                 file="$out/$app-$kind-$side-$run.txt"
                 scripts/bench/dtrace_run.sh "$host" "$dir" "$script" "$file" $seconds
