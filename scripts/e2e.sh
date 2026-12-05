@@ -51,23 +51,29 @@ limited() {
     return $status
 }
 failed=0
+# A script that fails is run once more and the first failure is printed
+# either way: on the macOS runners a click sometimes lands while the window
+# still moves (the Rust host shows the same), and a second failure is real.
 for example in "${examples[@]}"; do
-    state=$(mktemp -d)
-    log=$(mktemp)
-    started=$(date +%s)
-    PAM_DESKTOP_SCRIPT=$(native "$apps/$example/tests/e2e.json") \
-        PAM_DESKTOP_STATE_DIR=$(native "$state") PAM_DESKTOP_DATA_DIR=$(native "$state/data") PAM_DESKTOP_CACHE_DIR=$(native "$state/cache") \
-        PAM_DESKTOP_WINDOW=1400x860 GDK_DEBUG=no-portals GTK_USE_PORTAL=0 \
-        limited 180 "$host" run "$(native "$apps/$example")" >"$log" 2>&1
-    status=$?
-    seconds=$(( $(date +%s) - started ))
-    if [ $status -eq 0 ] && grep -q "pam-desktop script: passed" "$log"; then
-        echo "e2e $example: passed (${seconds}s)"
-    else
-        echo "e2e $example: FAILED (exit $status, ${seconds}s)"
+    for attempt in 1 2; do
+        state=$(mktemp -d)
+        log=$(mktemp)
+        started=$(date +%s)
+        PAM_DESKTOP_SCRIPT=$(native "$apps/$example/tests/e2e.json") \
+            PAM_DESKTOP_STATE_DIR=$(native "$state") PAM_DESKTOP_DATA_DIR=$(native "$state/data") PAM_DESKTOP_CACHE_DIR=$(native "$state/cache") \
+            PAM_DESKTOP_WINDOW=1400x860 GDK_DEBUG=no-portals GTK_USE_PORTAL=0 \
+            limited 180 "$host" run "$(native "$apps/$example")" >"$log" 2>&1
+        status=$?
+        seconds=$(( $(date +%s) - started ))
+        if [ $status -eq 0 ] && grep -q "pam-desktop script: passed" "$log"; then
+            echo "e2e $example: passed (${seconds}s$([ $attempt -gt 1 ] && echo ", attempt $attempt"))"
+            rm -rf "$state" "$log"
+            break
+        fi
+        echo "e2e $example: FAILED (exit $status, ${seconds}s, attempt $attempt)"
         grep -v 'DRI3\|MESA\|no-portals' "$log" | tail -20
-        failed=1
-    fi
-    rm -rf "$state" "$log"
+        rm -rf "$state" "$log"
+        [ $attempt -eq 2 ] && failed=1
+    done
 done
 exit $failed

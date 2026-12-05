@@ -420,73 +420,43 @@ jobs:
               done
             done
           done
-      - name: Frames and GL programs on Linux (both hosts)
+      - name: GTK calls per host on Linux (uprobes, both hosts)
         if: runner.os == 'Linux'
         run: |
-          # The first 8 steps once warm, then with GDK_DEBUG=frames and
-          # GSK_DEBUG=shaders: how many frames each host draws and which GL
-          # programs and textures GSK makes (llvmpipe compiles on the UI thread).
-          for app in trello spotify; do
-            for host in c/pam-desktop-*/bin/pam-desktop rust/pam-desktop-*/bin/pam-desktop; do
-              for pass in warm debug; do
-                state=$(mktemp -d)
-                python3 -c "import json,sys; s=json.load(open(sys.argv[1])); json.dump(s[:8], open(sys.argv[2],'w'))" \
-                  "$RUNNER_TEMP/pam-e2e/$app/tests/e2e.json" "$state/script.json"
-                debug=""
-                [ "$pass" = debug ] && debug="GDK_DEBUG=frames GSK_DEBUG=shaders"
-                env $debug PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
-                  PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 GTK_USE_PORTAL=0 \
-                  dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24 -nolisten tcp" "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/log" 2>&1 || true
-                if [ "$pass" = debug ]; then
-                  echo "== $app $host: $(grep -c . "$state/log") lines; $(grep 'pam-desktop script:' "$state/log" | tail -1)"
-                  grep -v 'pam-desktop script' "$state/log" | sed -E 's/[0-9]+(\.[0-9]+)?/N/g' | sort | uniq -c | sort -rn | head -40
-                fi
-                rm -rf "$state"
-              done
-            done
+          # The first 8 steps once warm, then counted: how often each host
+          # makes GTK lay out, snapshot and render, and how many textures
+          # it makes (the same core trace, so differences are the backend's).
+          perf=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -1)
+          [ -x "$perf" ] || { echo "no perf"; exit 0; }
+          gtk=$(ldconfig -p | awk '/libgtk-4.so.1 /{print $NF; exit}')
+          for fn in gsk_renderer_render gtk_widget_measure gtk_widget_size_allocate gtk_widget_queue_resize \
+                    gtk_widget_queue_draw gtk_widget_snapshot_child gtk_snapshot_append_texture \
+                    gtk_snapshot_append_scaled_texture gdk_memory_texture_new gtk_snapshot_append_cairo \
+                    gtk_snapshot_push_rounded_clip gtk_snapshot_append_node gtk_snapshot_push_clip \
+                    gtk_widget_set_child_visible gtk_widget_insert_before gtk_widget_unparent gtk_widget_add_css_class; do
+            sudo "$perf" probe -q -x "$gtk" -a "$fn" 2>/dev/null || echo "no probe for $fn"
           done
-      # Diagnostics only: the Rust host built from the same sources as the
-      # release (fat LTO, codegen-units 1) but with symbols, so the samples
-      # can be set side by side function by function.
-      - uses: actions/checkout@v7
-        if: runner.os == 'macOS'
-        with:
-          ref: ${{ env.RUST_SOURCES }}
-          path: rust-reference
-      - name: The Rust host with symbols (33c43cd, profile performance)
-        if: runner.os == 'macOS'
-        run: |
-          command -v cargo >/dev/null || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; export PATH="$HOME/.cargo/bin:$PATH"; }
-          (cd rust-reference && cargo build --profile performance --locked -p pam-desktop-host)
-          ls -la rust-reference/target/performance/pam-desktop
-      - name: Where the CPU goes on macOS (sample, C and Rust with symbols)
-        if: runner.os == 'macOS'
-        run: |
-          # The first 8 steps, 3 runs per host alternating, each sampled
-          # every 1 ms from just after launch to exit: the main thread's
-          # busy samples per frame, summed, C minus Rust (the system frames
-          # are named alike in both), then the C host's own top frames.
-          for app in vscode slack trello; do
-            c="" r=""
-            for run in 1 2 3; do
-              for host in c/pam-desktop-*/bin/pam-desktop rust-reference/target/performance/pam-desktop; do
+          events=$(sudo "$perf" probe -l 2>/dev/null | awk '{print $1}' | paste -sd, -)
+          echo "events: $events"
+          [ -n "$events" ] || exit 0
+          for app in trello spotify slack; do
+            for host in c/pam-desktop-*/bin/pam-desktop rust/pam-desktop-*/bin/pam-desktop; do
+              for pass in warm count; do
                 state=$(mktemp -d)
                 python3 -c "import json,sys; s=json.load(open(sys.argv[1])); json.dump(s[:8], open(sys.argv[2],'w'))" \
                   "$RUNNER_TEMP/pam-e2e/$app/tests/e2e.json" "$state/script.json"
-                PAM_DESKTOP_PROFILE=1 PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
-                  PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/log" 2>&1 &
-                pid=$!
-                file="$RUNNER_TEMP/sample-$app-$run-$(basename "$(dirname "$(dirname "$host")")").txt"
-                sample "$pid" 30 1 -mayDie -file "$file" > /dev/null 2>&1 || true
-                wait "$pid" || true
-                grep -h 'profile\] text' "$state/log" || true
-                case "$host" in c/*) c="$c${c:+,}$file" ;; *) r="$r${r:+,}$file" ;; esac
-                rm -rf "$state"
+                stat=""
+                [ "$pass" = count ] && stat="sudo -E $perf stat -x , -o $state/stat -e $events -- sudo -E -u $USER"
+                $stat env PATH="$PATH" PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
+                  PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 GDK_DEBUG=no-portals GTK_USE_PORTAL=0 \
+                  dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24 -nolisten tcp" "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/log" 2>&1 || true
+                if [ "$pass" = count ]; then
+                  echo "== $app $host: $(grep 'pam-desktop script:' "$state/log" | tail -1)"
+                  sudo cat "$state/stat" | awk -F, '/probe/ { sub(/^[^:]*:/, "", $3); printf "  %8s  %s\n", $1, $3 }'
+                fi
+                sudo rm -rf "$state"
               done
             done
-            echo "== sample $app, 3 runs each"
-            python3 scripts/bench/sample_top.py --diff "$c" "$r" 45
-            python3 scripts/bench/sample_top.py "${c%%,*}" 30 __NSThreadPerformPerform
           done
       - name: CPU per thread on macOS (both hosts, 5 runs each, alternating)
         if: runner.os == 'macOS'

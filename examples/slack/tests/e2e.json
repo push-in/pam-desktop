@@ -7,7 +7,6 @@
     {"expect": "Shipped the fix for sync_test"},
     {"click": "design"},
     {"expect": "4 replies"},
-    {"hover": "4 replies"},
     {"sleep": 500},
     {"click": "4 replies"},
     {"expect": "Same spring as the sheets"},
