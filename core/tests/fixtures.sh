@@ -20,7 +20,9 @@ run() {
         rm -rf "$work/sandbox"
         env -u LC_ALL -u LC_NUMERIC -u TZ LANG=pt_BR.UTF-8 "$program" "$work/sandbox" | sed "$mask_probe"
     else
-        "$program" 2>/dev/null
+        # The fixed-pitch family is the system's (PD_MONOSPACE, as in Rust's
+        # chrome.rs): Menlo on macOS, Consolas on Windows; recorded on Linux.
+        "$program" 2>/dev/null | sed 's/ s4d656e6c6f / s6d6f6e6f7370616365 /g; s/ s436f6e736f6c6173 / s6d6f6e6f7370616365 /g'
     fi
 }
 # The modules' `tz` cases with TZ unset read the system zone (/etc/localtime),

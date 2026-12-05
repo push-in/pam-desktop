@@ -338,6 +338,11 @@ def route(s, url, mode="ok", status=200, declared="auto", body=b"", headers=None
         declared = len(body)
     if chunk is None:
         chunk = rng.choice([3, 1000, 65536, 65536])
+        if chunk == 3 and len(body) > 1000:
+            # 3-byte reads of a large body outlast the case's waits on a slow
+            # (sanitizer) build: how far the download got would depend on
+            # the machine. Same draw, so the other cases do not change.
+            chunk = 1000
     packed = "".join("%s:%s\n" % kv for kv in (headers or []))
     s.add("route %s %s %d %s %d %s %s" % (hx(url), mode, status, "-" if declared is None else declared,
                                            chunk, hx(packed), hx(body)))

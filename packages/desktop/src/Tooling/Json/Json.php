@@ -697,8 +697,10 @@ final class Json
 
     private static function utf8(int $code): string
     {
+        // Code points here are 0..0x10FFFF: the masks only tell static
+        // analysis that every byte is in 0..255.
         if ($code < 0x80) {
-            return chr($code);
+            return chr($code & 0x7F);
         }
         if ($code < 0x800) {
             return chr(0xC0 | $code >> 6).chr(0x80 | $code & 0x3F);
@@ -706,7 +708,7 @@ final class Json
         if ($code < 0x10000) {
             return chr(0xE0 | $code >> 12).chr(0x80 | $code >> 6 & 0x3F).chr(0x80 | $code & 0x3F);
         }
-        return chr(0xF0 | $code >> 18).chr(0x80 | $code >> 12 & 0x3F).chr(0x80 | $code >> 6 & 0x3F).chr(0x80 | $code & 0x3F);
+        return chr(0xF0 | $code >> 18 & 0x07).chr(0x80 | $code >> 12 & 0x3F).chr(0x80 | $code >> 6 & 0x3F).chr(0x80 | $code & 0x3F);
     }
 
     /** @return array{int, int} */

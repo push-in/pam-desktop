@@ -9,8 +9,9 @@
  *   passed_ms       spawn to the host's "pam-desktop script: passed" line in
  *                   $PROBE_LOG (-1 when it did not print one)
  *   status          exit status (-1 when killed by the timeout or a signal)
- *   cpu_host_s      user + system time of the host process alone (last
- *                   sample, taken every 2 ms); cpu_host_sys_s: the system part
+ *   cpu_host_s      CPU time of the host process alone (last sample, taken
+ *                   every 2 ms; Linux: the threads' schedstat nanoseconds);
+ *                   cpu_host_sys_s: the system part (Linux: 10 ms ticks)
  *   wakeups         the host's wake-ups (macOS: idle + interrupt wake-ups;
  *                   Linux: context switches), last sample
  *   cpu_total_s     user + system time of the host and every descendant it
@@ -171,6 +172,64 @@ static uint64_t rss_of(pid_t pid)
 }
 
 /* *wakeups: context switches (voluntary + involuntary) so far. */
+/* Nanoseconds on the CPU of every thread the host ever had
+   (/proc/<pid>/task/<tid>/schedstat): finer than the 10 ms ticks of
+   /proc/<pid>/stat, and a thread keeps counting after it ended. -1 when the
+   kernel has no schedstat. */
+#define MAX_THREADS 4096
+static pid_t thread_ids[MAX_THREADS];
+static uint64_t thread_ns[MAX_THREADS];
+static int thread_count;
+
+static double scheduled_s(pid_t pid)
+{
+    char path[64];
+    snprintf(path, sizeof path, "/proc/%d/task", (int)pid);
+    DIR *tasks = opendir(path);
+    if (tasks == NULL) {
+        return -1;
+    }
+    struct dirent *entry;
+    int read_any = 0;
+    while ((entry = readdir(tasks)) != NULL) {
+        pid_t tid = (pid_t)strtol(entry->d_name, NULL, 10);
+        if (tid <= 0) {
+            continue;
+        }
+        char stat_path[96];
+        snprintf(stat_path, sizeof stat_path, "/proc/%d/task/%d/schedstat", (int)pid, (int)tid);
+        FILE *file = fopen(stat_path, "r");
+        unsigned long long ns = 0;
+        int ok = file != NULL && fscanf(file, "%llu", &ns) == 1;
+        if (file != NULL) {
+            fclose(file);
+        }
+        if (!ok) {
+            continue;
+        }
+        read_any = 1;
+        int i = 0;
+        while (i < thread_count && thread_ids[i] != tid) {
+            i++;
+        }
+        if (i == thread_count && thread_count < MAX_THREADS) {
+            thread_ids[thread_count++] = tid;
+        }
+        if (i < thread_count && ns > thread_ns[i]) {
+            thread_ns[i] = ns;
+        }
+    }
+    closedir(tasks);
+    if (!read_any) {
+        return -1;
+    }
+    uint64_t total = 0;
+    for (int i = 0; i < thread_count; i++) {
+        total += thread_ns[i];
+    }
+    return (double)total / 1e9;
+}
+
 static double cpu_of(pid_t pid, double *system_s, uint64_t *wakeups)
 {
     char path[64], line[1024];
@@ -202,6 +261,12 @@ static double cpu_of(pid_t pid, double *system_s, uint64_t *wakeups)
         }
     }
     fclose(file);
+    if (seconds >= 0) {
+        double scheduled = scheduled_s(pid);
+        if (scheduled >= 0) {
+            seconds = scheduled;
+        }
+    }
     return seconds;
 }
 
