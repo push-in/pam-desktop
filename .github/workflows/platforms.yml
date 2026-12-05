@@ -113,9 +113,36 @@ jobs:
           path: corpus
           retention-days: 5
 
+  corpus-check:
+    name: Trace corpus on ${{ matrix.name }}
+    needs: corpus
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            runner: macos-15
+          - name: macOS Intel
+            runner: macos-15-intel
+          - name: Linux arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: corpus
+          path: corpus
+      - name: The trace driver (release flags) writes the Linux x86_64 bytes on every trace
+        run: |
+          lto=-flto=thin
+          cc --version | grep -qi clang || lto="-flto=auto -ffat-lto-objects"
+          make -C core BUILD="$PWD/build/corpus" CFLAGS="-O3 $lto" all
+          DRIVER=build/corpus/trace_driver scripts/bench/drive-corpus.sh corpus "$RUNNER_TEMP/driven" corpus/driven
+
   test:
     name: Tests ${{ matrix.name }}
-    needs: corpus
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -168,14 +195,6 @@ jobs:
           security default-keychain -d user -s "$old"
           security delete-keychain "$k"
           exit $status
-      - uses: actions/download-artifact@v4
-        with:
-          name: corpus
-          path: corpus
-      - name: The trace driver gives the Linux x86_64 bytes on every trace
-        run: |
-          make -C core BUILD="$PWD/build/corpus" CFLAGS="-O3 -flto=thin" all
-          DRIVER=build/corpus/trace_driver scripts/bench/drive-corpus.sh corpus "$RUNNER_TEMP/driven" corpus/driven
       - name: Build the host
         run: make
       - name: End-to-end scripts of the four clones
