@@ -268,6 +268,9 @@ def main():
     if sizes:
         lines += ["", "| Size | C | Rust 2.3.1 |", "| --- | --- | --- |"] + sizes
     text = "\n".join(lines) + "\n"
+    if logs:
+        print(f"{len(logs)} runs did not pass; the last lines of the first ones:")
+        print("\n".join(logs[:6]), flush=True)
     print(text)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:

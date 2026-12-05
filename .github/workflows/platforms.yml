@@ -78,6 +78,13 @@ jobs:
           name: host-${{ matrix.target }}
           path: dist/pam-desktop-*
           if-no-files-found: error
+      # The same host before stripping, for the bench's profile (Linux).
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: host-symbols-${{ matrix.target }}
+          path: build/host/pam-desktop
+          if-no-files-found: error
           retention-days: 5
 
   corpus:
@@ -245,11 +252,13 @@ jobs:
           retention-days: 3
       - name: Keychain interop with the security CLI (throwaway keychain)
         if: runner.os == 'macOS'
+        timeout-minutes: 10
         run: |
           k="$RUNNER_TEMP/pam-test.keychain-db"
           old=$(security default-keychain -d user | tr -d ' "')
           security create-keychain -p pamtest "$k"
           security unlock-keychain -p pamtest "$k"
+          security set-keychain-settings "$k"
           security default-keychain -d user -s "$k"
           status=0
           PAM_TEST_KEYCHAIN=1 build/test/host/host_test || status=$?
@@ -374,6 +383,43 @@ jobs:
               done
             done
           done
+      - uses: actions/download-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: host-symbols-${{ matrix.target }}
+          path: c-symbols
+      - name: Where the CPU goes on Linux (perf, both hosts)
+        if: runner.os == 'Linux'
+        run: |
+          # The first 8 steps, sampled at 4 kHz: CPU per thread and library,
+          # then the busiest functions of each host (the C host with its
+          # symbols; the Rust release is stripped, its own code is one row).
+          sudo apt-get install -y --no-install-recommends "linux-tools-$(uname -r)" linux-tools-common > /dev/null 2>&1 \
+            || sudo apt-get install -y --no-install-recommends linux-tools-azure linux-tools-common > /dev/null 2>&1 || true
+          perf=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -1)
+          [ -x "$perf" ] || { echo "no perf for $(uname -r)"; exit 0; }
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 > /dev/null
+          chmod +x c-symbols/pam-desktop
+          for app in spotify trello slack; do
+            for host in c-symbols/pam-desktop rust/pam-desktop-*/bin/pam-desktop; do
+              for pass in warm profile; do
+                state=$(mktemp -d)
+                python3 -c "import json,sys; s=json.load(open(sys.argv[1])); json.dump(s[:8], open(sys.argv[2],'w'))" \
+                  "$RUNNER_TEMP/pam-e2e/$app/tests/e2e.json" "$state/script.json"
+                record=""
+                [ "$pass" = profile ] && record="$perf record -q -F 4000 -o $state/perf.data --"
+                PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
+                  PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 GDK_DEBUG=no-portals GTK_USE_PORTAL=0 \
+                  dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24 -nolisten tcp" $record "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/log" 2>&1 || true
+                if [ "$pass" = profile ]; then
+                  echo "== perf $app $host: $(grep 'pam-desktop script:' "$state/log" | tail -1)"
+                  "$perf" report -i "$state/perf.data" --stdio --no-children --sort comm,dso --percent-limit 0.7 2>/dev/null | grep -v '^#' | grep -v '^$' | head -30
+                  "$perf" report -i "$state/perf.data" --stdio --no-children --comms pam-desktop --sort dso,sym --percent-limit 0.4 2>/dev/null | grep -v '^#' | grep -v '^$' | head -60
+                fi
+                rm -rf "$state"
+              done
+            done
+          done
       # Diagnostics only: the Rust host built from the same sources as the
       # release (fat LTO, codegen-units 1) but with symbols, so the samples
       # can be set side by side function by function.
@@ -394,11 +440,15 @@ jobs:
           # The whole startup and the first 8 steps, sampled every 1 ms: the
           # frames the main thread is busy under, then the breakdown under
           # the runtime's pump and under Core Animation's commit (drawing).
-          for app in slack spotify vscode; do
+          for app in slack spotify trello vscode; do
             for host in c/pam-desktop-*/bin/pam-desktop rust-reference/target/performance/pam-desktop; do
               state=$(mktemp -d)
               python3 -c "import json,sys; s=json.load(open(sys.argv[1])); json.dump(s[:8], open(sys.argv[2],'w'))" \
                 "$RUNNER_TEMP/pam-e2e/$app/tests/e2e.json" "$state/script.json"
+              # One run first, unsampled: the files and the caches warm for both.
+              PAM_DESKTOP_PROFILE=1 PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/w" PAM_DESKTOP_DATA_DIR="$state/w/data" \
+                PAM_DESKTOP_CACHE_DIR="$state/w/cache" PAM_DESKTOP_WINDOW=1400x860 "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/warm.log" 2>&1 || true
+              grep -h 'profile\] text' "$state/warm.log" || true
               sample -wait -mayDie pam-desktop 12 1 -file "$state/sample.txt" > "$state/sample.log" 2>&1 &
               sampler=$!
               PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
@@ -415,6 +465,48 @@ jobs:
               rm -rf "$state"
             done
           done
+      - name: CPU per thread on macOS (both hosts, 5 runs each, alternating)
+        if: runner.os == 'macOS'
+        run: |
+          # The first 8 steps of each app; per thread name, the median over
+          # the runs of user + system ms (scripts/bench/threads.c).
+          cc -O2 -o build/bench/threads scripts/bench/threads.c
+          out=$(mktemp)
+          for app in slack spotify trello vscode; do
+            for run in 1 2 3 4 5; do
+              for side in c rust; do
+                host=$(ls $side/pam-desktop-*/bin/pam-desktop)
+                state=$(mktemp -d)
+                python3 -c "import json,sys; s=json.load(open(sys.argv[1])); json.dump(s[:8], open(sys.argv[2],'w'))" \
+                  "$RUNNER_TEMP/pam-e2e/$app/tests/e2e.json" "$state/script.json"
+                PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
+                  PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/log" 2>&1 &
+                build/bench/threads $! | sed "s/^/$app\t$side\t$run\t/" >> "$out"
+                wait || true
+                rm -rf "$state"
+              done
+            done
+          done
+          python3 - "$out" <<'PY'
+          import collections, statistics, sys
+          runs = collections.defaultdict(lambda: collections.defaultdict(float))
+          for line in open(sys.argv[1]):
+              app, side, run, name, ms, _ = line.rstrip("\n").split("\t")
+              runs[(app, side, run)][name] += float(ms)
+          for app in ("slack", "spotify", "trello", "vscode"):
+              names = sorted({n for (a, _, _), t in runs.items() if a == app for n in t})
+              print(f"== {app}: median ms per thread, C / Rust")
+              rows = []
+              for name in names + ["(all)"]:
+                  med = []
+                  for side in ("c", "rust"):
+                      values = [sum(t.values()) if name == "(all)" else t.get(name, 0.0)
+                                for (a, s, _), t in runs.items() if a == app and s == side]
+                      med.append(statistics.median(values) if values else 0.0)
+                  rows.append((max(med), name, med))
+              for _, name, (c, r) in sorted(rows, reverse=True)[:14]:
+                  print(f"  {c:8.1f} / {r:8.1f}  {name}")
+          PY
       - name: Measure (C and Rust alternating)
         run: |
           set -- python3 scripts/bench/compare.py --probe build/bench/probe \

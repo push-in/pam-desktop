@@ -232,11 +232,26 @@ static bool quarter_positions(const CGPoint *positions, size_t count, CGAffineTr
 }
 @end
 
+/* PAM_DESKTOP_PROFILE=1: how often the typesetter works, printed at exit. */
+static struct {
+    unsigned long measures, hits, loads, rewraps;
+} COUNTS;
+
+static void print_counts(void)
+{
+    fprintf(stderr, "[pam-desktop profile] text: %lu measures, %lu cached, %lu loads, %lu rewraps\n", COUNTS.measures,
+            COUNTS.hits, COUNTS.loads, COUNTS.rewraps);
+}
+
 static PABTypesetter *typesetter(void)
 {
     static PABTypesetter *shared;
-    if (!shared)
+    if (!shared) {
         shared = [PABTypesetter new];
+        const char *profile = getenv("PAM_DESKTOP_PROFILE");
+        if (profile && !strcmp(profile, "1"))
+            atexit(print_counts);
+    }
     return shared;
 }
 
@@ -815,6 +830,7 @@ typedef struct box_range {
     memcpy(&bits, &width, sizeof bits);
     if (t->loaded_serial == serial && t->loaded_width == bits)
         return;
+    COUNTS.loads++;
     CGFloat column = isfinite(width) ? (CGFloat)fmaxf(width, 0.0f) : UNBOUNDED;
     PABWordContainer *container = t->container;
     container.size = NSMakeSize(column, UNBOUNDED);
@@ -839,6 +855,7 @@ typedef struct box_range {
     t->loaded_width = bits;
     if (wrap == PAM_DESKTOP_TEXT_WRAP_WORD && isfinite(width) && breaks_inside_a_word(t)) {
         container->wide = true;
+        COUNTS.rewraps++;
         [t->manager invalidateLayoutForCharacterRange:NSMakeRange(0, t->storage.length) actualCharacterRange:NULL];
     }
 }
@@ -1204,8 +1221,11 @@ pam_desktop_text_metrics text_measure(const pam_desktop_text_block *block, float
     PABTypesetter *t = typesetter();
     NSData *key = layout_key(block);
     NSUInteger found = [t->measured_keys indexOfObject:key];
-    if (found != NSNotFound)
+    COUNTS.measures++;
+    if (found != NSNotFound) {
+        COUNTS.hits++;
         return [t->measured[found] reported:max_width];
+    }
     PABParagraph *paragraph = [[PABParagraph alloc] initWithBlock:block];
     pam_desktop_text_metrics metrics = [paragraph reported:max_width];
     if (t->measured.count >= MEASURE_CACHE_LIMIT) {

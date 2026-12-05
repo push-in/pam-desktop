@@ -1497,6 +1497,7 @@ static void size_prepared(GdkPixbufLoader *loader, int width, int height, gpoint
 }
 
 typedef struct {
+    PgtkBackend *self;
     pam_desktop_image_key key;
     pam_desktop_image_source_kind kind;
     pam_desktop_bytes bytes;
@@ -1570,34 +1571,6 @@ static void decode_image(Decode *decode)
     g_object_unref(loader);
 }
 
-typedef struct Waiting Waiting;
-
-typedef struct {
-    Decode *decode;
-    GAsyncQueue *results;
-    Waiting *waiting;
-} Job;
-
-static gboolean receive_image(gpointer data);
-static void waiting_free(gpointer data);
-
-static gpointer decode_worker(gpointer data)
-{
-    Job *job = data;
-    decode_image(job->decode);
-    /* The source bytes are no longer needed. */
-    if (job->decode->kind == PAM_DESKTOP_IMAGE_SOURCE_BYTES && job->decode->bytes.release)
-        job->decode->bytes.release(job->decode->bytes.owner);
-    g_async_queue_push(job->results, job->decode);
-    /* The result reaches the UI thread at default priority once it is
-       there: nothing polls for it meanwhile (an idle source that kept
-       returning "continue" spun the main loop and held back redraws). */
-    g_idle_add_full(G_PRIORITY_DEFAULT, receive_image, job->waiting, waiting_free);
-    g_async_queue_unref(job->results);
-    g_free(job);
-    return NULL;
-}
-
 static void push_image_failed(PgtkBackend *self, pam_desktop_image_key key, const char *message)
 {
     pam_desktop_backend_event event = {.kind = PAM_DESKTOP_EVENT_IMAGE_FAILED};
@@ -1615,41 +1588,88 @@ static void decode_free(Decode *decode)
     g_free(decode);
 }
 
-struct Waiting {
-    PgtkBackend *self;
-    GAsyncQueue *results;
-    pam_desktop_image_key key;
-};
+/* Decoded images reach the UI thread together: once no decode is left in
+   flight, or 100 ms after a result is waiting. Nothing polls meanwhile, so
+   the text of a window is drawn while its pictures decode, and the pictures
+   that come out of one burst are laid out and drawn once, not once each. */
+#define IMAGE_BATCH_WAIT_MS 100
+static GMutex IMAGE_LOCK;
+static GQueue IMAGE_DONE = G_QUEUE_INIT;
+static unsigned IMAGES_IN_FLIGHT;
+static bool IMAGE_IDLE_PENDING, IMAGE_TIMER_PENDING;
 
-/* Runs once, when the worker has pushed its result. */
-static gboolean receive_image(gpointer data)
+/* UI thread: every result there is, in the order they finished. */
+static void deliver_images(void)
 {
-    Waiting *waiting = data;
-    Decode *decode = g_async_queue_try_pop(waiting->results);
-    if (!decode)
-        return G_SOURCE_CONTINUE;
-    PgtkBackend *self = waiting->self;
-    if (decode->error) {
-        push_image_failed(self, waiting->key, decode->error);
-    } else {
-        GdkMemoryFormat format = decode->alpha ? GDK_MEMORY_R8G8B8A8 : GDK_MEMORY_R8G8B8;
-        GdkTexture *texture = gdk_memory_texture_new(decode->width, decode->height, format, decode->pixels,
-                                                     decode->stride);
-        g_hash_table_insert(self->textures, g_memdup2(&waiting->key, sizeof waiting->key), texture);
-        pam_desktop_backend_event event = {.kind = PAM_DESKTOP_EVENT_IMAGE_LOADED};
-        event.u.image_loaded.key = waiting->key;
-        event.u.image_loaded.size = (pam_desktop_size){(float)decode->width, (float)decode->height};
-        pam_desktop_event_queue_push(self->events, &event);
+    g_mutex_lock(&IMAGE_LOCK);
+    GQueue done = IMAGE_DONE;
+    IMAGE_DONE = (GQueue)G_QUEUE_INIT;
+    g_mutex_unlock(&IMAGE_LOCK);
+    for (GList *item = done.head; item; item = item->next) {
+        Decode *decode = item->data;
+        PgtkBackend *self = decode->self;
+        if (decode->error) {
+            push_image_failed(self, decode->key, decode->error);
+        } else {
+            GdkMemoryFormat format = decode->alpha ? GDK_MEMORY_R8G8B8A8 : GDK_MEMORY_R8G8B8;
+            GdkTexture *texture = gdk_memory_texture_new(decode->width, decode->height, format, decode->pixels,
+                                                         decode->stride);
+            g_hash_table_insert(self->textures, g_memdup2(&decode->key, sizeof decode->key), texture);
+            pam_desktop_backend_event event = {.kind = PAM_DESKTOP_EVENT_IMAGE_LOADED};
+            event.u.image_loaded.key = decode->key;
+            event.u.image_loaded.size = (pam_desktop_size){(float)decode->width, (float)decode->height};
+            pam_desktop_event_queue_push(self->events, &event);
+        }
+        decode_free(decode);
     }
-    decode_free(decode);
+    g_list_free(done.head);
+}
+
+static gboolean deliver_images_idle(gpointer data)
+{
+    g_mutex_lock(&IMAGE_LOCK);
+    IMAGE_IDLE_PENDING = false;
+    g_mutex_unlock(&IMAGE_LOCK);
+    deliver_images();
     return G_SOURCE_REMOVE;
 }
 
-static void waiting_free(gpointer data)
+static gboolean deliver_images_timer(gpointer data)
 {
-    Waiting *waiting = data;
-    g_async_queue_unref(waiting->results);
-    g_free(waiting);
+    g_mutex_lock(&IMAGE_LOCK);
+    IMAGE_TIMER_PENDING = false;
+    g_mutex_unlock(&IMAGE_LOCK);
+    deliver_images();
+    return G_SOURCE_REMOVE;
+}
+
+/* Any thread: `decode` is done (or never started). */
+static void image_finished(Decode *decode)
+{
+    g_mutex_lock(&IMAGE_LOCK);
+    g_queue_push_tail(&IMAGE_DONE, decode);
+    IMAGES_IN_FLIGHT--;
+    if (IMAGES_IN_FLIGHT == 0) {
+        if (!IMAGE_IDLE_PENDING) {
+            IMAGE_IDLE_PENDING = true;
+            g_idle_add_full(G_PRIORITY_DEFAULT, deliver_images_idle, NULL, NULL);
+        }
+    } else if (!IMAGE_TIMER_PENDING) {
+        IMAGE_TIMER_PENDING = true;
+        g_timeout_add_full(G_PRIORITY_DEFAULT, IMAGE_BATCH_WAIT_MS, deliver_images_timer, NULL, NULL);
+    }
+    g_mutex_unlock(&IMAGE_LOCK);
+}
+
+static gpointer decode_worker(gpointer data)
+{
+    Decode *decode = data;
+    decode_image(decode);
+    /* The source bytes are no longer needed. */
+    if (decode->kind == PAM_DESKTOP_IMAGE_SOURCE_BYTES && decode->bytes.release)
+        decode->bytes.release(decode->bytes.owner);
+    image_finished(decode);
+    return NULL;
 }
 
 static void load_image(void *data, pam_desktop_image_key key, const pam_desktop_image_source *source,
@@ -1658,6 +1678,7 @@ static void load_image(void *data, pam_desktop_image_key key, const pam_desktop_
     PgtkBackend *self = data;
     PGTK_SPAN("load_image");
     Decode *decode = g_new0(Decode, 1);
+    decode->self = self;
     decode->key = key;
     decode->kind = source->kind;
     if (source->kind == PAM_DESKTOP_IMAGE_SOURCE_BYTES)
@@ -1665,26 +1686,17 @@ static void load_image(void *data, pam_desktop_image_key key, const pam_desktop_
     else
         decode->path = g_strndup(source->path.ptr, source->path.len);
     decode->limit = has_max_dimension && max_dimension <= (uint32_t)INT32_MAX ? (int)max_dimension : 0;
+    g_mutex_lock(&IMAGE_LOCK);
+    IMAGES_IN_FLIGHT++;
+    g_mutex_unlock(&IMAGE_LOCK);
     /* Decoding runs on a worker thread; only plain pixels cross back to the
        UI thread, where they become a texture without another copy. */
-    GAsyncQueue *results = g_async_queue_new();
-    Waiting *waiting = g_new0(Waiting, 1);
-    waiting->self = self;
-    waiting->results = results;
-    waiting->key = key;
-    Job *job = g_new0(Job, 1);
-    job->decode = decode;
-    job->results = g_async_queue_ref(results);
-    job->waiting = waiting;
-    GThread *thread = g_thread_try_new("pam-image-decode", decode_worker, job, NULL);
+    GThread *thread = g_thread_try_new("pam-image-decode", decode_worker, decode, NULL);
     if (!thread) {
         if (source->kind == PAM_DESKTOP_IMAGE_SOURCE_BYTES && source->bytes.release)
             source->bytes.release(source->bytes.owner);
-        g_async_queue_unref(results);
-        g_free(job);
-        waiting_free(waiting);
-        decode_free(decode);
-        push_image_failed(self, key, "image decoder could not start");
+        decode->error = g_strdup("image decoder could not start");
+        image_finished(decode);
         return;
     }
     g_thread_unref(thread);

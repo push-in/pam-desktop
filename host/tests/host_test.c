@@ -478,20 +478,17 @@ static void rejects_unsafe_relative_paths(void) {
 #ifdef __APPLE__
 /* keyring 3.6.3 (apple-native) items: generic passwords of the user's
  * default keychain, service = application id, account, UTF-8 data; what
- * `security` (and so the Rust host) writes is read back and the other way
- * round. Opt-in (PAM_TEST_KEYCHAIN=1): it writes to the default keychain. */
-static char *security_read(const char *account) {
-    char *command = pam_format("/usr/bin/security find-generic-password -s pam-s7-test.example -a %s -w 2>/dev/null",
+ * `security` (and so the Rust host) writes is read back, and what the host
+ * writes is found under the same service and account. Opt-in
+ * (PAM_TEST_KEYCHAIN=1): it writes to the default keychain. The secret of
+ * an item the host made is not read with `security`: the item trusts its
+ * maker only, and another tool reading it waits for a password dialog. */
+static bool security_finds(const char *account) {
+    char *command = pam_format("/usr/bin/security find-generic-password -s pam-s7-test.example -a %s >/dev/null 2>&1",
                                account);
-    FILE *pipe = popen(command, "r");
+    int status = system(command);
     free(command);
-    if (!pipe) return NULL;
-    char line[256] = {0};
-    char *got = fgets(line, sizeof line, pipe);
-    pclose(pipe);
-    if (!got) return NULL;
-    line[strcspn(line, "\n")] = 0;
-    return pam_strdup(line);
+    return status == 0;
 }
 
 static void macos_keychain_items_are_keyrings(void) {
@@ -507,10 +504,13 @@ static void macos_keychain_items_are_keyrings(void) {
     CHECK(store->get(store, "account", &secret, &length) == PAM_SECRET_NOT_FOUND);
     CHECK(store->set(store, "account", "first", 5) == PAM_SECRET_OK);
     CHECK(store->set(store, "account", "second value", 12) == PAM_SECRET_OK); /* modified in place */
-    char *read = security_read("account");
-    CHECK_STR(read, "second value");
-    free(read);
-    CHECK(system("/usr/bin/security add-generic-password -U -s pam-s7-test.example -a other -w 'from rust'") == 0);
+    CHECK(security_finds("account"));
+    CHECK(store->get(store, "account", &secret, &length) == PAM_SECRET_OK);
+    CHECK(length == 12 && memcmp(secret, "second value", 12) == 0);
+    free(secret);
+    /* -A: any application reads it without a dialog (the host here is a
+       test binary, not the tool that made the item). */
+    CHECK(system("/usr/bin/security add-generic-password -A -U -s pam-s7-test.example -a other -w 'from rust'") == 0);
     CHECK(store->get(store, "other", &secret, &length) == PAM_SECRET_OK);
     CHECK_STR(secret, "from rust");
     free(secret);
@@ -518,6 +518,7 @@ static void macos_keychain_items_are_keyrings(void) {
     CHECK(store->remove(store, "account") == PAM_SECRET_OK);
     CHECK(store->remove(store, "account") == PAM_SECRET_OK);
     CHECK(store->get(store, "account", &secret, &length) == PAM_SECRET_NOT_FOUND);
+    CHECK(!security_finds("account"));
     store->destroy(store);
 }
 #endif

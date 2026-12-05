@@ -28,6 +28,7 @@ BUILD ?= build-debug
 OPTFLAGS = -O1 -g
 LTOFLAGS =
 STRIP_FLAG =
+INSTALL_HOST = cp $(1) $(2)
 else
 # The release profile. The Rust host shipped with opt-level 3, fat LTO and
 # stripped symbols; the C host ships with at least as much. The parity corpus
@@ -35,7 +36,10 @@ else
 BUILD ?= build
 OPTFLAGS = -O3
 LTOFLAGS = $(if $(IS_CLANG),-flto=thin,-flto=auto -ffat-lto-objects)
-STRIP_FLAG = $(if $(filter Darwin,$(UNAME)),-Wl$(,)-dead_strip,-s)
+# Linux: linked with its symbols (build/host/pam-desktop, for profiling),
+# stripped into build/pam-desktop.
+STRIP_FLAG = $(if $(filter Darwin,$(UNAME)),-Wl$(,)-dead_strip,)
+INSTALL_HOST = $(if $(filter Darwin,$(UNAME)),cp $(1) $(2),strip --strip-all -o $(2) $(1))
 endif
 , := ,
 
@@ -59,7 +63,7 @@ $(BUILD)/pam-desktop: FORCE
 		OPT="$(OPTFLAGS) $(LTOFLAGS)" LDFLAGS="$(OPTFLAGS) $(LTOFLAGS) $(STRIP_FLAG)" \
 		CORE_MAKEFLAGS='CFLAGS="$(OPTFLAGS) $(LTOFLAGS)" ENGINE_OPT="$(OPTFLAGS) $(LTOFLAGS)"' \
 		BACKEND_MAKEFLAGS="$(RELEASE_FLAG)" app
-	cp $(ABS_BUILD)/host/pam-desktop $@
+	$(call INSTALL_HOST,$(ABS_BUILD)/host/pam-desktop,$@)
 
 # pam-desktop.exe for Windows x86_64, cross-built with mingw-w64 (Linux, or
 # MSYS2's MINGW64 shell with WINDOWS_PREFIX=). Same release flags; GCC's
