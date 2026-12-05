@@ -40,7 +40,8 @@ APPS = {
     "spotify": ("apps", "Daily Mix 1", "e2e"),
     "trello": ("apps", "Product Launch", "e2e"),
     "vscode": ("apps", "EXPLORER", "e2e"),
-    "terminal": ("examples", "Connected", 3000),
+    # The status bar reads "Connected" only until the shell reports its size.
+    "terminal": ("examples", "×", 3000),
     "counter": ("examples", "Count: 0", 3000),
 }
 KINDS = ("startup", "idle", "cpu")
@@ -126,6 +127,8 @@ def record(store, side, app, kind, result):
     else:
         cells["cpu_host"].append(result["cpu_host_s"])
         cells["cpu_total"].append(result["cpu_total_s"])
+        cells["cpu_host_sys"].append(result["cpu_host_sys_s"])
+        cells["wakeups"].append(result["wakeups"])
 
 
 def medians(store, side, app):
@@ -175,7 +178,9 @@ def main():
     args.apps, args.examples = os.path.abspath(args.apps), os.path.abspath(args.examples)
 
     logs = []
-    store = {side: {app: {key: [] for key, _, _ in CELLS} for app in args.only} for side in ("c", "rust")}
+    extra = ("cpu_host_sys", "wakeups")  # reported, not compared
+    store = {side: {app: {key: [] for key in [k for k, _, _ in CELLS] + list(extra)} for app in args.only}
+             for side in ("c", "rust")}
     rounds = {}
     notes = []
     for app in args.only:
@@ -217,6 +222,10 @@ def main():
                 lost.append(f"{app} {key}")
         lines.append(f"| {app} | {rounds[app]} | " + " | ".join(row) + " |")
     lines += ["", "C / Rust, medians; bold is the lower."] + [f"- {note}" for note in notes]
+    lines += ["", "Over the CPU runs (not compared): host system time s, host wake-ups (macOS) or context switches (Linux), C / Rust:", ""]
+    for app in args.only:
+        c, r = medians(store, "c", app), medians(store, "rust", app)
+        lines.append(f"- {app}: {c['cpu_host_sys']:.3f} / {r['cpu_host_sys']:.3f} s, {c['wakeups']:.0f} / {r['wakeups']:.0f}")
     sizes = []
     for what, c_path, r_path in (("binary", args.c_binary, args.rust_binary), ("archive (.tar.gz)", args.c_archive, args.rust_archive)):
         if c_path and r_path:

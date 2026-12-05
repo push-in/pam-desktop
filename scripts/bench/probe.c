@@ -8,7 +8,9 @@
  *   exit_ms         spawn to exit
  *   status          exit status (-1 when killed by the timeout or a signal)
  *   cpu_host_s      user + system time of the host process alone (last
- *                   sample, taken every 2 ms)
+ *                   sample, taken every 2 ms); cpu_host_sys_s: the system part
+ *   wakeups         the host's wake-ups (macOS: idle + interrupt wake-ups;
+ *                   Linux: context switches), last sample
  *   cpu_total_s     user + system time of the host and every descendant it
  *                   waited for (getrusage RUSAGE_CHILDREN)
  *   rss             [[ms, host bytes, host + descendants bytes], ...] every
@@ -71,7 +73,9 @@ static uint64_t rss_of(pid_t pid)
     return info.pti_resident_size;
 }
 
-static double cpu_of(pid_t pid)
+/* User + system seconds of one process; *wakeups: its idle and interrupt
+   wake-ups so far. */
+static double cpu_of(pid_t pid, double *system, uint64_t *wakeups)
 {
     static mach_timebase_info_data_t base;
     if (base.denom == 0) {
@@ -81,6 +85,8 @@ static double cpu_of(pid_t pid)
     if (proc_pid_rusage(pid, RUSAGE_INFO_V2, (rusage_info_t *)&info) != 0) {
         return -1;
     }
+    *system = (double)info.ri_system_time * base.numer / base.denom / 1e9;
+    *wakeups = info.ri_pkg_idle_wkups + info.ri_interrupt_wkups;
     double ticks = (double)(info.ri_user_time + info.ri_system_time);
     return ticks * base.numer / base.denom / 1e9;
 }
@@ -162,9 +168,22 @@ static uint64_t rss_of(pid_t pid)
     return kb * 1024;
 }
 
-static double cpu_of(pid_t pid)
+/* *wakeups: context switches (voluntary + involuntary) so far. */
+static double cpu_of(pid_t pid, double *system_s, uint64_t *wakeups)
 {
     char path[64], line[1024];
+    snprintf(path, sizeof path, "/proc/%d/status", (int)pid);
+    FILE *status = fopen(path, "r");
+    if (status != NULL) {
+        uint64_t total = 0;
+        while (fgets(line, sizeof line, status) != NULL) {
+            if (strncmp(line, "voluntary_ctxt_switches:", 24) == 0 || strncmp(line, "nonvoluntary_ctxt_switches:", 27) == 0) {
+                total += strtoull(strchr(line, ':') + 1, NULL, 10);
+            }
+        }
+        fclose(status);
+        *wakeups = total;
+    }
     snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);
     FILE *file = fopen(path, "r");
     if (file == NULL) {
@@ -177,6 +196,7 @@ static double cpu_of(pid_t pid)
         if (close != NULL &&
             sscanf(close + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu", &user, &system) == 2) {
             seconds = (double)(user + system) / (double)sysconf(_SC_CLK_TCK);
+            *system_s = (double)system / (double)sysconf(_SC_CLK_TCK);
         }
     }
     fclose(file);
@@ -270,7 +290,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "probe: cannot start %s: %s\n", argv[3], strerror(failed));
         return 2;
     }
-    double first_frame = -1, cpu_host = 0, next_sample = start;
+    double first_frame = -1, cpu_host = 0, cpu_host_sys = 0, next_sample = start;
+    uint64_t wakeups = 0;
     size_t samples = 0, room = 1024;
     double (*rss)[3] = malloc(room * sizeof *rss);
     int status = 0, killed = 0;
@@ -284,9 +305,13 @@ int main(int argc, char **argv)
             kill(pid, SIGKILL);
             killed = 1;
         }
-        double cpu = cpu_of(pid);
+        double system = 0;
+        uint64_t woken = wakeups;
+        double cpu = cpu_of(pid, &system, &woken);
         if (cpu >= 0) {
             cpu_host = cpu;
+            cpu_host_sys = system;
+            wakeups = woken;
         }
         if (first_frame < 0 && has_window(pid)) {
             first_frame = now_ms() - start;
@@ -316,8 +341,9 @@ int main(int argc, char **argv)
     double cpu_total = (after.ru_utime.tv_sec - before.ru_utime.tv_sec) + (after.ru_stime.tv_sec - before.ru_stime.tv_sec) +
                        ((after.ru_utime.tv_usec - before.ru_utime.tv_usec) + (after.ru_stime.tv_usec - before.ru_stime.tv_usec)) / 1e6;
     int code = (!killed && WIFEXITED(status)) ? WEXITSTATUS(status) : -1;
-    printf("{\"first_frame_ms\":%.2f,\"exit_ms\":%.2f,\"status\":%d,\"cpu_host_s\":%.4f,\"cpu_total_s\":%.4f,\"rss\":[",
-           first_frame, end - start, code, cpu_host, cpu_total);
+    printf("{\"first_frame_ms\":%.2f,\"exit_ms\":%.2f,\"status\":%d,\"cpu_host_s\":%.4f,\"cpu_host_sys_s\":%.4f,"
+           "\"wakeups\":%llu,\"cpu_total_s\":%.4f,\"rss\":[",
+           first_frame, end - start, code, cpu_host, cpu_host_sys, (unsigned long long)wakeups, cpu_total);
     for (size_t i = 0; i < samples; i++) {
         printf("%s[%.0f,%.0f,%.0f]", i ? "," : "", rss[i][0], rss[i][1], rss[i][2]);
     }

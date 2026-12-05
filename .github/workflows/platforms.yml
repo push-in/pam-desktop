@@ -327,6 +327,39 @@ jobs:
           else
             cc -O2 -o build/bench/probe scripts/bench/probe.c -lX11
           fi
+      - name: Where the time goes before the first content (PAM_DESKTOP_PROFILE=1, both hosts)
+        if: runner.os == 'Linux'
+        run: |
+          for pair in "spotify:Daily Mix 1" "trello:Product Launch" "slack:Acme Inc"; do
+            app=${pair%%:*} text=${pair#*:}
+            for host in c/pam-desktop-*/bin/pam-desktop rust/pam-desktop-*/bin/pam-desktop; do
+              state=$(mktemp -d)
+              echo '[{"wait": "'"$text"'"}]' > "$state/script.json"
+              PAM_DESKTOP_PROFILE=1 PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
+                PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 GDK_DEBUG=no-portals GTK_USE_PORTAL=0 PROBE_LOG="$state/log" \
+                dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24 -nolisten tcp" build/bench/probe 60 -- "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" | cut -c1-120
+              echo "== $app $host"; grep -v 'DRI3\|libEGL' "$state/log" | head -60
+              rm -rf "$state"
+            done
+          done
+      - name: Where the CPU goes on macOS (sample, both hosts, slack and vscode scripts)
+        if: runner.os == 'macOS'
+        run: |
+          for app in slack vscode; do
+            for host in c/pam-desktop-*/bin/pam-desktop rust/pam-desktop-*/bin/pam-desktop; do
+              state=$(mktemp -d)
+              python3 -c "import json,sys; s=json.load(open(sys.argv[1])); json.dump(s[:8], open(sys.argv[2],'w'))" \
+                "$RUNNER_TEMP/pam-e2e/$app/tests/e2e.json" "$state/script.json"
+              PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
+                PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/log" 2>&1 &
+              pid=$!
+              sample "$pid" 10 1 -mayDie -file "$state/sample.txt" > /dev/null 2>&1 || true
+              wait "$pid" || true
+              echo "== $app $host"; tail -3 "$state/log"
+              sed -n '/Sort by top of stack/,/Binary Images/p' "$state/sample.txt" | head -45
+              rm -rf "$state"
+            done
+          done
       - name: Measure (C and Rust alternating)
         run: |
           set -- python3 scripts/bench/compare.py --probe build/bench/probe \
