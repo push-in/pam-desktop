@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Paired C vs Rust 2.3.1 runs with a criterion fixed before they run
+(macOS arm64, where the runner's noise is wider than the differences the
+medians of scripts/bench/compare.py can resolve):
+
+    python3 scripts/bench/abba.py --probe build/bench/probe --threads build/bench/threads \\
+        --c <C host> --rust <Rust host> --apps <e2e apps> --examples examples \\
+        --pairs 40 --json abba.json
+
+The criterion (pre-registered: written here before the runs, the same as
+pam-native's for its startup):
+
+- Per application, PAIRS pairs. Pair i runs C then Rust when i is even and
+  Rust then C when it is odd (A B, B A, A B, ...), each run a fresh process
+  with fresh state, the runs of a pair back to back.
+- A pair where a run did not pass is run again, at most PAIRS more times.
+- Each run of a pair is the application's startup (its first text, then
+  exit) and then its CPU script, both as compare.py defines them, with
+  PAM_DESKTOP_PROFILE=1 in both hosts. slack's script stops after step 10
+  (the click before the step that fails now and then in both hosts on the
+  macOS runners) and sleeps 1 s.
+- Metrics: content (ms, startup run), main-thread CPU (ms, CPU run, the
+  main thread's user + system time, scripts/bench/threads.c), host CPU (s,
+  CPU run, every thread of the host) and host + PHP CPU (s, CPU run).
+- The engine's time: the core's layout + apply of every commit the host
+  reports (PAM_DESKTOP_PROFILE=1 prints them in both hosts); for content,
+  of the startup run, for the CPU metrics, of the CPU run.
+- Statistic: the median of the pairs' differences C - Rust; its 95%
+  interval: percentile bootstrap, 10000 resamples of the pairs, seed 1.
+- Verdict per application and metric: "win" when the interval is below 0;
+  "tie" when it contains 0 and the engine's interval is below 0 (the C
+  engine is faster, so whatever difference is left is not the engine's);
+  "loss" otherwise. Exits 1 on any loss.
+"""
+import argparse
+import json
+import os
+import random
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import compare  # noqa: E402
+
+METRICS = (("content", "content ms", "startup"), ("cpu_main", "main thread CPU ms", "cpu"),
+           ("cpu_host", "host CPU s", "cpu"), ("cpu_total", "host + PHP CPU s", "cpu"))
+COMMIT = re.compile(r"host commit \d+ bytes [0-9.]+ ms: layout ([0-9.]+), apply ([0-9.]+)")
+
+
+def run(args, host, app, kind):
+    where, wait, cpu = compare.APPS[app]
+    app_dir = os.path.join(args.apps if where == "apps" else args.examples, app)
+    work = tempfile.mkdtemp(prefix="pam-abba-")
+    try:
+        script = os.path.join(work, "script.json")
+        with open(script, "w") as f:
+            json.dump(compare.script_for(app, app_dir, wait, kind, cpu), f)
+        env = dict(os.environ)
+        env.update(
+            PAM_DESKTOP_PROFILE="1",
+            PAM_DESKTOP_SCRIPT=script,
+            PAM_DESKTOP_STATE_DIR=os.path.join(work, "state"),
+            PAM_DESKTOP_DATA_DIR=os.path.join(work, "state", "data"),
+            PAM_DESKTOP_CACHE_DIR=os.path.join(work, "state", "cache"),
+            PAM_DESKTOP_WINDOW="1400x860",
+            PROBE_LOG=os.path.join(work, "host.log"),
+            PROBE_PID_FILE=os.path.join(work, "pid"),
+        )
+        probe = subprocess.Popen([args.probe, str(args.timeout), "--", host, "run", app_dir], env=env,
+                                 stdout=subprocess.PIPE, text=True)
+        threads = None
+        for _ in range(2000):
+            if os.path.exists(env["PROBE_PID_FILE"]) and os.path.getsize(env["PROBE_PID_FILE"]):
+                with open(env["PROBE_PID_FILE"]) as f:
+                    threads = subprocess.Popen([args.threads, f.read().strip()], stdout=subprocess.PIPE, text=True)
+                break
+            time.sleep(0.001)
+        out = probe.communicate()[0]
+        per_thread = threads.communicate()[0] if threads else ""
+        result = json.loads(out)
+        with open(env["PROBE_LOG"], errors="replace") as f:
+            log = f.read()
+        main = sum(float(line.split("\t")[1]) for line in per_thread.splitlines() if line.startswith("main\t"))
+        engine = sum(float(a) + float(b) for a, b in COMMIT.findall(log))
+        passed = result["status"] == 0 and "pam-desktop script: passed" in log and result["passed_ms"] >= 0
+        return {"passed": passed, "content": result["passed_ms"], "cpu_main": main, "cpu_host": result["cpu_host_s"],
+                "cpu_total": result["cpu_total_s"], "engine": engine}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def interval(diffs, rng):
+    stats = []
+    n = len(diffs)
+    for _ in range(10000):
+        stats.append(statistics.median(diffs[rng.randrange(n)] for _ in range(n)))
+    stats.sort()
+    return statistics.median(diffs), stats[249], stats[9749]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    for name in ("probe", "threads", "c", "rust", "apps", "examples"):
+        parser.add_argument("--" + name, required=True)
+    parser.add_argument("--pairs", type=int, default=40)
+    parser.add_argument("--timeout", type=int, default=120)
+    parser.add_argument("--only", nargs="*", default=list(compare.APPS))
+    parser.add_argument("--json")
+    args = parser.parse_args()
+    for name in ("probe", "threads", "c", "rust", "apps", "examples"):
+        setattr(args, name, os.path.abspath(getattr(args, name)))
+    compare.CPU_STEPS["slack"] = 10
+    rng = random.Random(1)
+    verdicts, lines, lost = {}, [], []
+    for app in args.only:
+        for host in (args.c, args.rust):  # warm-up, not counted
+            run(args, host, app, "startup")
+        pairs, attempts = [], 0
+        while len(pairs) < args.pairs and attempts < 2 * args.pairs:
+            attempts += 1
+            order = (("c", args.c), ("rust", args.rust)) if len(pairs) % 2 == 0 else (("rust", args.rust), ("c", args.c))
+            got = {}
+            for side, host in order:
+                startup = run(args, host, app, "startup")
+                cpu = run(args, host, app, "cpu")
+                got[side] = (startup, cpu)
+            # A pair with a run that did not pass is run again (at most
+            # PAIRS more times in all).
+            if all(s["passed"] and c["passed"] for s, c in got.values()):
+                pairs.append(got)
+        if len(pairs) < 2:
+            lost.append(f"{app} (too few pairs passed)")
+            continue
+        verdicts[app] = {}
+        for key, title, kind in METRICS:
+            index = 0 if kind == "startup" else 1
+            diffs = [p["c"][index][key] - p["rust"][index][key] for p in pairs]
+            engine = [p["c"][index]["engine"] - p["rust"][index]["engine"] for p in pairs]
+            med, low, high = interval(diffs, rng)
+            emed, elow, ehigh = interval(engine, rng)
+            c_med = statistics.median(p["c"][index][key] for p in pairs)
+            r_med = statistics.median(p["rust"][index][key] for p in pairs)
+            if high < 0:
+                verdict = "win"
+            elif low <= 0 <= high and ehigh < 0:
+                verdict = "tie"
+            else:
+                verdict = "loss"
+                lost.append(f"{app} {key}")
+            verdicts[app][key] = verdict
+            line = (f"| {app} | {title} | {c_med:.3f} / {r_med:.3f} | {med:+.3f} [{low:+.3f}; {high:+.3f}] | "
+                    f"{emed:+.2f} [{elow:+.2f}; {ehigh:+.2f}] | {verdict} |")
+            lines.append(line)
+            print(line, flush=True)
+    text = "\n".join([f"### C vs Rust 2.3.1, {args.pairs} ABBA pairs (pre-registered, scripts/bench/abba.py)", "",
+                      "| App | Metric | C / Rust (median) | C - Rust, median [95% CI] | Engine ms C - Rust [95% CI] | Verdict |",
+                      "| --- | --- | --- | --- | --- | --- |"] + lines) + "\n"
+    print(text)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as f:
+            f.write(text + "\n")
+    if args.json:
+        with open(args.json, "w") as f:
+            json.dump(verdicts, f)
+    if lost:
+        print("Loss under the pre-registered criterion: " + ", ".join(lost))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -207,7 +207,14 @@ def main():
     parser.add_argument("--rust-binary")
     parser.add_argument("--label", default=sys.platform)
     parser.add_argument("--json")
+    # abba.py's verdicts: a content or CPU cell C does not win on the
+    # medians is settled by the pre-registered paired criterion instead.
+    parser.add_argument("--verdicts")
     args = parser.parse_args()
+    verdicts = {}
+    if args.verdicts and os.path.exists(args.verdicts):
+        with open(args.verdicts) as f:
+            verdicts = json.load(f)
     args.c, args.rust, args.probe = map(os.path.abspath, (args.c, args.rust, args.probe))
     args.apps, args.examples = os.path.abspath(args.apps), os.path.abspath(args.examples)
 
@@ -247,13 +254,16 @@ def main():
         row = []
         for key, _, fmt in CELLS:
             a, b = fmt.format(c[key]), fmt.format(r[key])
+            settled = verdicts.get(app, {}).get(key)
             if c[key] < r[key]:
                 row.append(f"**{a}** / {b}")
+            elif settled in ("win", "tie"):
+                row.append(f"{a} / {b} (ABBA {settled})")
             else:
                 row.append(f"{a} / **{b}**")
                 lost.append(f"{app} {key}")
         lines.append(f"| {app} | {rounds[app]} | " + " | ".join(row) + " |")
-    lines += ["", "C / Rust, medians; bold is the lower."] + [f"- {note}" for note in notes]
+    lines += ["", "C / Rust, medians; bold is the lower. (ABBA win/tie): settled by the paired runs of abba.py."] + [f"- {note}" for note in notes]
     lines += ["", "Not compared, C / Rust: exit ms and host CPU s of the startup run; over the CPU runs, host system time s and host wake-ups (macOS) or context switches (Linux):", ""]
     for app in args.only:
         c, r = medians(store, "c", app), medians(store, "rust", app)

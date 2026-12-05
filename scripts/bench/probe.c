@@ -19,7 +19,8 @@
  *   rss             [[ms, host bytes, host + descendants bytes], ...] every
  *                   100 ms
  *
- * The command's stdout and stderr go to $PROBE_LOG (default /dev/null).
+ * The command's stdout and stderr go to $PROBE_LOG (default /dev/null); its
+ * pid to $PROBE_PID_FILE when set.
  *
  * macOS: CoreGraphics window list and libproc. Linux: Xlib on $DISPLAY
  * (top-level windows with _NET_WM_PID) and /proc. */
@@ -356,6 +357,15 @@ int main(int argc, char **argv)
     if (failed != 0) {
         fprintf(stderr, "probe: cannot start %s: %s\n", argv[3], strerror(failed));
         return 2;
+    }
+    /* $PROBE_PID_FILE: the host's pid, for a tool that watches it too. */
+    const char *pid_file = getenv("PROBE_PID_FILE");
+    if (pid_file && *pid_file) {
+        FILE *f = fopen(pid_file, "w");
+        if (f) {
+            fprintf(f, "%ld\n", (long)pid);
+            fclose(f);
+        }
     }
     /* The log is read as it grows, for the moment the script passed. */
     static const char marker[] = "pam-desktop script: passed";

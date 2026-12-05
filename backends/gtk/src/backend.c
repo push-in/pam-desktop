@@ -1588,16 +1588,18 @@ static void decode_free(Decode *decode)
     g_free(decode);
 }
 
-/* Decoded images reach the UI thread through one queue. While any decode
-   is in flight a default-priority idle source waits on it, at most 1 ms per
-   main loop iteration: the application's input, timers and worker messages
-   (default priority) keep flowing, while redraws (lower priority) wait for
-   the pictures, so a window that loads many of them is drawn once they are
-   in, as the Rust host does (its idle polled the decode in a busy loop;
-   this one sleeps). */
+/* Decoded images reach the UI thread through one queue and are applied on
+   the next frame of the main window: all that arrived since the last frame
+   at once, in the frame clock's update phase, with the runtime run right
+   there, so the pictures are laid out and drawn in that same frame. A burst
+   of pictures costs one redraw per frame, and nothing waits or polls
+   meanwhile (text drawn before the pictures is not held back). Before the
+   window has a frame clock the results are applied at once. */
 static GAsyncQueue *DECODED;
-static unsigned DECODES_IN_FLIGHT;
-static bool DECODE_WAITER;
+static GdkFrameClock *IMAGE_CLOCK;
+static bool IMAGE_FRAME_REQUESTED;
+
+bool pam_desktop_runtime_busy(void);
 
 static void deliver_image(Decode *decode)
 {
@@ -1615,31 +1617,76 @@ static void deliver_image(Decode *decode)
         pam_desktop_event_queue_push(self->events, &event);
     }
     decode_free(decode);
-    DECODES_IN_FLIGHT--;
 }
 
-static gboolean wait_for_images(gpointer data)
+/* Every result there is; true when there was one. */
+static bool deliver_images(void)
 {
-    Decode *decode = g_async_queue_timeout_pop(DECODED, 1000);
-    while (decode) {
+    bool any = false;
+    Decode *decode;
+    while ((decode = g_async_queue_try_pop(DECODED))) {
         deliver_image(decode);
-        decode = g_async_queue_try_pop(DECODED);
+        any = true;
     }
-    if (DECODES_IN_FLIGHT > 0)
-        return G_SOURCE_CONTINUE;
-    DECODE_WAITER = false;
+    return any;
+}
+
+static void images_on_frame(GdkFrameClock *clock, gpointer data)
+{
+    if (!IMAGE_FRAME_REQUESTED)
+        return;
+    IMAGE_FRAME_REQUESTED = false;
+    if (deliver_images() && !pam_desktop_runtime_busy())
+        pam_desktop_pump();
+}
+
+static void image_clock_gone(gpointer data, GObject *clock)
+{
+    IMAGE_CLOCK = NULL;
+    IMAGE_FRAME_REQUESTED = false;
+}
+
+static GdkFrameClock *main_frame_clock(PgtkBackend *self)
+{
+    WindowEntry *entry = window_of(self, PAM_DESKTOP_MAIN_WINDOW);
+    if (!entry || !gtk_widget_get_realized(GTK_WIDGET(entry->window)))
+        return NULL;
+    return gtk_widget_get_frame_clock(GTK_WIDGET(entry->window));
+}
+
+/* UI thread, once per decoded image. */
+static gboolean image_arrived(gpointer data)
+{
+    PgtkBackend *self = data;
+    GdkFrameClock *clock = main_frame_clock(self);
+    if (!clock) {
+        deliver_images();
+        return G_SOURCE_REMOVE;
+    }
+    if (clock != IMAGE_CLOCK) {
+        if (IMAGE_CLOCK)
+            g_signal_handlers_disconnect_by_func(IMAGE_CLOCK, images_on_frame, NULL);
+        IMAGE_CLOCK = clock;
+        g_signal_connect(clock, "update", G_CALLBACK(images_on_frame), NULL);
+        g_object_weak_ref(G_OBJECT(clock), image_clock_gone, NULL);
+    }
+    if (!IMAGE_FRAME_REQUESTED) {
+        IMAGE_FRAME_REQUESTED = true;
+        gdk_frame_clock_request_phase(clock, GDK_FRAME_CLOCK_PHASE_UPDATE);
+    }
     return G_SOURCE_REMOVE;
 }
 
 static gpointer decode_worker(gpointer data)
 {
     Decode *decode = data;
+    PgtkBackend *self = decode->self;
     decode_image(decode);
     /* The source bytes are no longer needed. */
     if (decode->kind == PAM_DESKTOP_IMAGE_SOURCE_BYTES && decode->bytes.release)
         decode->bytes.release(decode->bytes.owner);
     g_async_queue_push(DECODED, decode);
-    g_main_context_wakeup(NULL);
+    g_idle_add_full(G_PRIORITY_DEFAULT, image_arrived, self, NULL);
     return NULL;
 }
 
@@ -1670,11 +1717,6 @@ static void load_image(void *data, pam_desktop_image_key key, const pam_desktop_
         return;
     }
     g_thread_unref(thread);
-    DECODES_IN_FLIGHT++;
-    if (!DECODE_WAITER) {
-        DECODE_WAITER = true;
-        g_idle_add_full(G_PRIORITY_DEFAULT, wait_for_images, NULL, NULL);
-    }
 }
 
 static void release_image(void *data, pam_desktop_image_key key)
