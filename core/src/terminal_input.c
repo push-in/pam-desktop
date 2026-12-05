@@ -816,6 +816,8 @@ static void osc_dispatch(pd_vt *term, bool bell_terminated) {
     slice params[MAX_OSC_PARAMS];
     size_t count = 0, start = 0;
     const uint8_t *raw = term->osc;
+    if (raw == NULL) /* nothing buffered yet: no NULL + 0 below */
+        return;
     for (size_t i = 0; i <= term->osc_len && count < MAX_OSC_PARAMS; i++) {
         if (i == term->osc_len || raw[i] == ';') {
             params[count].data = raw + start;

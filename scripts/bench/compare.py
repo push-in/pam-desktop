@@ -11,14 +11,17 @@ state, data and cache directories, C and Rust alternating (which one goes
 first flips every round), after one warm-up run of each. Per application:
 
 - first frame: spawn to the first on-screen window wider than 200 px;
-- content: spawn to exit of a script that waits for the app's first text;
+- content: spawn to the host's report that its script saw the app's first
+  text (the script polls the screen every 50 ms in both hosts); the exit
+  that follows is reported, not compared;
 - idle RSS: the host (and +PHP: the host and its children) during the last
   3 s of 6 s idle after that text, median of the samples of one run;
 - CPU: user + system time of the host (and +PHP: with its children) over
   the app's tests/e2e.json (terminal and counter: the text, then 3 s).
-  When one host cannot finish the script on this platform (a step fails in
-  the warm-up run), both run its steps before that one, then 1 s; the
-  table says so.
+  When one host cannot always finish the script on this platform (a step
+  fails in one of three warm-up runs, or three times in a row in a round),
+  both run the steps before that one, then 1 s, and the app's rounds start
+  over; the table says so.
 
 Every cell is the median of the rounds. When C does not have the lower
 median in some cell of an application, that application gets --extra more
@@ -98,7 +101,7 @@ def run_once(args, host, app, kind, logs):
         result = json.loads(out)
         with open(env["PROBE_LOG"], errors="replace") as f:
             log = f.read()
-        result["passed"] = result["status"] == 0 and "pam-desktop script: passed" in log
+        result["passed"] = result["status"] == 0 and "pam-desktop script: passed" in log and result["passed_ms"] >= 0
         failed = re.search(r"pam-desktop script: FAILED at step (\d+)", log)
         result["failed_step"] = int(failed.group(1)) if failed else None
         if not result["passed"]:
@@ -119,7 +122,9 @@ def record(store, side, app, kind, result):
     if kind == "startup":
         if result["first_frame_ms"] >= 0:
             cells["first_frame"].append(result["first_frame_ms"])
-        cells["content"].append(result["exit_ms"])
+        cells["content"].append(result["passed_ms"])
+        cells["exit"].append(result["exit_ms"])
+        cells["cpu_startup"].append(result["cpu_host_s"])
     elif kind == "idle":
         host, total = idle_rss(result)
         cells["rss_host"].append(host)
@@ -152,8 +157,37 @@ def round_of(args, store, app, number, logs):
                 if result["passed"]:
                     break
             if not result["passed"]:
+                step = result["failed_step"]
+                if kind == "cpu" and APPS[app][2] == "e2e" and step and step - 1 < CPU_STEPS.get(app, 1 << 30):
+                    raise Truncate(side, step)
                 raise SystemExit(f"{app} {kind} fails on the {side} host:\n" + "\n".join(logs[-3:]))
             record(store, side, app, kind, result)
+
+
+class Truncate(Exception):
+    """A CPU run failed a step of tests/e2e.json three times: the app's
+    rounds start over on the steps before it."""
+
+    def __init__(self, side, step):
+        super().__init__(side, step)
+        self.side, self.step = side, step
+
+
+def rounds_of(args, store, app, first, count, logs, notes):
+    while True:
+        try:
+            for number in range(first, first + count):
+                round_of(args, store, app, number, logs)
+            return
+        except Truncate as cut:
+            CPU_STEPS[app] = cut.step - 1
+            note = f"{app}: the {cut.side} host fails step {cut.step} of tests/e2e.json here; CPU over steps 1-{CPU_STEPS[app]} and 1 s for both"
+            notes[:] = [n for n in notes if not n.startswith(f"{app}:")] + [note]
+            print(note + "; the rounds start over", flush=True)
+            for side in store:
+                for key in store[side][app]:
+                    store[side][app][key].clear()
+            count, first = first + count, 0
 
 
 def main():
@@ -178,7 +212,7 @@ def main():
     args.apps, args.examples = os.path.abspath(args.apps), os.path.abspath(args.examples)
 
     logs = []
-    extra = ("cpu_host_sys", "wakeups")  # reported, not compared
+    extra = ("cpu_host_sys", "wakeups", "cpu_startup", "exit")  # reported, not compared
     store = {side: {app: {key: [] for key in [k for k, _, _ in CELLS] + list(extra)} for app in args.only}
              for side in ("c", "rust")}
     rounds = {}
@@ -188,21 +222,19 @@ def main():
             run_once(args, host, app, "startup", logs)
         if APPS[app][2] == "e2e":
             for side, host in (("C", args.c), ("Rust", args.rust)):
-                failures = [run_once(args, host, app, "cpu", logs) for _ in range(2)]
+                failures = [run_once(args, host, app, "cpu", logs) for _ in range(3)]
                 steps = [r["failed_step"] for r in failures if not r["passed"] and r["failed_step"]]
-                if len(steps) == 2 and app not in CPU_STEPS:
+                if steps and app not in CPU_STEPS:
                     CPU_STEPS[app] = min(steps) - 1
                     note = f"{app}: the {side} host fails step {min(steps)} of tests/e2e.json here; CPU over steps 1-{CPU_STEPS[app]} and 1 s for both"
                     notes.append(note)
                     print(note, flush=True)
-        for number in range(args.rounds):
-            round_of(args, store, app, number, logs)
-        rounds[app] = args.rounds
+        rounds_of(args, store, app, 0, args.rounds, logs, notes)
+        rounds[app] = len(store["c"][app]["content"])
         if losing(store, app) and args.extra:
-            print(f"{app}: {', '.join(losing(store, app))} not lower after {args.rounds} rounds; {args.extra} more", flush=True)
-            for number in range(args.rounds, args.rounds + args.extra):
-                round_of(args, store, app, number, logs)
-            rounds[app] += args.extra
+            print(f"{app}: {', '.join(losing(store, app))} not lower after {rounds[app]} rounds; {args.extra} more", flush=True)
+            rounds_of(args, store, app, rounds[app], args.extra, logs, notes)
+            rounds[app] = len(store["c"][app]["content"])
         c, r = medians(store, "c", app), medians(store, "rust", app)
         print(app, json.dumps({k: [round(c[k], 3), round(r[k], 3)] for k in c}), flush=True)
 
@@ -222,10 +254,10 @@ def main():
                 lost.append(f"{app} {key}")
         lines.append(f"| {app} | {rounds[app]} | " + " | ".join(row) + " |")
     lines += ["", "C / Rust, medians; bold is the lower."] + [f"- {note}" for note in notes]
-    lines += ["", "Over the CPU runs (not compared): host system time s, host wake-ups (macOS) or context switches (Linux), C / Rust:", ""]
+    lines += ["", "Not compared, C / Rust: exit ms and host CPU s of the startup run; over the CPU runs, host system time s and host wake-ups (macOS) or context switches (Linux):", ""]
     for app in args.only:
         c, r = medians(store, "c", app), medians(store, "rust", app)
-        lines.append(f"- {app}: {c['cpu_host_sys']:.3f} / {r['cpu_host_sys']:.3f} s, {c['wakeups']:.0f} / {r['wakeups']:.0f}")
+        lines.append(f"- {app}: {c['exit']:.0f} / {r['exit']:.0f} ms, {c['cpu_startup']:.3f} / {r['cpu_startup']:.3f} s; {c['cpu_host_sys']:.3f} / {r['cpu_host_sys']:.3f} s, {c['wakeups']:.0f} / {r['wakeups']:.0f}")
     sizes = []
     for what, c_path, r_path in (("binary", args.c_binary, args.rust_binary), ("archive (.tar.gz)", args.c_archive, args.rust_archive)):
         if c_path and r_path:

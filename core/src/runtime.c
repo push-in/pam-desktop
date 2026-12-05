@@ -10,6 +10,8 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <time.h>
 
 #include "pam_native_protocol.h"
 #include "pd_backend_view.h"
@@ -538,6 +540,24 @@ static void engine_error(const pd_runtime *runtime, const char *what) {
         fprintf(stderr, "[pam-desktop] %s\n", what);
     }
     pam_desktop_buffer_free(message);
+}
+
+/* `PAM_DESKTOP_PROFILE=1`: one stderr line per committed frame (layout and
+   native apply times). Read once. */
+static bool profile_enabled(void) {
+    static int enabled = -1;
+    if (enabled < 0) {
+        const char *value = getenv("PAM_DESKTOP_PROFILE");
+        enabled = value && !strcmp(value, "1");
+    }
+    return enabled;
+}
+
+/* Wall clock in milliseconds modulo 100 s, to line host and worker lines up. */
+static unsigned long long profile_clock(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
+    return ((unsigned long long)now.tv_sec * 1000ULL + (unsigned long long)now.tv_nsec / 1000000ULL) % 100000ULL;
 }
 
 /* `apply_batch`: decodes the engine's mutations into the scene. */
@@ -1153,7 +1173,12 @@ static void drain_pass(pd_runtime *runtime) {
         pd_gestures_flush(runtime->gestures, &ctx);
         pd_scrolling_flush(runtime->scrolling, &ctx);
     }
+    uint64_t started = profile_enabled() ? pd_monotonic_us() : 0;
     pd_scene_flush(&runtime->scene, &runtime->backend, PAM_DESKTOP_MAIN_WINDOW);
+    if (started && pd_monotonic_us() - started > 2000) {
+        fprintf(stderr, "[pam-desktop profile] @%llu widgets %.1f ms\n", profile_clock(),
+                (double)(pd_monotonic_us() - started) / 1000.0);
+    }
     pd_host_commands commands = runtime->commands;
     memset(&runtime->commands, 0, sizeof runtime->commands);
     for (size_t i = 0; i < commands.len; i++) {
@@ -1488,17 +1513,25 @@ static void commit(pd_runtime *runtime, const uint8_t *frame, size_t len) {
     if (pd_error_overlay_frame_committed(runtime->error_overlay)) {
         pd_runtime_refresh_error_overlay(runtime);
     }
+    uint64_t started = profile_enabled() ? pd_monotonic_us() : 0;
     runtime->measure->backend = &runtime->backend;
     PamDesktopBuffer batch = {0};
     PamDesktopStatus status = pam_desktop_engine_commit(runtime->engine, frame ? frame : (const uint8_t *)"",
                                                         len, &batch);
     runtime->measure->backend = NULL;
+    uint64_t laid_out = started ? pd_monotonic_us() : 0;
     bool applied;
     if (status == PAM_DESKTOP_STATUS_SUCCESS) {
         applied = apply_batch(runtime, &batch);
     } else {
         engine_error(runtime, "frame rejected");
         applied = false;
+    }
+    if (started) {
+        uint64_t done = pd_monotonic_us();
+        fprintf(stderr, "[pam-desktop profile] @%llu host commit %zu bytes %.1f ms: layout %.1f, apply %.1f\n",
+                profile_clock(), len, (double)(done - started) / 1000.0, (double)(laid_out - started) / 1000.0,
+                (double)(done - laid_out) / 1000.0);
     }
     pam_desktop_buffer_free(batch);
     if (!applied) {

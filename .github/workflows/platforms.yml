@@ -173,6 +173,8 @@ jobs:
           for trace in corpus/*.pdt; do
             sed "s#/home/runner/work/pam-desktop/pam-desktop/#$PWD/#g" "$trace" > "$RUNNER_TEMP/traces/$(basename "$trace")"
           done
+          # The first window of the session can come out a few points shorter: warm up.
+          perl -e 'alarm 60; exec @ARGV' backends/appkit/build/trace_replay "$RUNNER_TEMP/traces/counter.pdt" "$RUNNER_TEMP/warm.png" 500 - /dev/null > /dev/null 2>&1 || true
           backends/appkit/tools/proof.sh rust-reference/target/release/examples/trace_replay backends/appkit/build/trace_replay \
             "$RUNNER_TEMP/traces" "$RUNNER_TEMP/proof" | tee "$RUNNER_TEMP/proof.txt"
           total=$(ls "$RUNNER_TEMP"/traces/*.pdt | wc -l | tr -d ' ')
@@ -342,7 +344,37 @@ jobs:
               rm -rf "$state"
             done
           done
-      - name: Where the CPU goes on macOS (sample, both hosts, slack and vscode scripts)
+      - name: Where the CPU goes (both hosts, e2e scripts)
+        run: |
+          # Per host and app: user/sys time (and on macOS instructions
+          # retired, /usr/bin/time -l), the frames the core committed and
+          # their layout and apply times (PAM_DESKTOP_PROFILE=1).
+          if [ "$(uname -s)" = Linux ]; then
+            timed() { dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24 -nolisten tcp" /usr/bin/time -f "%e real %U user %S sys" "$@"; }
+          else
+            timed() { /usr/bin/time -l "$@"; }
+          fi
+          for app in slack spotify trello vscode; do
+            for host in c/pam-desktop-*/bin/pam-desktop rust/pam-desktop-*/bin/pam-desktop; do
+              echo "== $app $host"
+              for run in 1 2 3; do
+                state=$(mktemp -d)
+                python3 -c "import json,sys; s=json.load(open(sys.argv[1])); json.dump(s[:8], open(sys.argv[2],'w'))" \
+                  "$RUNNER_TEMP/pam-e2e/$app/tests/e2e.json" "$state/script.json"
+                PAM_DESKTOP_PROFILE=1 PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
+                  PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 GDK_DEBUG=no-portals GTK_USE_PORTAL=0 \
+                  timed "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/log" 2>&1 || true
+                awk '/real .* user .* sys/ { t = $3 " user " $5 " sys" }
+                     /instructions retired/ { i = $1 } /cycles elapsed/ { c = $1 }
+                     /host commit/ { n++; l += $(NF-2); a += $NF; b += $6 }
+                     /widgets/ { w += $(NF-1); wn++ }
+                     /pam-desktop script:/ { s = $0 }
+                     END { printf "  %s s, %.0fM instructions, %.0fM cycles; %d commits %d KB: layout %.1f ms, apply %.1f ms; widgets>2ms %d: %.1f ms; %s\n", t, i / 1e6, c / 1e6, n, b / 1024, l, a, wn, w, s }' "$state/log"
+                rm -rf "$state"
+              done
+            done
+          done
+      - name: Where the CPU goes on macOS (sample, both hosts)
         if: runner.os == 'macOS'
         run: |
           for app in slack vscode; do
@@ -355,8 +387,9 @@ jobs:
               pid=$!
               sample "$pid" 10 1 -mayDie -file "$state/sample.txt" > /dev/null 2>&1 || true
               wait "$pid" || true
-              echo "== $app $host"; tail -3 "$state/log"
-              sed -n '/Sort by top of stack/,/Binary Images/p' "$state/sample.txt" | head -45
+              echo "== sample $app $host"
+              sed -n '/Sort by top of stack/,/Binary Images/p' "$state/sample.txt" \
+                | grep -v '_trap\|kernreturn\|_wait\|cvwait\|mutexwait\|semwait\|^ *read \|kevent\|Binary Images\|^ *$' | head -40
               rm -rf "$state"
             done
           done

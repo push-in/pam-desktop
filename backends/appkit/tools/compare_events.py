@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 # Copied from backends/win32/tools/compare_events.py (stage 9, norust/s9-win32).
 """Compares two `< event` logs of trace_replay (C vs Rust): monotonic times
-(pointer time_ms, frame time_ms) are masked, and each run of consecutive
-image-loaded/image-failed lines is sorted (two decoder threads finish in
-any order, in both backends). Prints the first divergence."""
+(pointer time_ms, frame time_ms) are masked, and the image-loaded/
+image-failed lines are compared as a set, apart from the other events: each
+image is decoded on its own thread in both backends, so where a result lands
+between window and frame events depends on the machine's load. Prints the
+first divergence."""
 import re
 import sys
 
@@ -25,16 +27,8 @@ IMAGE = ("< event image-loaded ", "< event image-failed ")
 def load(path):
     with open(path, encoding="utf-8") as f:
         lines = [normalize(line) for line in f if line.strip()]
-    out, run = [], []
-    for line in lines + [None]:
-        if line is not None and line.startswith(IMAGE):
-            run.append(line)
-            continue
-        out.extend(sorted(run))
-        run = []
-        if line is not None:
-            out.append(line)
-    return out
+    images = sorted(line for line in lines if line.startswith(IMAGE))
+    return [line for line in lines if not line.startswith(IMAGE)] + images
 
 
 def main():

@@ -24,14 +24,25 @@ for t in "$traces"/*.pdt; do
     name=$(basename "$t" .pdt)
     input=-
     [ -f "$here/inputs/$name.input" ] && input=$here/inputs/$name.input
-    run "$rust" "$t" "$out/$name.rust.png" "$out/$name.rust.events" "$out/$name.rust.log" "$input"; rr=$?
-    run "$c" "$t" "$out/$name.c.png" "$out/$name.c.events" "$out/$name.c.log" "$input"; cr=$?
+    # A native control can be caught mid-animation (the caret's fade): a
+    # trace whose capture or events differ is replayed up to twice more.
+    for attempt in 1 2 3; do
+        run "$rust" "$t" "$out/$name.rust.png" "$out/$name.rust.events" "$out/$name.rust.log" "$input"; rr=$?
+        run "$c" "$t" "$out/$name.c.png" "$out/$name.c.events" "$out/$name.c.log" "$input"; cr=$?
+        p=DIFF e=DIFF n=DIFF
+        cmp -s "$out/$name.rust.png" "$out/$name.c.png" && [ -s "$out/$name.c.png" ] && p=same
+        cmp -s "$out/$name.rust.events" "$out/$name.c.events" && e=same
+        python3 "$here/compare_events.py" "$out/$name.rust.events" "$out/$name.c.events" > "$out/$name.cmp" 2>&1 && n=same
+        [ $p = same ] && [ $n = same ] && break
+        cp "$out/$name.rust.png" "$out/$name.rust.$attempt.png" 2>/dev/null
+        cp "$out/$name.c.png" "$out/$name.c.$attempt.png" 2>/dev/null
+    done
     total=$((total + 1))
-    p=DIFF e=DIFF n=DIFF
-    cmp -s "$out/$name.rust.png" "$out/$name.c.png" && [ -s "$out/$name.c.png" ] && p=same && png=$((png + 1))
-    cmp -s "$out/$name.rust.events" "$out/$name.c.events" && e=same && ev=$((ev + 1))
-    python3 "$here/compare_events.py" "$out/$name.rust.events" "$out/$name.c.events" > "$out/$name.cmp" 2>&1 && n=same && evn=$((evn + 1))
+    [ $p = same ] && png=$((png + 1))
+    [ $e = same ] && ev=$((ev + 1))
+    [ $n = same ] && evn=$((evn + 1))
     size=$(grep -h '^# capture' "$out/$name.c.events" | head -1)
-    echo "$name: rust=$rr c=$cr png=$p events=$e events-masked=$n ${size#\# }"
+    note=; [ $attempt -gt 1 ] && note=" (attempt $attempt)"
+    echo "$name: rust=$rr c=$cr png=$p events=$e events-masked=$n ${size#\# }$note"
 done
 echo "PNG $png/$total, events $ev/$total, events masked $evn/$total"

@@ -6,6 +6,8 @@
  *   first_frame_ms  spawn to the first on-screen window of the process wider
  *                   than 200 px (polled every 2 ms; -1 when none showed up)
  *   exit_ms         spawn to exit
+ *   passed_ms       spawn to the host's "pam-desktop script: passed" line in
+ *                   $PROBE_LOG (-1 when it did not print one)
  *   status          exit status (-1 when killed by the timeout or a signal)
  *   cpu_host_s      user + system time of the host process alone (last
  *                   sample, taken every 2 ms); cpu_host_sys_s: the system part
@@ -290,6 +292,12 @@ int main(int argc, char **argv)
         fprintf(stderr, "probe: cannot start %s: %s\n", argv[3], strerror(failed));
         return 2;
     }
+    /* The log is read as it grows, for the moment the script passed. */
+    static const char marker[] = "pam-desktop script: passed";
+    int reader = log ? open(log, O_RDONLY) : -1;
+    char seen[4096 + sizeof marker];
+    size_t kept = 0;
+    double passed = -1;
     double first_frame = -1, cpu_host = 0, cpu_host_sys = 0, next_sample = start;
     uint64_t wakeups = 0;
     size_t samples = 0, room = 1024;
@@ -316,6 +324,22 @@ int main(int argc, char **argv)
         if (first_frame < 0 && has_window(pid)) {
             first_frame = now_ms() - start;
         }
+        while (passed < 0 && reader >= 0) {
+            ssize_t got = read(reader, seen + kept, sizeof seen - 1 - kept);
+            if (got <= 0) {
+                break;
+            }
+            kept += (size_t)got;
+            seen[kept] = 0;
+            if (memmem(seen, kept, marker, sizeof marker - 1) != NULL) {
+                passed = now_ms() - start;
+                break;
+            }
+            /* Keep the tail a marker could start in. */
+            size_t tail = kept < sizeof marker ? kept : sizeof marker - 1;
+            memmove(seen, seen + kept - tail, tail);
+            kept = tail;
+        }
         if (t >= next_sample) {
             pid_t tree[MAX_PIDS];
             int count = tree_of(pid, tree, MAX_PIDS);
@@ -341,9 +365,12 @@ int main(int argc, char **argv)
     double cpu_total = (after.ru_utime.tv_sec - before.ru_utime.tv_sec) + (after.ru_stime.tv_sec - before.ru_stime.tv_sec) +
                        ((after.ru_utime.tv_usec - before.ru_utime.tv_usec) + (after.ru_stime.tv_usec - before.ru_stime.tv_usec)) / 1e6;
     int code = (!killed && WIFEXITED(status)) ? WEXITSTATUS(status) : -1;
-    printf("{\"first_frame_ms\":%.2f,\"exit_ms\":%.2f,\"status\":%d,\"cpu_host_s\":%.4f,\"cpu_host_sys_s\":%.4f,"
+    if (reader >= 0) {
+        close(reader);
+    }
+    printf("{\"first_frame_ms\":%.2f,\"exit_ms\":%.2f,\"passed_ms\":%.2f,\"status\":%d,\"cpu_host_s\":%.4f,\"cpu_host_sys_s\":%.4f,"
            "\"wakeups\":%llu,\"cpu_total_s\":%.4f,\"rss\":[",
-           first_frame, end - start, code, cpu_host, cpu_host_sys, (unsigned long long)wakeups, cpu_total);
+           first_frame, end - start, passed, code, cpu_host, cpu_host_sys, (unsigned long long)wakeups, cpu_total);
     for (size_t i = 0; i < samples; i++) {
         printf("%s[%.0f,%.0f,%.0f]", i ? "," : "", rss[i][0], rss[i][1], rss[i][2]);
     }
