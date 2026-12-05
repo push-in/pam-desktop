@@ -557,6 +557,36 @@ jobs:
             python3 scripts/bench/dtrace_top.py "$cs" "$rs" 45 || true
           done
           rm -f "$out/script.json"
+      - name: Objective-C messages per selector at startup (DTrace, C and Rust)
+        if: runner.os == 'macOS'
+        timeout-minutes: 30
+        run: |
+          # Diagnostics only: objc_msgSend and objc_msgSendSuper2 calls per
+          # selector from launch to exit of a startup run (first text, then
+          # exit), 2 runs per host in ABBA order (scripts/bench/objc_count.sh,
+          # scripts/bench/objc_diff.py).
+          rust=$PWD/rust-reference/target/performance/pam-desktop
+          c=$(ls "$PWD"/c/pam-desktop-*/bin/pam-desktop)
+          out="$RUNNER_TEMP/objc"; mkdir -p "$out"
+          for app in counter slack trello vscode; do
+            dir="$RUNNER_TEMP/pam-e2e/$app"; [ -d "$dir" ] || dir="$PWD/examples/$app"
+            python3 -c 'import json, sys; sys.path.insert(0, "scripts/bench"); import compare
+          app, d, out = sys.argv[1:]; where, wait, cpu = compare.APPS[app]
+          json.dump(compare.script_for(app, d, wait, "startup", cpu), open(out, "w"))' "$app" "$dir" "$out/script.json"
+            cs="" rs=""
+            for order in "c rust" "rust c"; do
+              for side in $order; do
+                host=$c; [ $side = rust ] && host=$rust
+                file="$out/$app-$side-${#cs}${#rs}.txt"
+                scripts/bench/objc_count.sh "$host" "$dir" "$out/script.json" "$file"
+                if [ $side = c ]; then cs="$cs${cs:+,}$file"; else rs="$rs${rs:+,}$file"; fi
+              done
+            done
+            echo "== $app startup: Objective-C messages"
+            python3 scripts/bench/objc_diff.py "$cs" "$rs" 40 || true
+          done
+          rm -f "$out/script.json"
+          cp -R "$out" "$RUNNER_TEMP/dtrace/objc" 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: runner.os == 'macOS' && always()
         with:

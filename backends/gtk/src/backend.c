@@ -1607,18 +1607,16 @@ static void decode_free(Decode *decode)
     g_free(decode);
 }
 
-/* Decoded images reach the UI thread through one queue and are applied on
-   a frame of the main window, in the frame clock's update phase, all that
-   arrived since the last one at once, with the runtime run right there so
-   they are laid out and drawn in that same frame. Two rules keep a burst
-   from costing extra frames or holding the text back:
-   - the window's first frame shows the text alone: pictures that decoded
-     meanwhile wait for the frame after it;
-   - while more decodes are under way, pictures wait a few frames for them
-     (at most IMAGE_GATHER_US, 100 ms, after the first one waiting), so a burst lands
-     in one redraw instead of one per straggler.
-   Nothing polls meanwhile: every wait is one frame clock request. Before
-   the window has a frame clock the results are applied at once. */
+/* Decoded images reach the UI thread through one queue, and a burst of them
+   is applied at once. While decodes are under way (at most IMAGE_HOLD_US,
+   120 ms, from the first of the burst) the window's redraws wait, as in the
+   Rust host, but the main loop keeps turning: timers, input and the runtime
+   run on time, and the wait is a 2 ms timed wait on the queue, not a spin.
+   Then everything decoded is applied in one go and drawn in one frame. A
+   picture that decodes after the hold is applied on the main window's next
+   frame (the frame clock's update phase), with any others that arrived by
+   then. Before the window has a frame clock pictures are applied as they
+   come. */
 static GAsyncQueue *DECODED;
 
 /* `PAM_DESKTOP_TIMELINE=1` (diagnostics): images and frames on stderr, on
@@ -1643,14 +1641,13 @@ static void timeline(const char *format, ...)
 }
 static GdkFrameClock *IMAGE_CLOCK;
 static bool IMAGE_FRAME_REQUESTED;
-/* The main window's first frame was painted. */
-static bool IMAGE_CLOCK_PAINTED;
 /* Decodes started and not applied yet (UI thread). */
 static unsigned DECODES_IN_FLIGHT;
-/* When the oldest picture not applied yet arrived (0: none waits). */
-static gint64 IMAGE_WAITING_SINCE;
-/* Six frames at 60 Hz. */
-#define IMAGE_GATHER_US 100000
+/* Redraws wait for a burst of decodes, since HOLD_SINCE. */
+static bool HOLDING;
+static gint64 HOLD_SINCE;
+#define IMAGE_HOLD_US 120000
+#define HOLD_WAIT_US 2000
 
 bool pam_desktop_runtime_busy(void);
 
@@ -1687,12 +1684,28 @@ static bool deliver_images(void)
     return count > 0;
 }
 
-static void request_image_frame(GdkFrameClock *clock)
+static void apply_images(void)
 {
-    if (IMAGE_FRAME_REQUESTED)
-        return;
-    IMAGE_FRAME_REQUESTED = true;
-    gdk_frame_clock_request_phase(clock, GDK_FRAME_CLOCK_PHASE_UPDATE);
+    if (deliver_images() && !pam_desktop_runtime_busy())
+        pam_desktop_pump();
+}
+
+/* Ready at the default priority while it holds, so redraws (lower) wait
+   and everything at the default priority or above keeps running. */
+static gboolean hold_redraws(gpointer data)
+{
+    if (DECODES_IN_FLIGHT > (unsigned)g_async_queue_length(DECODED) &&
+        g_get_monotonic_time() - HOLD_SINCE < IMAGE_HOLD_US) {
+        /* Sleeps until a decode lands or 2 ms pass; nothing is taken. */
+        Decode *decode = g_async_queue_timeout_pop(DECODED, HOLD_WAIT_US);
+        if (decode)
+            g_async_queue_push_front(DECODED, decode);
+        return G_SOURCE_CONTINUE;
+    }
+    HOLDING = false;
+    timeline("hold ended");
+    apply_images();
+    return G_SOURCE_REMOVE;
 }
 
 static void images_on_frame(GdkFrameClock *clock, gpointer data)
@@ -1700,42 +1713,14 @@ static void images_on_frame(GdkFrameClock *clock, gpointer data)
     if (!IMAGE_FRAME_REQUESTED)
         return;
     IMAGE_FRAME_REQUESTED = false;
-    if (!IMAGE_CLOCK_PAINTED)
-        return; /* after-paint asks again */
-    if (DECODES_IN_FLIGHT > (unsigned)g_async_queue_length(DECODED) &&
-        g_get_monotonic_time() - IMAGE_WAITING_SINCE < IMAGE_GATHER_US) {
-        request_image_frame(clock);
-        return;
-    }
-    IMAGE_WAITING_SINCE = 0;
-    if (deliver_images() && !pam_desktop_runtime_busy())
-        pam_desktop_pump();
-}
-
-/* Asked from the main loop, not from inside the frame that just ended:
-   timers and input that came due during the first paint run before the
-   pictures' frame starts. */
-static gboolean request_image_frame_later(gpointer data)
-{
-    if (IMAGE_CLOCK && g_async_queue_length(DECODED) > 0)
-        request_image_frame(IMAGE_CLOCK);
-    return G_SOURCE_REMOVE;
-}
-
-static void images_after_paint(GdkFrameClock *clock, gpointer data)
-{
-    if (IMAGE_CLOCK_PAINTED)
-        return;
-    IMAGE_CLOCK_PAINTED = true;
-    if (g_async_queue_length(DECODED) > 0)
-        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, request_image_frame_later, NULL, NULL);
+    if (!HOLDING)
+        apply_images();
 }
 
 static void image_clock_gone(gpointer data, GObject *clock)
 {
     IMAGE_CLOCK = NULL;
     IMAGE_FRAME_REQUESTED = false;
-    IMAGE_CLOCK_PAINTED = false;
 }
 
 static GdkFrameClock *main_frame_clock(PgtkBackend *self)
@@ -1750,20 +1735,19 @@ static void watch_image_clock(GdkFrameClock *clock)
 {
     if (IMAGE_CLOCK) {
         g_signal_handlers_disconnect_by_func(IMAGE_CLOCK, images_on_frame, NULL);
-        g_signal_handlers_disconnect_by_func(IMAGE_CLOCK, images_after_paint, NULL);
         g_object_weak_unref(G_OBJECT(IMAGE_CLOCK), image_clock_gone, NULL);
     }
     IMAGE_CLOCK = clock;
     IMAGE_FRAME_REQUESTED = false;
-    IMAGE_CLOCK_PAINTED = false;
     g_signal_connect(clock, "update", G_CALLBACK(images_on_frame), NULL);
-    g_signal_connect(clock, "after-paint", G_CALLBACK(images_after_paint), NULL);
     g_object_weak_ref(G_OBJECT(clock), image_clock_gone, NULL);
 }
 
 /* UI thread, once per decoded image. */
 static gboolean image_arrived(gpointer data)
 {
+    if (HOLDING)
+        return G_SOURCE_REMOVE; /* hold_redraws applies it */
     PgtkBackend *self = data;
     GdkFrameClock *clock = main_frame_clock(self);
     if (!clock) {
@@ -1772,10 +1756,10 @@ static gboolean image_arrived(gpointer data)
     }
     if (clock != IMAGE_CLOCK)
         watch_image_clock(clock);
-    if (!IMAGE_WAITING_SINCE)
-        IMAGE_WAITING_SINCE = g_get_monotonic_time();
-    if (IMAGE_CLOCK_PAINTED)
-        request_image_frame(clock);
+    if (!IMAGE_FRAME_REQUESTED) {
+        IMAGE_FRAME_REQUESTED = true;
+        gdk_frame_clock_request_phase(clock, GDK_FRAME_CLOCK_PHASE_UPDATE);
+    }
     return G_SOURCE_REMOVE;
 }
 
@@ -1822,6 +1806,11 @@ static void load_image(void *data, pam_desktop_image_key key, const pam_desktop_
     }
     g_thread_unref(thread);
     DECODES_IN_FLIGHT++;
+    if (!HOLDING) {
+        HOLDING = true;
+        HOLD_SINCE = g_get_monotonic_time();
+        g_idle_add_full(G_PRIORITY_DEFAULT, hold_redraws, NULL, NULL);
+    }
 }
 
 static void release_image(void *data, pam_desktop_image_key key)
