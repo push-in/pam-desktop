@@ -184,7 +184,7 @@ $(SSH_BUILD)/obj/ssh_core_adapter.o: adapters/ssh/ssh_core_adapter.c adapters/ss
 	$(CC) $(SSH_CFLAGS) -Isrc -Iadapters/ssh -c $< -o $@
 
 SSH_CORE_LINK = $(SSH_BUILD)/obj/ssh_core_adapter.o $(SSH_OBJECTS) $(SSH_BUILD)/obj/terminal_hub_standin.o \
-	-Wl,--start-group $(LIBRARY) $(SSH_VENDOR) -Wl,--end-group
+	$(GROUP_START) $(LIBRARY) $(SSH_VENDOR) $(GROUP_END)
 
 $(SSH_BUILD)/ssh_core_driver: adapters/ssh/ssh_core_driver.c $(SSH_BUILD)/obj/ssh_core_adapter.o $(SSH_OBJECTS) \
 		$(SSH_BUILD)/obj/terminal_hub_standin.o $(LIBRARY) $(SSH_VENDOR)
@@ -234,8 +234,8 @@ CORE_LINK_OBJECTS = $(CORE_BUILD)/host/core_adapter.o \
 
 $(CORE_BUILD)/core_link: adapters/core_link.c $(CORE_LINK_OBJECTS) $(LIBRARY) $(CORE_LIBS)
 	$(CC) $(CORE_CFLAGS) $(CFLAGS_ALL) -D_GNU_SOURCE $(if $(CORE_LINK_SSH),-DWITH_SSH -Iadapters/ssh,) $< \
-		$(filter %.o,$(CORE_LINK_OBJECTS)) -Wl,--start-group $(LIBRARY) $(CORE_LIBS) \
-		$(if $(CORE_LINK_SSH),$(SSH_VENDOR),) -Wl,--end-group -o $@ $(LDFLAGS_ALL) $(LDLIBS)
+		$(filter %.o,$(CORE_LINK_OBJECTS)) $(GROUP_START) $(LIBRARY) $(CORE_LIBS) \
+		$(if $(CORE_LINK_SSH),$(SSH_VENDOR),) $(GROUP_END) -o $@ $(LDFLAGS_ALL) $(LDLIBS)
 
 core-test: $(CORE_BUILD)/core_link
 	$(CORE_BUILD)/core_link

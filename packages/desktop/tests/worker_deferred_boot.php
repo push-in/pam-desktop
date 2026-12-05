@@ -13,6 +13,8 @@ $deferredBootRun = static function (string $stdin): array {
     file_put_contents($directory.'/index.php', <<<'PHP'
         <?php
         fwrite(STDERR, getenv('PAM_BOOT_METRICS').'|'.getenv('PAM_SYSTEM_DARK').'|'.var_export(getenv('PAM_BOOT_DEFERRED'), true));
+        // No application (and no autoloader) behind this entry: end here.
+        exit(0);
         PHP);
     $environment = getenv();
     $environment['PAM_BOOT_DEFERRED'] = '1';
