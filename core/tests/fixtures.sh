@@ -19,6 +19,15 @@ run() {
         "$program" 2>/dev/null
     fi
 }
+# The modules' `tz` cases with TZ unset read the system zone (/etc/localtime),
+# and the Rust recorder ran on a machine in America/Sao_Paulo.
+if [ "$suite" = modules ] && [ "$mode" = check ]; then
+    zone=$(readlink /etc/localtime 2>/dev/null || true)
+    case $zone in
+    */zoneinfo/America/Sao_Paulo) ;;
+    *) echo "modules fixtures: recorded with /etc/localtime -> America/Sao_Paulo, this machine has '${zone:-none}'"; exit 2 ;;
+    esac
+fi
 count=$(sed -n 's/^# count \([0-9]*\)$/\1/p' "$file")
 seeds=$(sed -n 's/^seed \([0-9]*\) .*/\1/p' "$file")
 if [ "$mode" = record ]; then

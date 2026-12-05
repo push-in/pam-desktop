@@ -40,6 +40,13 @@ jobs:
         run: make check-engine
       - name: Unit tests (core, host, ssh module, pixels)
         run: xvfb-run -a make test
+      - name: The system time zone the modules fixtures were recorded in
+        run: |
+          if [ "$(uname -s)" = Darwin ]; then
+            sudo ln -sf /var/db/timezone/zoneinfo/America/Sao_Paulo /etc/localtime
+          else
+            sudo ln -sf /usr/share/zoneinfo/America/Sao_Paulo /etc/localtime
+          fi
       - name: The same under ASan, UBSan and LSan
         run: xvfb-run -a make asan
       - uses: actions/upload-artifact@v4

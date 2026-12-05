@@ -226,6 +226,13 @@ jobs:
         run: dbus-run-session -- xvfb-run -a make -C backends/gtk -j4 test
       - name: Unit tests (core, host, ssh module, pixels)
         run: make test
+      - name: The system time zone the modules fixtures were recorded in
+        run: |
+          if [ "$(uname -s)" = Darwin ]; then
+            sudo ln -sf /var/db/timezone/zoneinfo/America/Sao_Paulo /etc/localtime
+          else
+            sudo ln -sf /usr/share/zoneinfo/America/Sao_Paulo /etc/localtime
+          fi
       - name: The same under ASan and UBSan
         run: make asan
       - uses: actions/upload-artifact@v4
