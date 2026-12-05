@@ -60,8 +60,10 @@ hardware composited.
   launch on, neither the application nor the framework is compiled again.
   Cold start to the first complete screen went from 280–336 ms to 151 ms.
   `pam exec` (and a bundle's PHP) receives the settings through
-  `PAM_INI_ENTRIES`, a plain `php` through `-d`; settings of your own in
-  `PAM_INI_ENTRIES` still apply after them.
+  `PAM_INI_ENTRIES`, a plain `php` through `-d` (also when
+  `PAM_DESKTOP_PHP` names the `php`/`php.exe` binary itself, which ignores
+  `PAM_INI_ENTRIES`); settings of your own in `PAM_INI_ENTRIES` still apply
+  after them.
 - **No OpenGL probe without a GPU.** On a machine without a DRM device or
   the NVIDIA device (a virtual machine, a container, a remote or headless
   session) GTK loaded the system OpenGL stack only to end up drawing with

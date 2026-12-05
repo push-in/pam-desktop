@@ -40,22 +40,76 @@ static char *lossy(const char *path) {
     return pam_buf_take_string(&text);
 }
 
+/* std::env::split_paths: ';' between entries on Windows (an entry may be
+ * quoted), ':' elsewhere. Only absolute entries count: a relative one (".",
+ * an empty one) would run a php/pam planted in the application's checkout. */
+static bool absolute_entry(const char *path) {
+#ifdef _WIN32
+    bool letter = ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) && path[1] == ':';
+    return (letter && (path[2] == '\\' || path[2] == '/')) || (path[0] == '\\' && path[1] == '\\');
+#else
+    return path[0] == '/';
+#endif
+}
+
 static char *on_path(const char *name) {
     const char *paths = getenv("PATH");
     if (!paths) return NULL;
+#ifdef _WIN32
+    const char separator = ';';
+#else
+    const char separator = ':';
+#endif
     for (const char *at = paths;;) {
-        size_t length = strcspn(at, ":");
-        if (length && at[0] == '/') {
-            char *directory = pam_strndup(at, length);
+        size_t length = 0;
+        char *directory = pam_xcalloc(strlen(at) + 1, 1);
+        size_t used = 0;
+        bool quoted = false;
+        for (; at[length] && (quoted || at[length] != separator); length++) {
+#ifdef _WIN32
+            if (at[length] == '"') {
+                quoted = !quoted;
+                continue;
+            }
+#endif
+            directory[used++] = at[length];
+        }
+        if (used && absolute_entry(directory)) {
             char *candidate = pam_path_join(directory, name);
-            free(directory);
-            if (pam_is_file(candidate)) return candidate;
+            if (pam_is_file(candidate)) {
+                free(directory);
+                return candidate;
+            }
             free(candidate);
         }
+        free(directory);
         if (!at[length]) break;
         at += length + 1;
     }
     return NULL;
+}
+
+/* PAM_DESKTOP_PHP naming the php binary itself (php, php.exe, php8.5,
+ * php85.exe; any folder) takes the compiled-code cache as `-d` flags like a
+ * php found on PATH: the stock CLI ignores PAM_INI_ENTRIES, so pointing at it
+ * used to compile the application and the framework on every launch. Other
+ * names (a bundle's launcher, `pam`) still get PAM_INI_ENTRIES only. */
+static bool php_named(const char *program) {
+    const char *name = program;
+    for (const char *at = program; *at; at++)
+        if (*at == '/' || *at == '\\') name = at + 1;
+    if ((name[0] != 'p' && name[0] != 'P') || (name[1] != 'h' && name[1] != 'H') || (name[2] != 'p' && name[2] != 'P'))
+        return false;
+    const char *rest = name + 3;
+    while ((*rest >= '0' && *rest <= '9') || *rest == '.') {
+        if (rest[0] == '.' && (rest[1] < '0' || rest[1] > '9')) break;
+        rest++;
+    }
+    if (!*rest) return true;
+    const char *exe = ".exe";
+    for (int index = 0; index < 4; index++)
+        if (rest[index] != exe[index] && rest[index] != exe[index] - 32 * (exe[index] >= 'a')) return false;
+    return !rest[4];
 }
 
 static char *installed_pam(void) {
@@ -277,7 +331,7 @@ static int run(const char *target, bool development, const char *link) {
     memset(&config, 0, sizeof config);
     config.program = pam_php_command(&config.arguments);
     while (config.arguments[config.argument_count]) config.argument_count++;
-    bool plain_php = config.argument_count == 0 && !getenv("PAM_DESKTOP_PHP");
+    bool plain_php = config.argument_count == 0 && (!getenv("PAM_DESKTOP_PHP") || php_named(config.program));
 #ifdef _WIN32
     /* The runtime PAM Desktop installed turns on common extensions; the
      * others the application lists are turned on here. */
