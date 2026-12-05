@@ -458,6 +458,8 @@ jobs:
               done
             done
           done
+          # The probes go before the measurements: each hit traps.
+          sudo "$perf" probe -q -d '*' || true
       - name: CPU per thread on macOS (both hosts, 5 runs each, alternating)
         if: runner.os == 'macOS'
         run: |
