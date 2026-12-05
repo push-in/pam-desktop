@@ -1615,7 +1615,7 @@ static void decode_free(Decode *decode)
    - the window's first frame shows the text alone: pictures that decoded
      meanwhile wait for the frame after it;
    - while more decodes are under way, pictures wait a few frames for them
-     (at most IMAGE_GATHER_US after the first one waiting), so a burst lands
+     (at most IMAGE_GATHER_US, 100 ms, after the first one waiting), so a burst lands
      in one redraw instead of one per straggler.
    Nothing polls meanwhile: every wait is one frame clock request. Before
    the window has a frame clock the results are applied at once. */
@@ -1649,8 +1649,8 @@ static bool IMAGE_CLOCK_PAINTED;
 static unsigned DECODES_IN_FLIGHT;
 /* When the oldest picture not applied yet arrived (0: none waits). */
 static gint64 IMAGE_WAITING_SINCE;
-/* About three frames at 60 Hz. */
-#define IMAGE_GATHER_US 50000
+/* Six frames at 60 Hz. */
+#define IMAGE_GATHER_US 100000
 
 bool pam_desktop_runtime_busy(void);
 
@@ -1712,13 +1712,23 @@ static void images_on_frame(GdkFrameClock *clock, gpointer data)
         pam_desktop_pump();
 }
 
+/* Asked from the main loop, not from inside the frame that just ended:
+   timers and input that came due during the first paint run before the
+   pictures' frame starts. */
+static gboolean request_image_frame_later(gpointer data)
+{
+    if (IMAGE_CLOCK && g_async_queue_length(DECODED) > 0)
+        request_image_frame(IMAGE_CLOCK);
+    return G_SOURCE_REMOVE;
+}
+
 static void images_after_paint(GdkFrameClock *clock, gpointer data)
 {
     if (IMAGE_CLOCK_PAINTED)
         return;
     IMAGE_CLOCK_PAINTED = true;
     if (g_async_queue_length(DECODED) > 0)
-        request_image_frame(clock);
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, request_image_frame_later, NULL, NULL);
 }
 
 static void image_clock_gone(gpointer data, GObject *clock)
