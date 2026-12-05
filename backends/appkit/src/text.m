@@ -17,6 +17,8 @@ static const CGFloat UNBOUNDED = 10000000.0;
 #define FONT_CACHE_LIMIT 256
 /* Measured paragraphs kept for the next measurement of the same text. */
 #define MEASURE_CACHE_LIMIT 32
+/* Widths whose metrics a paragraph keeps. */
+#define MEASURE_MEMO 4
 /* Closes an inline box in the laid-out string. Like the shared SPACER_CLOSE
    (WORD JOINER) it never breaks from the text on either side, but it is a
    real glyph, so TextKit applies its kern. */
@@ -621,6 +623,13 @@ typedef struct box_range {
     double phase, phase_scale;
     /* Inline-blocks taller than the line: which lines keep the base height. */
     PABLineRule *line_rule;
+    /* The metrics of the last widths measured: the layout asks again for
+       the same width in every pass, and a paragraph never changes, so the
+       answer is kept rather than typeset again (another paragraph has
+       usually been loaded into the shared typesetter meanwhile). */
+    uint32_t memo_width[MEASURE_MEMO];
+    pam_desktop_text_metrics memo[MEASURE_MEMO];
+    uint8_t memo_count, memo_next;
 }
 
 - (instancetype)initWithBlock:(const pam_desktop_text_block *)block
@@ -920,8 +929,19 @@ static pam_desktop_text_metrics typesetter_metrics(PABTypesetter *t, bool empty,
 
 - (pam_desktop_text_metrics)measure:(float)width
 {
+    uint32_t bits;
+    memcpy(&bits, &width, sizeof bits);
+    for (uint8_t i = 0; i < memo_count; i++)
+        if (memo_width[i] == bits)
+            return memo[i];
     [self load:width];
-    return typesetter_metrics(typesetter(), empty, width);
+    pam_desktop_text_metrics metrics = typesetter_metrics(typesetter(), empty, width);
+    memo_width[memo_next] = bits;
+    memo[memo_next] = metrics;
+    memo_next = (uint8_t)((memo_next + 1) % MEASURE_MEMO);
+    if (memo_count < MEASURE_MEMO)
+        memo_count++;
+    return metrics;
 }
 
 /* Paints the inline boxes under the text: one fragment per line a box

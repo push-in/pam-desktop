@@ -2,6 +2,7 @@
 """The busiest frames of a macOS `sample` report (bench diagnostics).
 
     python3 scripts/bench/sample_top.py sample.txt [count] [frame...]
+    python3 scripts/bench/sample_top.py --diff c1.txt,c2.txt rust1.txt,rust2.txt [count]
 
 Reads the call graph of each thread and counts, per frame, the samples in
 which the thread was running under it (samples whose innermost frame is a
@@ -11,7 +12,10 @@ both hosts, so the C and Rust reports can be set side by side even where the
 Rust binary has no symbols. With frames named (a prefix of the frame's
 name each), the busy samples under the first of them found on the main
 thread are broken down instead: its callees one level down, then the frames
-below it overall."""
+below it overall. With --diff, the main thread's busy samples per frame are
+summed over the runs of each side, and the frames whose sums differ the
+most are printed (C minus Rust): the system frames are named alike in both
+hosts, so this shows which AppKit or Core Animation work one does more of."""
 import re
 import sys
 from collections import defaultdict
@@ -55,16 +59,43 @@ def find(node, prefix):
     return best
 
 
-def main():
-    path = sys.argv[1]
-    top = int(sys.argv[2]) if len(sys.argv) > 2 else 40
+def main_totals(path):
+    """Busy samples per frame on the main thread of one report."""
+    threads = parse(path)
+    if not threads:
+        return 0, {}
+    main = max(threads, key=lambda r: r.count)
+    totals = defaultdict(int)
+    busy = sum(busy_of(child, totals, set()) for child in main.children)
+    return busy, totals
+
+
+def diff():
+    top = int(sys.argv[4]) if len(sys.argv) > 4 else 40
+    sides = []
+    for paths in sys.argv[2:4]:
+        busy, totals = 0, defaultdict(int)
+        for path in paths.split(","):
+            b, t = main_totals(path)
+            busy += b
+            for name, count in t.items():
+                totals[name] += count
+        sides.append((busy, totals))
+    (cb, ct), (rb, rt) = sides
+    print("  main thread busy samples, C / Rust: %d / %d" % (cb, rb))
+    names = set(ct) | set(rt)
+    ranked = sorted(names, key=lambda n: -abs(ct.get(n, 0) - rt.get(n, 0)))
+    for name in ranked[:top]:
+        print("    %+6d  %6d / %6d  %s" % (ct.get(name, 0) - rt.get(name, 0), ct.get(name, 0), rt.get(name, 0), name[:130]))
+
+
+def parse(path):
     with open(path, errors="replace") as f:
         lines = f.read().split("\n")
     try:
         start = next(i for i, line in enumerate(lines) if line.startswith("Call graph:"))
     except StopIteration:
-        print("  (no call graph)")
-        return
+        return []
     threads = []
     stack = []  # (depth, node)
     for line in lines[start + 1:]:
@@ -88,6 +119,18 @@ def main():
             stack.pop()
         stack[-1][1].children.append(node)
         stack.append((depth, node))
+    return threads
+
+
+def main():
+    if sys.argv[1] == "--diff":
+        return diff()
+    path = sys.argv[1]
+    top = int(sys.argv[2]) if len(sys.argv) > 2 else 40
+    threads = parse(path)
+    if not threads:
+        print("  (no call graph)")
+        return
     wanted = sys.argv[3:]
     if wanted:
         main = max(threads, key=lambda r: r.count) if threads else None

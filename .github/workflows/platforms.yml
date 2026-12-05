@@ -420,6 +420,31 @@ jobs:
               done
             done
           done
+      - name: Frames and GL programs on Linux (both hosts)
+        if: runner.os == 'Linux'
+        run: |
+          # The first 8 steps once warm, then with GDK_DEBUG=frames and
+          # GSK_DEBUG=shaders: how many frames each host draws and which GL
+          # programs and textures GSK makes (llvmpipe compiles on the UI thread).
+          for app in trello spotify; do
+            for host in c/pam-desktop-*/bin/pam-desktop rust/pam-desktop-*/bin/pam-desktop; do
+              for pass in warm debug; do
+                state=$(mktemp -d)
+                python3 -c "import json,sys; s=json.load(open(sys.argv[1])); json.dump(s[:8], open(sys.argv[2],'w'))" \
+                  "$RUNNER_TEMP/pam-e2e/$app/tests/e2e.json" "$state/script.json"
+                debug=""
+                [ "$pass" = debug ] && debug="GDK_DEBUG=frames GSK_DEBUG=shaders"
+                env $debug PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
+                  PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 GTK_USE_PORTAL=0 \
+                  dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24 -nolisten tcp" "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/log" 2>&1 || true
+                if [ "$pass" = debug ]; then
+                  echo "== $app $host: $(grep -c . "$state/log") lines; $(grep 'pam-desktop script:' "$state/log" | tail -1)"
+                  grep -v 'pam-desktop script' "$state/log" | sed -E 's/[0-9]+(\.[0-9]+)?/N/g' | sort | uniq -c | sort -rn | head -40
+                fi
+                rm -rf "$state"
+              done
+            done
+          done
       # Diagnostics only: the Rust host built from the same sources as the
       # release (fat LTO, codegen-units 1) but with symbols, so the samples
       # can be set side by side function by function.
@@ -437,33 +462,31 @@ jobs:
       - name: Where the CPU goes on macOS (sample, C and Rust with symbols)
         if: runner.os == 'macOS'
         run: |
-          # The whole startup and the first 8 steps, sampled every 1 ms: the
-          # frames the main thread is busy under, then the breakdown under
-          # the runtime's pump and under Core Animation's commit (drawing).
-          for app in slack spotify trello vscode; do
-            for host in c/pam-desktop-*/bin/pam-desktop rust-reference/target/performance/pam-desktop; do
-              state=$(mktemp -d)
-              python3 -c "import json,sys; s=json.load(open(sys.argv[1])); json.dump(s[:8], open(sys.argv[2],'w'))" \
-                "$RUNNER_TEMP/pam-e2e/$app/tests/e2e.json" "$state/script.json"
-              # One run first, unsampled: the files and the caches warm for both.
-              PAM_DESKTOP_PROFILE=1 PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/w" PAM_DESKTOP_DATA_DIR="$state/w/data" \
-                PAM_DESKTOP_CACHE_DIR="$state/w/cache" PAM_DESKTOP_WINDOW=1400x860 "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/warm.log" 2>&1 || true
-              grep -h 'profile\] text' "$state/warm.log" || true
-              sample -wait -mayDie pam-desktop 12 1 -file "$state/sample.txt" > "$state/sample.log" 2>&1 &
-              sampler=$!
-              PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
-                PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/log" 2>&1 || true
-              wait "$sampler" || true
-              echo "== sample $app $host: $(tail -1 "$state/log")"
-              if [ -s "$state/sample.txt" ]; then
-                python3 scripts/bench/sample_top.py "$state/sample.txt" 30
-                python3 scripts/bench/sample_top.py "$state/sample.txt" 30 __NSThreadPerformPerform
-                python3 scripts/bench/sample_top.py "$state/sample.txt" 30 "CA::Transaction::commit()"
-              else
-                tail -5 "$state/sample.log"
-              fi
-              rm -rf "$state"
+          # The first 8 steps, 3 runs per host alternating, each sampled
+          # every 1 ms from just after launch to exit: the main thread's
+          # busy samples per frame, summed, C minus Rust (the system frames
+          # are named alike in both), then the C host's own top frames.
+          for app in vscode slack trello; do
+            c="" r=""
+            for run in 1 2 3; do
+              for host in c/pam-desktop-*/bin/pam-desktop rust-reference/target/performance/pam-desktop; do
+                state=$(mktemp -d)
+                python3 -c "import json,sys; s=json.load(open(sys.argv[1])); json.dump(s[:8], open(sys.argv[2],'w'))" \
+                  "$RUNNER_TEMP/pam-e2e/$app/tests/e2e.json" "$state/script.json"
+                PAM_DESKTOP_PROFILE=1 PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
+                  PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/log" 2>&1 &
+                pid=$!
+                file="$RUNNER_TEMP/sample-$app-$run-$(basename "$(dirname "$(dirname "$host")")").txt"
+                sample "$pid" 30 1 -mayDie -file "$file" > /dev/null 2>&1 || true
+                wait "$pid" || true
+                grep -h 'profile\] text' "$state/log" || true
+                case "$host" in c/*) c="$c${c:+,}$file" ;; *) r="$r${r:+,}$file" ;; esac
+                rm -rf "$state"
+              done
             done
+            echo "== sample $app, 3 runs each"
+            python3 scripts/bench/sample_top.py --diff "$c" "$r" 45
+            python3 scripts/bench/sample_top.py "${c%%,*}" 30 __NSThreadPerformPerform
           done
       - name: CPU per thread on macOS (both hosts, 5 runs each, alternating)
         if: runner.os == 'macOS'
