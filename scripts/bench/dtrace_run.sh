@@ -13,7 +13,9 @@ host=$1 app=$2 script=$3 out=$4 seconds=$5
 state=$(mktemp -d)
 sudo dtrace -q -x ustackframes=100 -x aggsize=16m -o "$out" -n "
 profile-997 /execname == \"pam-desktop\"/ { @[ustack(100)] = count(); }
+profile-997 /arg1/ { @names[execname] = count(); }
 tick-1s /++ticks >= $seconds/ { exit(0); }
+END { trunc(@names, 6); printa(\"EXEC %s %@d\\n\", @names); }
 " 2> "$state/dtrace.err" &
 tracer=$!
 # DTrace takes a moment to enable its probes; -q hides the "matched" line,

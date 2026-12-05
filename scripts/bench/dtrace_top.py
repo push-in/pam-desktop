@@ -6,7 +6,8 @@
 
 Each file is the printed aggregation `@[ustack(100)] = count()` of a
 `profile-<hz>` probe on the pam-desktop process (on-CPU samples only). The
-main thread's stacks are the ones that run from the host's `main`. Per side
+main thread's stacks are the ones that run from dyld's `start` (or the
+host's `main`); the others are the worker threads'. Per side
 the samples are summed per function (inclusive: once per stack; self: the
 innermost frame), turned into ms (1000 / hz per sample) and divided by the
 runs. Printed: the main thread's ms per run, then the functions whose
@@ -17,6 +18,7 @@ from collections import defaultdict
 
 OFFSET = re.compile(r"\+0x[0-9a-f]+$")
 MAIN = re.compile(r"`main$")
+EXECS = defaultdict(int)
 
 
 def frame(line):
@@ -34,6 +36,10 @@ def stacks(path):
             if not text:
                 block = []
                 continue
+            if text.startswith("EXEC "):
+                # The busiest processes in user mode (dtrace_run.sh).
+                EXECS[text[5:].rsplit(" ", 1)[0]] += int(text.rsplit(" ", 1)[1])
+                continue
             if text.isdigit() and block:
                 yield [frame(entry) for entry in block], int(text)
                 block = []
@@ -41,13 +47,20 @@ def stacks(path):
                 block.append(text)
 
 
+def on_main(stack):
+    return stack[-1] == "dyld`start" or any(MAIN.search(name) for name in stack)
+
+
 def side(paths, per_sample):
     runs = [p for p in paths.split(",") if p]
     total = 0.0
     inclusive, self_ms = defaultdict(float), defaultdict(float)
+    every, roots = 0, defaultdict(int)
     for path in runs:
         for stack, count in stacks(path):
-            if not any(MAIN.search(name) for name in stack):
+            every += count
+            roots[stack[-1]] += count
+            if not on_main(stack):
                 continue
             ms = count * per_sample
             total += ms
@@ -55,6 +68,12 @@ def side(paths, per_sample):
             for name in set(stack):
                 inclusive[name] += ms
     n = max(len(runs), 1)
+    busiest = ", ".join("%s %d" % item for item in sorted(EXECS.items(), key=lambda item: -item[1])[:6])
+    EXECS.clear()
+    print("  busiest processes (user samples): %s" % busiest)
+    print("  %s: %d samples, %.0f ms on the main thread; roots: %s" % (
+        runs[0].rsplit("/", 1)[-1] if runs else "-", every, total,
+        ", ".join("%s %d" % item for item in sorted(roots.items(), key=lambda item: -item[1])[:4])))
     return total / n, {k: v / n for k, v in inclusive.items()}, {k: v / n for k, v in self_ms.items()}, n
 
 

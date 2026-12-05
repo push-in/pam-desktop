@@ -733,13 +733,19 @@ static void profile_paint(GdkFrameClock *clock, gpointer data)
 
 static void timeline(const char *format, ...) G_GNUC_PRINTF(1, 2);
 
-static void timeline_paint(GdkFrameClock *clock, gpointer data) { timeline("frame painted"); }
+static void timeline_phase(GdkFrameClock *clock, gpointer phase) { timeline("frame %s", (const char *)phase); }
 
 static void timeline_realize(GtkWidget *window, gpointer data)
 {
+    timeline("window realized");
     GdkFrameClock *clock = gtk_widget_get_frame_clock(window);
-    if (clock)
-        g_signal_connect_after(clock, "after-paint", G_CALLBACK(timeline_paint), NULL);
+    if (!clock)
+        return;
+    static const char *const phases[] = {"before-paint", "update", "layout", "paint", "after-paint"};
+    for (size_t i = 0; i < G_N_ELEMENTS(phases); i++)
+        g_signal_connect(clock, phases[i], G_CALLBACK(timeline_phase), (gpointer)phases[i]);
+    g_signal_connect_after(clock, "layout", G_CALLBACK(timeline_phase), (gpointer) "layout done");
+    g_signal_connect_after(clock, "paint", G_CALLBACK(timeline_phase), (gpointer) "paint done");
 }
 
 static void profile_realize(GtkWidget *window, gpointer data)

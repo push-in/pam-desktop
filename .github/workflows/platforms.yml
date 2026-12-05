@@ -343,15 +343,18 @@ jobs:
         run: |
           for pair in "spotify:Daily Mix 1" "trello:Product Launch" "slack:Acme Inc"; do
             app=${pair%%:*} text=${pair#*:}
+            # The third pair without accessibility (GTK_A11Y=none): how much
+            # of the first frame is the widgets' registration on the bus.
             for host in c/pam-desktop-*/bin/pam-desktop rust/pam-desktop-*/bin/pam-desktop \
                         c/pam-desktop-*/bin/pam-desktop rust/pam-desktop-*/bin/pam-desktop \
-                        c/pam-desktop-*/bin/pam-desktop rust/pam-desktop-*/bin/pam-desktop; do
+                        none:c/pam-desktop-*/bin/pam-desktop none:rust/pam-desktop-*/bin/pam-desktop; do
+              a11y=; case $host in none:*) host=$(echo ${host#none:}); a11y=none;; esac
               state=$(mktemp -d)
               echo '[{"wait": "'"$text"'"}]' > "$state/script.json"
-              PAM_DESKTOP_TIMELINE=1 PAM_DESKTOP_PROFILE=1 PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
+              env ${a11y:+GTK_A11Y=$a11y} PAM_DESKTOP_TIMELINE=1 PAM_DESKTOP_PROFILE=1 PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
                 PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 GDK_DEBUG=no-portals GTK_USE_PORTAL=0 PROBE_LOG="$state/log" \
                 dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24 -nolisten tcp" build/bench/probe 60 -- "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" | cut -c1-200
-              echo "== $app $host"; grep -v 'DRI3\|libEGL\|dbus-daemon' "$state/log" | head -90
+              echo "== $app $host ${a11y:+(GTK_A11Y=none)}"; grep -v 'DRI3\|libEGL\|dbus-daemon\|image requested\|image decoded' "$state/log" | head -90
               rm -rf "$state"
             done
           done
@@ -550,8 +553,15 @@ jobs:
             done
             echo "== $app $kind: main thread"
             python3 scripts/bench/dtrace_top.py "$cs" "$rs" 45 || true
-            rm -f "$out"/*.txt
           done
+          rm -f "$out/script.json"
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS' && always()
+        with:
+          name: dtrace-${{ matrix.target }}
+          path: ${{ runner.temp }}/dtrace
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Paired runs with the pre-registered criterion (macOS arm64)
         if: matrix.target == 'aarch64-apple-darwin'
         run: |
