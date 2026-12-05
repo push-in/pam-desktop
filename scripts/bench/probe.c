@@ -16,6 +16,8 @@
  *                   Linux: context switches), last sample
  *   cpu_total_s     user + system time of the host and every descendant it
  *                   waited for (getrusage RUSAGE_CHILDREN)
+ *   spawn_clock     wall-clock ms modulo 100 s at the spawn (the clock of the
+ *                   hosts' PAM_DESKTOP_PROFILE and _TIMELINE lines)
  *   rss             [[ms, host bytes, host + descendants bytes], ...] every
  *                   100 ms
  *
@@ -347,6 +349,9 @@ int main(int argc, char **argv)
     getrusage(RUSAGE_CHILDREN, &before);
     pid_t pid;
     double start = now_ms();
+    struct timespec wall;
+    clock_gettime(CLOCK_REALTIME, &wall);
+    unsigned long long spawn_clock = ((unsigned long long)wall.tv_sec * 1000ULL + (unsigned long long)wall.tv_nsec / 1000000ULL) % 100000ULL;
     const char *log = getenv("PROBE_LOG");
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
@@ -444,8 +449,8 @@ int main(int argc, char **argv)
         close(reader);
     }
     printf("{\"first_frame_ms\":%.2f,\"exit_ms\":%.2f,\"passed_ms\":%.2f,\"status\":%d,\"cpu_host_s\":%.4f,\"cpu_host_sys_s\":%.4f,"
-           "\"wakeups\":%llu,\"cpu_total_s\":%.4f,\"rss\":[",
-           first_frame, end - start, passed, code, cpu_host, cpu_host_sys, (unsigned long long)wakeups, cpu_total);
+           "\"wakeups\":%llu,\"cpu_total_s\":%.4f,\"spawn_clock\":%llu,\"rss\":[",
+           first_frame, end - start, passed, code, cpu_host, cpu_host_sys, (unsigned long long)wakeups, cpu_total, spawn_clock);
     for (size_t i = 0; i < samples; i++) {
         printf("%s[%.0f,%.0f,%.0f]", i ? "," : "", rss[i][0], rss[i][1], rss[i][2]);
     }

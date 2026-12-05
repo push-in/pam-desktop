@@ -343,13 +343,15 @@ jobs:
         run: |
           for pair in "spotify:Daily Mix 1" "trello:Product Launch" "slack:Acme Inc"; do
             app=${pair%%:*} text=${pair#*:}
-            for host in c/pam-desktop-*/bin/pam-desktop rust/pam-desktop-*/bin/pam-desktop; do
+            for host in c/pam-desktop-*/bin/pam-desktop rust/pam-desktop-*/bin/pam-desktop \
+                        c/pam-desktop-*/bin/pam-desktop rust/pam-desktop-*/bin/pam-desktop \
+                        c/pam-desktop-*/bin/pam-desktop rust/pam-desktop-*/bin/pam-desktop; do
               state=$(mktemp -d)
               echo '[{"wait": "'"$text"'"}]' > "$state/script.json"
-              PAM_DESKTOP_PROFILE=1 PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
+              PAM_DESKTOP_TIMELINE=1 PAM_DESKTOP_PROFILE=1 PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
                 PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 GDK_DEBUG=no-portals GTK_USE_PORTAL=0 PROBE_LOG="$state/log" \
-                dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24 -nolisten tcp" build/bench/probe 60 -- "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" | cut -c1-120
-              echo "== $app $host"; grep -v 'DRI3\|libEGL' "$state/log" | head -60
+                dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24 -nolisten tcp" build/bench/probe 60 -- "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" | cut -c1-200
+              echo "== $app $host"; grep -v 'DRI3\|libEGL\|dbus-daemon' "$state/log" | head -90
               rm -rf "$state"
             done
           done
@@ -503,49 +505,52 @@ jobs:
                   print(f"  {c:8.1f} / {r:8.1f}  {name}")
           PY
       - uses: actions/checkout@v7
-        if: matrix.target == 'x86_64-apple-darwin'
+        if: runner.os == 'macOS'
         with:
           ref: ${{ env.RUST_SOURCES }}
           path: rust-reference
-      - name: Where the main thread goes on macOS Intel (Time Profiler, C and Rust with symbols)
-        if: matrix.target == 'x86_64-apple-darwin'
+      - name: Where the main thread goes on macOS (DTrace, C and Rust with symbols)
+        if: runner.os == 'macOS'
+        timeout-minutes: 60
         run: |
           # Diagnostics only. The Rust host from the release's sources with
-          # symbols (profile performance: fat LTO, codegen-units 1); per app,
-          # 5 startups of each host alternating (first text, then exit),
-          # recorded from launch by Instruments' Time Profiler; the main
-          # thread's ms per frame, C minus Rust (scripts/bench/xctrace_top.py).
+          # symbols (profile performance: fat LTO, codegen-units 1). Per
+          # case, 5 runs of each host alternating (after one of each not
+          # counted), the pam-desktop process sampled on CPU at 997 Hz
+          # (scripts/bench/dtrace_run.sh); the main thread's ms per
+          # function, C minus Rust (scripts/bench/dtrace_top.py). Cases: the
+          # startup of each app (first text) and slack's CPU script (steps
+          # 1-10, as abba.py runs it).
           command -v cargo >/dev/null || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; export PATH="$HOME/.cargo/bin:$PATH"; }
-          (cd rust-reference && cargo build --profile performance --locked -p pam-desktop-host 2>&1 | tail -2)
-          rust=rust-reference/target/performance/pam-desktop
-          c=$(ls c/pam-desktop-*/bin/pam-desktop)
-          for pair in "counter:Count: 0" "slack:Acme Inc" "trello:Product Launch" "spotify:Daily Mix 1" "vscode:EXPLORER"; do
-            app=${pair%%:*} text=${pair#*:}
+          (cd rust-reference && cargo build --profile performance --locked -p pam-desktop-host 2>&1 | tail -1)
+          rust=$PWD/rust-reference/target/performance/pam-desktop
+          c=$(ls "$PWD"/c/pam-desktop-*/bin/pam-desktop)
+          out="$RUNNER_TEMP/dtrace"; mkdir -p "$out"
+          for case in counter:startup slack:startup trello:startup spotify:startup vscode:startup slack:cpu; do
+            app=${case%%:*} kind=${case#*:}
             dir="$RUNNER_TEMP/pam-e2e/$app"; [ -d "$dir" ] || dir="$PWD/examples/$app"
+            script="$out/script.json"
+            python3 -c 'import json, sys; sys.path.insert(0, "scripts/bench"); import compare
+          app, d, kind, out, ms = sys.argv[1:]; where, wait, cpu = compare.APPS[app]; compare.CPU_STEPS["slack"] = 10
+          json.dump(compare.script_for(app, d, wait, kind, cpu) + [{"sleep": int(ms)}], open(out, "w"))' "$app" "$dir" "$kind" "$script" \
+              "$([ "$kind" = cpu ] && echo 11000 || echo 5000)"
+            # DTrace stops 3 s (startup) or 9 s (CPU script) after the launch,
+            # while the host still sleeps at the end of its script.
+            seconds=6; [ "$kind" = cpu ] && seconds=12
             cs="" rs=""
             for run in 0 1 2 3 4 5; do
               for side in c rust; do
                 host=$c; [ $side = rust ] && host=$rust
-                state=$(mktemp -d)
-                echo '[{"wait": "'"$text"'"}]' > "$state/script.json"
-                trace="$RUNNER_TEMP/tp-$app-$side-$run.trace" xml="$RUNNER_TEMP/tp-$app-$side-$run.xml"
-                rm -rf "$trace"
-                xcrun xctrace record --template 'Time Profiler' --output "$trace" --time-limit 40s \
-                  --env PAM_DESKTOP_SCRIPT="$state/script.json" --env PAM_DESKTOP_STATE_DIR="$state/s" \
-                  --env PAM_DESKTOP_DATA_DIR="$state/s/data" --env PAM_DESKTOP_CACHE_DIR="$state/s/cache" \
-                  --env PAM_DESKTOP_WINDOW=1400x860 --target-stdout "$state/log" \
-                  --launch -- "$PWD/$host" run "$dir" > "$state/xctrace.log" 2>&1 || tail -3 "$state/xctrace.log"
-                # Run 0 warms the files and caches; it is not counted.
-                if [ $run -gt 0 ] && xcrun xctrace export --input "$trace" \
-                     --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' --output "$xml" > /dev/null 2>&1; then
-                  if [ $side = c ]; then cs="$cs${cs:+,}$xml"; else rs="$rs${rs:+,}$xml"; fi
+                file="$out/$app-$kind-$side-$run.txt"
+                scripts/bench/dtrace_run.sh "$host" "$dir" "$script" "$file" $seconds
+                if [ $run -gt 0 ]; then
+                  if [ $side = c ]; then cs="$cs${cs:+,}$file"; else rs="$rs${rs:+,}$file"; fi
                 fi
-                rm -rf "$state" "$trace"
               done
             done
-            echo "== $app: startup, main thread"
-            python3 scripts/bench/xctrace_top.py "$cs" "$rs" 45 || true
-            rm -f "$RUNNER_TEMP"/tp-*.xml
+            echo "== $app $kind: main thread"
+            python3 scripts/bench/dtrace_top.py "$cs" "$rs" 45 || true
+            rm -f "$out"/*.txt
           done
       - name: Paired runs with the pre-registered criterion (macOS arm64)
         if: matrix.target == 'aarch64-apple-darwin'

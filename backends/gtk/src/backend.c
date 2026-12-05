@@ -731,6 +731,17 @@ static void profile_paint(GdkFrameClock *clock, gpointer data)
     }
 }
 
+static void timeline(const char *format, ...) G_GNUC_PRINTF(1, 2);
+
+static void timeline_paint(GdkFrameClock *clock, gpointer data) { timeline("frame painted"); }
+
+static void timeline_realize(GtkWidget *window, gpointer data)
+{
+    GdkFrameClock *clock = gtk_widget_get_frame_clock(window);
+    if (clock)
+        g_signal_connect_after(clock, "after-paint", G_CALLBACK(timeline_paint), NULL);
+}
+
 static void profile_realize(GtkWidget *window, gpointer data)
 {
     GdkFrameClock *clock = gtk_widget_get_frame_clock(window);
@@ -860,6 +871,8 @@ static void open_window(void *data, pam_desktop_window_id window, const pam_desk
     const char *profile = g_getenv("PAM_DESKTOP_PROFILE");
     if (profile && strcmp(profile, "1") == 0)
         g_signal_connect(native, "realize", G_CALLBACK(profile_realize), NULL);
+    if (g_strcmp0(g_getenv("PAM_DESKTOP_TIMELINE"), "1") == 0)
+        g_signal_connect(native, "realize", G_CALLBACK(timeline_realize), NULL);
     SizeCell *size = size_cell_new(config->size);
     Resize *resize = g_new0(Resize, 1);
     resize->self = self;
@@ -1596,6 +1609,27 @@ static void decode_free(Decode *decode)
    meanwhile (text drawn before the pictures is not held back). Before the
    window has a frame clock the results are applied at once. */
 static GAsyncQueue *DECODED;
+
+/* `PAM_DESKTOP_TIMELINE=1` (diagnostics): images and frames on stderr, on
+   the runtime's profile clock. */
+static void timeline(const char *format, ...)
+{
+    static int enabled = -1;
+    if (enabled < 0)
+        enabled = g_strcmp0(g_getenv("PAM_DESKTOP_TIMELINE"), "1") == 0;
+    if (!enabled)
+        return;
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
+    unsigned long long millis = ((unsigned long long)now.tv_sec * 1000u + (unsigned long long)now.tv_nsec / 1000000u) %
+                                100000u;
+    va_list args;
+    va_start(args, format);
+    char *text = g_strdup_vprintf(format, args);
+    va_end(args);
+    fprintf(stderr, "[pam-desktop timeline] @%llu %s\n", millis, text);
+    g_free(text);
+}
 static GdkFrameClock *IMAGE_CLOCK;
 static bool IMAGE_FRAME_REQUESTED;
 
@@ -1622,13 +1656,15 @@ static void deliver_image(Decode *decode)
 /* Every result there is; true when there was one. */
 static bool deliver_images(void)
 {
-    bool any = false;
+    int count = 0;
     Decode *decode;
     while ((decode = g_async_queue_try_pop(DECODED))) {
         deliver_image(decode);
-        any = true;
+        count++;
     }
-    return any;
+    if (count)
+        timeline("images applied: %d", count);
+    return count > 0;
 }
 
 static void images_on_frame(GdkFrameClock *clock, gpointer data)
@@ -1686,6 +1722,7 @@ static gpointer decode_worker(gpointer data)
     if (decode->kind == PAM_DESKTOP_IMAGE_SOURCE_BYTES && decode->bytes.release)
         decode->bytes.release(decode->bytes.owner);
     g_async_queue_push(DECODED, decode);
+    timeline("image decoded");
     g_idle_add_full(G_PRIORITY_DEFAULT, image_arrived, self, NULL);
     return NULL;
 }
@@ -1695,6 +1732,7 @@ static void load_image(void *data, pam_desktop_image_key key, const pam_desktop_
 {
     PgtkBackend *self = data;
     PGTK_SPAN("load_image");
+    timeline("image requested");
     Decode *decode = g_new0(Decode, 1);
     decode->self = self;
     decode->key = key;

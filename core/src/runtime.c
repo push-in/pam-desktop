@@ -560,6 +560,17 @@ static unsigned long long profile_clock(void) {
     return ((unsigned long long)now.tv_sec * 1000ULL + (unsigned long long)now.tv_nsec / 1000000ULL) % 100000ULL;
 }
 
+/* `PAM_DESKTOP_TIMELINE=1` (diagnostics): one stderr line per script poll,
+   on the profile clock, to line the runtime up with the backend's frames. */
+static bool timeline_enabled(void) {
+    static int enabled = -1;
+    if (enabled < 0) {
+        const char *value = getenv("PAM_DESKTOP_TIMELINE");
+        enabled = value && !strcmp(value, "1");
+    }
+    return enabled;
+}
+
 /* `apply_batch`: decodes the engine's mutations into the scene. */
 static bool apply_batch(pd_runtime *runtime, PamDesktopBuffer *batch) {
     if (!batch->data || batch->length == 0) {
@@ -2416,6 +2427,10 @@ static void run_script(pd_runtime *runtime) {
             return;
         }
         pd_driver_action action = pd_driver_poll(runtime->driver, &runtime->scene, now);
+        if (timeline_enabled()) {
+            fprintf(stderr, "[pam-desktop timeline] @%llu script poll: %s\n", profile_clock(),
+                    action.kind == PD_DRIVE_WAIT ? "waiting" : "acting");
+        }
         bool again = false;
         switch (action.kind) {
         case PD_DRIVE_WAIT:
