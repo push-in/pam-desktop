@@ -1,0 +1,63 @@
+[?2004h[1;32mpam[0m:[34m~[0m$ ls --color=always -la /usr/share/terminfo | head -20
+[?2004ltotal 16
+drwxr-xr-x   2 root root  4096 Jan 17  2022 [0m[01;34m.[0m
+drwxr-xr-x 346 root root 12288 Nov  8 13:28 [01;34m..[0m
+[?2004h[1;32mpam[0m:[34m~[0m$ printf '\e[1;31mred \e[42mgreen bg\e[0m \e[4munder\e[0m \e[7mrev\e[0m\n'
+[?2004l[1;31mred [42mgreen bg[0m [4munder[0m [7mrev[0m
+[?2004h[1;32mpam[0m:[34m~[0m$ printf 'wide: \u4e2d\u6587\u5b57 emoji: \U1F600\U1F44D\U1F3FD combining: e\u0301 a\u0300\u0301 Z\u0336\u0336\n'
+[?2004lwide: 中文字 emoji: 😀👍🏽 combining: é à́ Z̶̶
+[?2004h[1;32mpam[0m:[34m~[0m$ for i in $(seq 1 40); do printf 'line %02d %s\n' $i $(printf '%*s' $i '' | tr ' ' '#'); done
+[?2004lline 01 #
+line 02 ##
+line 03 ###
+line 04 ####
+line 05 #####
+line 06 ######
+line 07 #######
+line 08 ########
+line 09 #########
+line 10 ##########
+line 11 ###########
+line 12 ############
+line 13 #############
+line 14 ##############
+line 15 ###############
+line 16 ################
+line 17 #################
+line 18 ##################
+line 19 ###################
+line 20 ####################
+line 21 #####################
+line 22 ######################
+line 23 #######################
+line 24 ########################
+line 25 #########################
+line 26 ##########################
+line 27 ###########################
+line 28 ############################
+line 29 #############################
+line 30 ##############################
+line 31 ###############################
+line 32 ################################
+line 33 #################################
+line 34 ##################################
+line 35 ###################################
+line 36 ####################################
+line 37 #####################################
+line 38 ######################################
+line 39 #######################################
+line 40 ########################################
+[?2004h[1;32mpam[0m:[34m~[0m$ tput cup 3 10; printf HERE; tput cup 30 0; tput setaf 3; echo yellow; tput sgr0
+[?2004l[4;11HHERE[31;1H[33myellow
+(B[m[?2004h[1;32mpam[0m:[34m~[0m$ printf '\e[3;6r\e[6;1Hregion\n1\n2\n3\e[r\e[25;1H'
+[?2004l[3;6r[6;1Hregion
+1
+2
+3[r[25;1H[?2004h[1;32mpam[0m:[34m~[0m$ echo a long command line that will certainly wrap around the right edge of the terminal window xxxxxxxxxxxx
+[?2004la long command line that will certainly wrap around the right edge of the terminal window xxxxxxxxxxxx
+[?2004h[1;32mpam[0m:[34m~[0m$ printf 'tab\tstops\tare\there\n'; clear; echo after clear
+[?2004ltab	stops	are	here
+[H[2J[3Jafter clear
+[?2004h[1;32mpam[0m:[34m~[0m$ printf '\e]0;my title\a\e]2;second\e\\'; printf '\e[?2004h'; printf '\e[?2004l'
+[?2004l]0;my title]2;second\[?2004h[?2004l[?2004h[1;32mpam[0m:[34m~[0m$ exit
+[?2004lexit

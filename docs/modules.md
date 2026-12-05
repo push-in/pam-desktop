@@ -236,6 +236,7 @@ Rules enforced by the host:
 - Requests go to `https://` only. Plain `http://` is accepted for loopback hosts, and for any host in `pam-desktop dev`.
 - Redirects are never followed: a 3xx response is returned as it is.
 - Certificates are verified against the trust store of the system.
+- On Linux and macOS requests go through the system's libcurl (`libcurl.so.4` or `libcurl-gnutls.so.4`; `/usr/lib/libcurl.4.dylib` on macOS), loaded the first time a request is made; on Windows through Winsock and SChannel.
 - A request body holds at most one mebibyte and a response body at most 900 KiB; a larger response fails. The methods are GET, POST, PUT, PATCH and DELETE. The timeout is 30 seconds by default, from 1 to 120 seconds.
 
 | Call | Notes |
@@ -307,7 +308,7 @@ SQLite::transactionIf(
 
 **Failure: failure closure.** `$onError` receives a `NativeModuleException` whose message is the SQLite error. Without `$onError` the exception is thrown. Invalid arguments throw `InvalidArgumentException` before the call.
 
-The module is the `sqlite` cargo feature of the host, on by default.
+SQLite is compiled into the host (vendored in `host/vendor/sqlite`); the module is always available.
 
 ### Migrations
 
@@ -368,11 +369,11 @@ $this->socket->close();
 - Only `wss://` is allowed, except `ws://` to a loopback address or in `pam-desktop dev`. URLs with credentials or a fragment are refused; at most 2048 bytes.
 - At most 4 connections at a time. Incoming messages are at most 64 KiB, and at most 32 events or 256 KiB wait for PHP: a client that cannot keep up gets a `Failed` event instead of losing messages silently.
 - Text messages only. Reconnection is left to the application.
-- TLS uses rustls with the root certificates of the system.
+- TLS goes through the same stack as the HTTP client (libcurl on Linux and macOS, SChannel on Windows), with the root certificates of the system.
 
 ## SSH
 
-The `ssh` module keeps SSH sessions in the host: remote commands, SFTP with uploads and downloads, local port forwarding and interactive shells whose output can go straight to a native terminal without PHP. The PHP API is the package `pushinbr/pam-desktop-ssh`; see its [README](../packages/ssh/README.md). The methods, events, limits and the terminal hub are described in [SSH](ssh.md). It is the cargo feature `ssh` of the host, on by default.
+The `ssh` module keeps SSH sessions in the host: remote commands, SFTP with uploads and downloads, local port forwarding and interactive shells whose output can go straight to a native terminal without PHP. The PHP API is the package `pushinbr/pam-desktop-ssh`; see its [README](../packages/ssh/README.md). The methods, events, limits and the terminal hub are described in [SSH](ssh.md). It is always built into the host (`host/modules/ssh`).
 
 ## Printing
 
@@ -519,8 +520,8 @@ A second launch without a link brings the running application to the front on Li
 `examples/links` claims the `pamlinks` scheme and shows the launch link and every link received later:
 
 ```bash
-target/debug/pam-desktop run examples/links pamlinks://first
-target/debug/pam-desktop run examples/links pamlinks://second
+build/pam-desktop run examples/links pamlinks://first
+build/pam-desktop run examples/links pamlinks://second
 ```
 
 The second command hands `pamlinks://second` to the window of the first and returns. The Linux mechanism runs; the macOS and Windows ones are written and type-checked but have not run on a real machine.

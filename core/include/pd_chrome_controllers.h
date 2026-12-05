@@ -1,0 +1,103 @@
+/* The stage 5h controllers the runtime drives: the error overlay
+ * (error_overlay.rs), the inspector (inspector.rs), toasts (toast.rs),
+ * element observers (observers.rs) and marquees (marquee.rs).
+ *
+ * The controllers are opaque (pd_controller.h, which also holds the shared
+ * shapes). The toast's dismiss command is 100 (`PD_TOAST_DISMISS`, toast.rs). */
+#ifndef PD_CHROME_CONTROLLERS_H
+#define PD_CHROME_CONTROLLERS_H
+
+#include "pam_desktop_backend.h"
+#include "pd_chrome.h"
+#include "pd_context.h"
+#include "pd_controller.h"
+#include "pd_wiremap.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+
+/* `toast::DISMISS_COMMAND` */
+#define PD_TOAST_DISMISS 100
+
+/* `error_overlay::command` */
+enum {
+    PD_OVERLAY_OPEN = 1,
+    PD_OVERLAY_DISMISS_ALL = 2,
+    PD_OVERLAY_MINIMIZE = 3,
+    PD_OVERLAY_DISMISS = 4,
+    PD_OVERLAY_COPY = 5,
+    PD_OVERLAY_RELOAD = 6,
+    PD_OVERLAY_PREVIOUS = 7,
+    PD_OVERLAY_NEXT = 8,
+    PD_OVERLAY_TOGGLE_FRAMES = 9
+};
+
+/* ---- error overlay ------------------------------------------------------------------ */
+
+/* `ErrorOverlay::new(env->development)` */
+pd_controller *pd_error_overlay_new(const pd_controller_env *env);
+void pd_error_overlay_free(pd_controller *self);
+/* Some(delay): production schedules a recovery. */
+bool pd_error_overlay_report(pd_controller *self, const char *message, size_t len, uint32_t *delay);
+void pd_error_overlay_worker_stopped(pd_controller *self);
+bool pd_error_overlay_is_visible(const pd_controller *self);
+bool pd_error_overlay_frame_committed(pd_controller *self);
+void pd_error_overlay_rebuild(pd_controller *self, pd_ctx *ctx, pd_measure *measure, bool dark);
+const uint64_t *pd_error_overlay_roots(const pd_controller *self, size_t *count);
+/* The effect's text is malloc'd: free it. */
+pd_overlay_effect pd_error_overlay_run(pd_controller *self, uint16_t command);
+bool pd_error_overlay_is_blocking(const pd_controller *self);
+bool pd_error_overlay_escape(pd_controller *self);
+void pd_error_overlay_reset(pd_controller *self);
+
+/* ---- inspector ------------------------------------------------------------------------ */
+
+pd_controller *pd_inspector_new(const pd_controller_env *env);
+void pd_inspector_free(pd_controller *self);
+bool pd_inspector_enabled(const pd_controller *self);
+bool pd_inspector_pointer(pd_controller *self, const pd_scene *scene, const pam_desktop_pointer_event *pointer);
+bool pd_inspector_target(const pd_controller *self, uint64_t *id);
+void pd_inspector_rebuild(pd_controller *self, pd_ctx *ctx, pd_measure *measure);
+const uint64_t *pd_inspector_roots(const pd_controller *self, size_t *count);
+void pd_inspector_toggle(pd_controller *self);
+/* `inspector::describe`: the card's lines (each malloc'd, array malloc'd). */
+char **pd_inspector_describe(const pd_scene *scene, pd_node_id id, size_t *count);
+void pd_inspector_lines_free(char **lines, size_t count);
+
+/* ---- toasts ----------------------------------------------------------------------------- */
+
+pd_controller *pd_toasts_new(const pd_controller_env *env);
+void pd_toasts_free(pd_controller *self);
+void pd_toasts_show(pd_controller *self, pd_ctx *ctx, pd_measure *measure, const struct pd_wiremap *request);
+bool pd_toasts_dismiss(pd_controller *self, pd_ctx *ctx);
+void pd_toasts_remove(pd_controller *self, pd_ctx *ctx);
+const uint64_t *pd_toasts_roots(const pd_controller *self, size_t *count);
+bool pd_toasts_on_sample(pd_controller *self, pd_ctx *ctx, float value, bool finished);
+
+/* ---- observers ------------------------------------------------------------------------- */
+
+pd_controller *pd_observers_new(const pd_controller_env *env);
+void pd_observers_free(pd_controller *self);
+void pd_observers_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
+void pd_observers_invalidate(pd_controller *self);
+void pd_observers_evaluate(pd_controller *self, pd_ctx *ctx);
+
+/* ---- marquees -------------------------------------------------------------------------- */
+
+/* `marquee::MARQUEE`, the wire value of `TextEllipsizeMode::Marquee`. */
+#define PD_MARQUEE 5
+
+pd_controller *pd_marquees_new(const pd_controller_env *env);
+void pd_marquees_free(pd_controller *self);
+void pd_marquees_on_change(pd_controller *self, pd_ctx *ctx, const pd_change *change);
+void pd_marquees_evaluate(pd_controller *self, pd_ctx *ctx, pd_measure *measure);
+void pd_marquees_on_timer(pd_controller *self, pd_ctx *ctx, uint64_t id);
+void pd_marquees_on_sample(pd_controller *self, pd_ctx *ctx, uint64_t id, float value, bool finished);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

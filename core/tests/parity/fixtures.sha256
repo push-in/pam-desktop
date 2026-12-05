@@ -1,0 +1,9 @@
+# SHA-256 of the Rust recorder's output (x86_64 Linux, crates/pam-desktop-ui at this
+# commit) for: python3 gen_cases.py ../../include/pd_keys.h <seed> 3000 | parity_driver
+# Python 3.10.12; cases files hash first, output second.
+# x86_64 only: on aarch64 hashbrown probes groups of 8 and f32 max/min is fmaxnm,
+# so there the Rust recorder must be built and run alongside (run.sh).
+seed 1 cases 024b18cb9dbe51bebab9cdb26f104e94d472ec2334e4b1240bc60e9f53ba7804 output fa53634da611a237c62faaeeb092b49e91d8153f459fc380cc6a76a149315dba
+seed 2 cases 41c7800b2b02eacb532eb76dcb4012dd38a6db7a39694b3eb0ab30db7660d730 output 09c965d6533fac90595a8e163d4925c2e6b9114904a7aee3f8b789522e57b9d6
+seed 3 cases b2faea5ec20994734d7191afadd15487e5820a75ae740bd44c655bfdfb55be8f output 95d5cbbce86365a35a691870aaa85ccb7590f4415e36691c4e08fbab19166273
+seed 4 cases bbb699131d6feee886c3c4bdbe011c8b70902236a5ca67d1cc3336449fd725c5 output b501f4aa7833115755320ef9a5c7b65b96dde28661acaf3e623bfd3845f8895f

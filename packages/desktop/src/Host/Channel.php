@@ -44,6 +44,8 @@ final class Channel
     public const int RESYNC = 0x04;
     public const int SHUTDOWN = 0x05;
     public const int CHECKPOINT = 0x06;
+    /** The boot environment of a deferred boot: NUL-separated name, value pairs. */
+    public const int BOOT = 0x07;
 
     private const int MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
     private const int FLUSH_THRESHOLD = 256 * 1024;

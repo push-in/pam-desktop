@@ -1,0 +1,25 @@
+# Wide characters, spacers at the line end, combining marks, emoji.
+term 6 4 20
+feed ab\xe4\xb8\xad\xe6\x96\x87cd
+snap
+feed \r\nabcde\xe4\xb8\xad
+snap
+feed \e[?7l\r\n12345\xe4\xb8\xadX\e[?7h
+snap
+feed \e[H\e\x5b2J
+feed e\xcc\x81a\xcc\x80\xcc\x81\xcc\x82\xe4\xb8\xad\xcc\x81\r\n\xf0\x9f\x98\x80\xf0\x9f\x91\x8d\xf0\x9f\x8f\xbd!
+snap
+paint
+feed \e[1;2Hx\e[1;3Hy\e[2;1H\xe4\xb8\xad\e[2;2Hz
+snap
+feed \e[3;1H\xcc\x81start\e[4;6Hq\xcc\x81\xcc\x81
+snap
+resize 4 4
+snap
+resize 9 4
+snap
+resize 5 6
+snap
+feed \e[4h\e[1;1H\xe4\xb8\xad\e[4l
+snap
+paint

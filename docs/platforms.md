@@ -1,21 +1,21 @@
 # Platforms
 
-PAM Desktop has one render core and three backends. Each backend implements the same [`Backend` contract](architecture.md#the-backend-contract); everything above it (layout, interaction, animation, navigation, modules) is shared.
+PAM Desktop has one render core and three backends. Each backend implements the same [backend contract](architecture.md#the-backend-contract); everything above it (layout, interaction, animation, navigation, modules) is shared.
 
 ## Status
 
-| System | Backend crate | Status |
+| System | Backend | Status |
 | --- | --- | --- |
-| Linux | `pam-desktop-gtk` (GTK 4) | The reference backend. Every application under `examples/` was run and checked on Linux, and every feature added since was run there first. |
-| macOS | `pam-desktop-appkit` (AppKit) | Run on macOS 26.7.1 (Tahoe, x86_64) in a virtual machine without a GPU: the core examples, hot reload, input, a real application and a DMG built by `pam-desktop build`. Not run on Apple Silicon or on real Mac hardware. |
-| Windows | `pam-desktop-win32` (Win32, Direct2D, DirectWrite) | Written against the `Backend` contract and type-checked by cross compilation (most recently for `x86_64-pc-windows-gnu`). Not run on Windows yet. |
+| Linux | `backends/gtk` (GTK 4) | The reference backend. Every application under `examples/` was run and checked on Linux, and every feature added since was run there first. |
+| macOS | `backends/appkit` (AppKit) | Run on macOS 26.7.1 (Tahoe, x86_64) in a virtual machine without a GPU: the core examples, hot reload, input, a real application and a DMG built by `pam-desktop build`. Not run on Apple Silicon or on real Mac hardware. |
+| Windows | `backends/win32` (Win32, Direct2D, DirectWrite) | Written against the backend contract, cross-built with mingw-w64 (`make windows`); its unit tests run under Wine. Not run on a Windows desktop yet. |
 
 What this means in practice:
 
 - **Linux is what you can rely on today.**
 - **macOS runs**, with the gaps listed under [macOS](#macos). Expect differences on Apple Silicon and with a GPU, which were not tried.
-- **Windows has never run.** Type-checking proves that the code agrees with the platform bindings, not that it behaves. The first runs are expected to need fixes. [First run on macOS and Windows](first-run-macos-windows.md) is the checklist for those runs and the list of known differences from the GTK backend.
-- **The host starts the backend of the system it was built for:** `pam_desktop_gtk::run` on Linux, `pam_desktop_appkit::run` on macOS and `pam_desktop_win32::run` on Windows. The three crates export the same entry point, `run(application_id, config)`.
+- **Windows has never run on a desktop.** A cross build and unit tests under Wine prove that the code agrees with the platform headers, not that it behaves. The first runs are expected to need fixes. [First run on macOS and Windows](first-run-macos-windows.md) is the checklist for those runs and the list of known differences from the GTK backend.
+- **The host starts the backend of the system it was built for:** `pam_desktop_gtk_run` on Linux, `pam_desktop_appkit_run` on macOS and `pam_desktop_win32_run` on Windows. The three backends export the same entry point, `int pam_desktop_<backend>_run(const char *application_id, pam_desktop_runtime_config *config)`.
 - **Two things were not verified on Linux either:** the accessibility tree with a real screen reader, and global shortcuts through the Wayland portal. Global shortcuts with X11 key grabs were verified.
 
 ### Recent features by system
@@ -61,29 +61,24 @@ The host that `vendor/bin/pam-desktop` downloads is built on Ubuntu 22.04, for x
 | GTK 4.6 or newer | `libgtk-4-1` |
 | WebKitGTK 6, only for applications that show a `WebView` | `libwebkitgtk-6.0-4` (Ubuntu 24.04 and later) |
 | GStreamer plugins, for media | `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` |
+| libcurl, for HTTP, downloads, updates and WebSocket | `libcurl4` or `libcurl3-gnutls` (`libcurl4t64`, `libcurl3t64-gnutls` on Ubuntu 24.04) |
+| libsecret, for secure storage | `libsecret-1-0` |
 
-A host built from a checkout needs what the machine that built it had.
+A host built from a checkout needs what the machine that built it had. Building it is described in [Development](development.md#building-the-host).
 
-### Optional features
+### Built-in parts
 
-The host crate (`crates/pam-desktop-host/Cargo.toml`) has four cargo features, all on by default. Three of them are the optional parts of the backends:
+The host has no build options: every part is always built in, on every system.
 
-| Feature | Provides | Extra system library |
+| Part | Provides | Extra system library |
 | --- | --- | --- |
-| `webview` | Windows: the `WebView` element, through WebView2. | none |
-| `tray` | Linux: the tray icon, as a StatusNotifierItem on the session bus. | none |
-| `hotkeys` | Linux: global shortcuts, as X11 key grabs or through the desktop portal on Wayland. | none |
-| `sqlite` | The [SQLite module](modules.md#sqlite). SQLite is compiled from C. | none |
+| WebView | The `WebView` element: WebKitGTK 6 on Linux, `WKWebView` on macOS, WebView2 on Windows. | Linux: WebKitGTK 6, loaded at run time. Windows: the WebView2 runtime and `WebView2Loader.dll`, loaded at run time. |
+| Tray | Linux: the tray icon, as a StatusNotifierItem on the session bus. | none |
+| Global shortcuts | Linux: X11 key grabs, or the desktop portal on Wayland. | none |
+| SQLite | The [SQLite module](modules.md#sqlite), compiled from the vendored C source. | none |
+| SSH | The [SSH module](ssh.md), on vendored libssh2 and mbedTLS. | none |
 
-On Linux the `WebView` element is always built: WebKitGTK 6 is loaded from the system the first time one is shown, and a missing library is an error reported through `onError`. On Windows, without `webview`, a `WebView` element reports an error through `onError`. Without `tray`, `Tray::show()` does nothing. Without `hotkeys`, shortcuts registered with `global: true` are not bound; local shortcuts and menu shortcuts are handled by the core and keep working.
-
-A leaner host is built by naming the features to keep:
-
-```bash
-cargo build -p pam-desktop-host --no-default-features --features tray,sqlite
-```
-
-On macOS the tray, global shortcuts and `WKWebView` are always built.
+The libraries loaded at run time cost nothing until they are used. On Linux WebKitGTK 6 is loaded the first time a `WebView` is shown, so applications without one neither need it installed nor pay for it; a missing library is an error reported through `onError`. On Windows the host loads `WebView2Loader.dll` (mingw-w64 cannot link Microsoft's static loader) the first time a `WebView` is shown; without it, or without the WebView2 runtime, the `WebView` reports an error through `onError`.
 
 ### Wayland and X11
 
@@ -124,7 +119,7 @@ GTK 4 has no tray icon of its own. The backend registers a StatusNotifierItem on
 
 **Run in a virtual machine.** macOS 26.7.1 (Tahoe) x86_64 without a GPU, Xcode 26.6, PHP 8.5.12 from PAM 2.2.9. [What was verified on macOS](first-run-macos-windows.md#what-was-verified-on-macos) lists what ran, what was fixed and what was not tried.
 
-Design of `pam-desktop-appkit`:
+Design of `backends/appkit`:
 
 - Every scene node is a layer-backed `NSView`. A box that is only a solid, uniformly rounded and bordered rectangle is painted by its layer's own properties and gets no backing store; anything richer is drawn with Core Graphics.
 - Text is typeset with TextKit, shared by measurement, drawing, hit testing and selection.
@@ -144,7 +139,7 @@ Design of `pam-desktop-appkit`:
 - `PAM_DESKTOP_CAPTURE=<file.png>` writes the first window to a PNG from inside the process (macOS only).
 - Without PHP on the machine, the host installs the PAM runtime and runs the worker with `pam exec`.
 
-[First run on macOS and Windows](first-run-macos-windows.md#macos-pam-desktop-appkit) lists what to check first and the known differences from the GTK backend.
+[First run on macOS and Windows](first-run-macos-windows.md#macos-appkit) lists what to check first and the known differences from the GTK backend.
 
 ## Windows
 
@@ -152,50 +147,47 @@ Design of `pam-desktop-appkit`:
 
 PHP on Windows: PAM has no Windows release, so the host uses `PAM_DESKTOP_PHP`, the PHP it installed before, `php.exe` on `PATH`, and otherwise downloads the newest official PHP 8.5 build (non thread safe, x64) from windows.php.net into `%LOCALAPPDATA%\PAM Desktop\php\<version>`, after checking its published SHA-256. It needs the Visual C++ Redistributable 2015-2022 (x64); the host says so when `vcruntime140.dll` is missing. See [Distribution](distribution.md) for what a bundle ships.
 
-Design of `pam-desktop-win32` (Windows 10 version 1809 and later, and Windows 11):
+Design of `backends/win32` (Windows 10 version 1809 and later, and Windows 11):
 
 - One top-level window per application window, per-monitor DPI aware, rendered as a whole with Direct2D and DirectWrite on a flip-model swap chain.
 - Views are a retained tree of plain structs, not child windows. Only text inputs (a child `EDIT` control) and web views are child windows, placed over their node.
 - A frame is rendered only when something changed.
 - Images are decoded with WIC on worker threads and kept as Direct2D bitmaps.
 - Media uses a Media Foundation media engine in frame-server mode: each video frame lands in a Direct3D texture drawn inside the Direct2D scene, so video is clipped, rounded and overlaid like the rest of the tree.
-- Web pages use WebView2, the Evergreen runtime of Edge. A missing runtime is reported through `onError`. `webview` is a cargo feature of the crate, on by default and forwarded by the `webview` feature of the host.
+- Web pages use WebView2, the Evergreen runtime of Edge. A missing runtime is reported through `onError`. `WebView2Loader.dll` is loaded at run time from beside the host or the DLL search path.
 - The shell uses the window menu bar with accelerators, the notification area for the tray, the system file dialogs, global hot keys and OLE drag and drop.
 - Accessibility is a UI Automation provider tree over the retained views.
 - With `singleInstance`, a named mutex tells a second launch that the application runs; the second launch hands its link to the first with `WM_COPYDATA` and exits.
 - `Window::progress()` is the progress of the taskbar button. `Screen::secure()` excludes every window from captures (`WDA_EXCLUDEFROMCAPTURE`), or shows it black where the system only supports that.
 - Dark mode, text scale and the animation setting are read again on `WM_SETTINGCHANGE`.
 - Menus have no public dark mode on Windows. In the dark appearance, popup and context menus follow the application mode of the theme engine, set through functions `uxtheme.dll` exports by ordinal only (Windows 10 1809 and later), and the window draws its own menu bar.
-- A release build of the host is a windowed program, so starting an application opens no console. Started from a terminal, the host attaches to the console of its parent, so `build`, `init` and the other commands still print. A debug build is a console program.
+- The host is a windowed program (`-mwindows`, release and `DEBUG=1` builds alike), so starting an application opens no console. Started from a terminal, the host attaches to the console of its parent, so `build`, `init` and the other commands still print.
 - The host embeds an application manifest: version 6 of the common controls, per-monitor DPI awareness, long paths and UTF-8 as the code page of the process.
 - The host uses the system TLS stack and the Credential Manager.
 - Packaged fonts are loaded into a DirectWrite collection, and as private GDI fonts for the `EDIT` controls. Inline boxes are DirectWrite inline objects. `scrollbar-width: none` hides the bar; a reserved gutter shows a classic bar. Line breaking follows `word-break` and `overflow-wrap`; `hyphens` is not applied.
 - Printing uses the system print dialog and spools with GDI on a worker thread.
 
-[First run on macOS and Windows](first-run-macos-windows.md#windows-pam-desktop-win32) lists what to check first and the known differences from the GTK backend.
+[First run on macOS and Windows](first-run-macos-windows.md#windows-win32) lists what to check first and the known differences from the GTK backend.
 
 ## Cross-checking macOS and Windows from Linux
 
-The two backends can be type-checked on a Linux machine. Install the targets once:
+The Windows host is cross-built on Linux with mingw-w64 (`x86_64-w64-mingw32-gcc`; llvm-mingw for arm64), and its tests run under Wine:
 
 ```bash
-rustup target add aarch64-apple-darwin x86_64-pc-windows-msvc x86_64-pc-windows-gnu
+make windows                              # build/pam-desktop.exe, release flags
+make -C backends/win32 && make -C backends/win32 test
+make -C host windows && make -C host windows-test
 ```
 
-Then:
+The AppKit backend needs Apple clang and the macOS SDK, so on Linux only its portable C files can be checked, through the compiler without linking:
 
 ```bash
-cargo check -p pam-desktop-appkit --target aarch64-apple-darwin
-cargo check -p pam-desktop-win32 --target x86_64-pc-windows-msvc
+make -C backends/appkit check
 ```
 
-The host itself can be type-checked for Windows with MinGW installed (`cargo check -p pam-desktop-host --target x86_64-pc-windows-gnu`) and for macOS without its default features (`cargo check -p pam-desktop-host --target aarch64-apple-darwin --no-default-features`), since SQLite needs the Apple SDK to compile.
+A cross build and tests under Wine catch type errors against the platform headers and the backend contract and the logic that does not need a desktop. They do not catch a wrong selector, a wrong message, a layout that is off by a pixel or anything else that only shows when the code runs on the real system.
 
-`cargo check` compiles without linking. It catches type errors against the platform bindings and against the `Backend` trait. It does not catch a wrong selector, a wrong message, a layout that is off by a pixel or anything else that only shows when the code runs.
-
-The `sqlite` feature of the host compiles SQLite from C. A build of the host that only type-checks for another system turns it off.
-
-The CI workflow has a job that builds and tests the workspace on a macOS runner and on a Windows runner; see [Development](development.md#continuous-integration). The workflow has not run yet.
+The CI workflow has a job that builds and tests the host on a macOS runner and on a Windows runner; see [Development](development.md#continuous-integration). The workflow has not run yet.
 
 ## Related
 

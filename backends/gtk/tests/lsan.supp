@@ -1,0 +1,3 @@
+# System libraries that keep their caches until exit (not the backend's).
+leak:libfontconfig.so
+leak:libX11.so

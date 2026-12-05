@@ -1,0 +1,6 @@
+{"argv": ["vim", "-u", "NONE", "-N", "-i", "NONE", "-c", "syntax on", "-c", "set number laststatus=2 ruler", "sample.py"],
+ "timeout": 25,
+ "steps": [[1.0, "i# sample\rimport os\r\rdef main():\r    print('hello \u4e2d\u6587 world')\r    return 0  # caf\u00e9\r\u001b"],
+           [0.3, "ggyG"], [0.3, "Gp"], [0.3, "Gp"], [0.3, "Gp"], [0.3, "gg"], [0.3, "\u0006"], [0.3, "\u0006"], [0.3, "\u0002"],
+           [0.3, ":set nonumber\r"], [0.3, "/hello\r"], [0.3, "Vjj"], [0.3, "\u001b"], [0.3, ":split\r"], [0.3, "\u0017w"],
+           [0.3, ":vsplit\r"], [0.3, ":q\r"], [0.3, ":q\r"], [0.3, ":q!\r"]]}

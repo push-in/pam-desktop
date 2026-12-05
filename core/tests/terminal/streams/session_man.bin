@@ -1,0 +1,106 @@
+[?1049h[22;0;0t[?1h=LS(1)                            User Commands                           LS(1)[m
+[m
+[1mNAME[0m[m
+       ls - list directory contents[m
+[m
+[1mSYNOPSIS[0m[m
+       [1mls [22m[[4mOPTION[24m]... [[4mFILE[24m]...[m
+[m
+[1mDESCRIPTION[0m[m
+       List  information  about  the FILEs (the current directory by default).[m
+       Sort entries alphabetically if none of [1m-cftuvSUX [22mnor [1m--sort  [22mis  speci‐[m
+       fied.[m
+[m
+       Mandatory  arguments  to  long  options are mandatory for short options[m
+       too.[m
+[m
+       [1m-a[22m, [1m--all[0m[m
+              do not ignore entries starting with .[m
+[m
+       [1m-A[22m, [1m--almost-all[0m[m
+              do not list implied . and ..[m
+[m
+       [1m--author[0m[m
+[7m Manual page ls(1) line 1 (press h for help or q to quit)[27m[K[K              with [1m-l[22m, print the author of each file[m
+[m
+       [1m-b[22m, [1m--escape[0m[m
+              print C-style escapes for nongraphic characters[m
+[m
+       [1m--block-size[22m=[4mSIZE[0m[m
+              with  [1m-l[22m,  scale  sizes  by  SIZE  when  printing  them;   e.g.,[m
+              '--block-size=M'; see SIZE format below[m
+[m
+       [1m-B[22m, [1m--ignore-backups[0m[m
+              do not list implied entries ending with ~[m
+[m
+       [1m-c     [22mwith [1m-lt[22m: sort by, and show, ctime (time of last modification of[m
+              file status information); with [1m-l[22m: show ctime and sort by  name;[m
+              otherwise: sort by ctime, newest first[m
+[m
+       [1m-C     [22mlist entries by columns[m
+[m
+       [1m--color[22m[=[4mWHEN[24m][m
+              colorize  the output; WHEN can be 'always' (default if omitted),[m
+              'auto', or 'never'; more info below[m
+[m
+       [1m-d[22m, [1m--directory[0m[m
+[7m Manual page ls(1) line 24 (press h for help or q to quit)[27m[K[K/[Kss[Koo[Krr[Ktt[K[1;1H              with [1m-l[22m, print the author of each file[m
+[2;1H[m
+[3;1H       [1m-b[22m, [1m--escape[0m[m
+[4;1H              print C-style escapes for nongraphic characters[m
+[5;1H[m
+[6;1H       [1m--block-size[22m=[4mSIZE[0m[m
+[7;1H              with  [1m-l[22m,  scale  sizes  by  SIZE  when  printing  them;   e.g.,[m
+[8;1H              '--block-size=M'; see SIZE format below[m
+[9;1H[m
+[10;1H       [1m-B[22m, [1m--ignore-backups[0m[m
+[11;1H              do not list implied entries ending with ~[m
+[12;1H[m
+[13;1H       [1m-c     [22mwith [1m-lt[22m: sort by, and show, ctime (time of last modification of[m
+[14;1H              file status information); with [1m-l[22m: show ctime and sort by  name;[m
+[15;1H              otherwise: sort by ctime, newest first[m
+[16;1H[m
+[17;1H       [1m-C     [22mlist entries by columns[m
+[18;1H[m
+[19;1H       [1m--color[22m[=[4mWHEN[24m][m
+[20;1H              colorize  the output; WHEN can be 'always' (default if omitted),[m
+[21;1H              'auto', or 'never'; more info below[m
+[22;1H[m
+[23;1H       [1m-d[22m, [1m--directory[0m[m
+[24;1H[1;1H              with [1m-l[22m, print the author of each file[m
+[2;1H[m
+[3;1H       [1m-b[22m, [1m--escape[0m[m
+[4;1H              print C-style escapes for nongraphic characters[m
+[5;1H[m
+[6;1H       [1m--block-size[22m=[4mSIZE[0m[m
+[7;1H              with  [1m-l[22m,  scale  sizes  by  SIZE  when  printing  them;   e.g.,[m
+[8;1H              '--block-size=M'; see SIZE format below[m
+[9;1H[m
+[10;1H       [1m-B[22m, [1m--ignore-backups[0m[m
+[11;1H              do not list implied entries ending with ~[m
+[12;1H[m
+[13;1H       [1m-c     [22mwith [1m-lt[22m: [7msort[27m[22m by, and show, ctime (time of last modification of[m
+[14;1H              file status information); with [1m-l[22m: show ctime and [7msort[27m[22m by  name;[m
+[15;1H              otherwise: [7msort[27m by ctime, newest first[m
+[16;1H[m
+[17;1H       [1m-C     [22mlist entries by columns[m
+[18;1H[m
+[19;1H       [1m--color[22m[=[4mWHEN[24m][m
+[20;1H              colorize  the output; WHEN can be 'always' (default if omitted),[m
+[21;1H              'auto', or 'never'; more info below[m
+[22;1H[m
+[23;1H       [1m-d[22m, [1m--directory[0m[m
+[24;1H              list directories themselves, not their contents[m
+[m
+       [1m-D[22m, [1m--dired[0m[m
+              generate output designed for Emacs' dired mode[m
+[m
+       [1m-f     [22mdo not [7msort[27m[22m, enable [1m-aU[22m, disable [1m-ls --color[0m[m
+[m
+       [1m-F[22m, [1m--classify[0m[m
+              append indicator (one of */=>@|) to entries[m
+[m
+       [1m--file-type[0m[m
+              likewise, except do not append '*'[m
+[7m Manual page ls(1) line 36 (press h for help or q to quit)[27m[K[K/[K[m
+[7m Manual page ls(1) line 37 (press h for help or q to quit)[27m[K[K[?1l>[?1049l[23;0;0t

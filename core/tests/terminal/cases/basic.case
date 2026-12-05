@@ -1,0 +1,10 @@
+# Plain text, wrapping, scrolling into history, colours.
+term 10 4 100
+feed hello\r\nworld
+snap
+feed \e[31mred\e[1;44mbold\e[0m plain\r\n
+feed 1\r\n2\r\n3\r\n4\r\n5 long line that wraps around
+snap
+paint
+focus 1
+paint

@@ -23,4 +23,10 @@ require_once __DIR__.'/../src/Host/Worker.php';
 $entry = (string) realpath($argv[1]);
 chdir(dirname($entry));
 
+// Started before the window (PAM_BOOT_DEFERRED=1): the boot environment comes
+// over the channel once the window exists.
+if (getenv('PAM_BOOT_DEFERRED') === '1' && !Pam\Desktop\Host\Worker::awaitBoot()) {
+    exit(0);
+}
+
 exit(Pam\Desktop\Host\Worker::run($entry));
