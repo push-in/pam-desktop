@@ -112,23 +112,21 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - name: Install mingw-w64, Wine and a virtual display
+      # Ubuntu's mingw-w64 (11) has no Media Foundation engine headers
+      # (mfmediaengine.h); Alpine's (12) has them, as the release's MSYS2.
+      - name: pam-desktop.exe (release flags) and the Win32, host and core tests under Wine, in Alpine
         run: |
-          sudo dpkg --add-architecture i386
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mingw-w64 wine64 wine xvfb python3
-      - name: pam-desktop.exe (release flags)
-        run: make windows
-      - name: Win32 backend, host and core tests under Wine
-        env:
-          WINEDEBUG: -all
-        run: |
-          wineboot -i || true
-          make -C backends/win32 -j4
-          xvfb-run -a make -C backends/win32 test
-          make -C host -j4 windows
-          xvfb-run -a make -C host windows-test
-          xvfb-run -a wine build/pam-desktop.exe --version | grep -qx "pam-desktop $(sed -n 's/^#define PAM_DESKTOP_VERSION "\(.*\)"$/\1/p' host/src/host.h)"
+          docker run --rm -v "$PWD:/src" -w /src -e WINEDEBUG=-all -e WINEPREFIX=/tmp/wine alpine:3.22 sh -euc '
+            apk add --no-cache mingw-w64-gcc make wine xvfb-run mesa-dri-gallium font-dejavu python3 bash >/dev/null
+            make windows
+            wineboot -i >/dev/null 2>&1 || true
+            make -C backends/win32 -j4
+            xvfb-run -a make -C backends/win32 test
+            make -C host -j4 windows
+            xvfb-run -a make -C host windows-test
+            version=$(sed -n "s/^#define PAM_DESKTOP_VERSION \"\(.*\)\"$/\1/p" host/src/host.h)
+            xvfb-run -a wine build/pam-desktop.exe --version | tr -d "\r" | grep -qx "pam-desktop $version"
+          '
 
   native:
     name: ${{ matrix.name }}

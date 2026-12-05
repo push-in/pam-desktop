@@ -41,7 +41,10 @@ $deferredBootPayload = "PAM_BOOT_METRICS\0{\"width\":1400}\0PAM_SYSTEM_DARK\0001
 [$deferredStatus, $deferredErrors] = $deferredBootRun(
     pack('VC', strlen($deferredBootPayload) + 1, Pam\Desktop\Host\Channel::BOOT).$deferredBootPayload,
 );
-$assert($deferredStatus === 0, 'A deferred worker should boot once the host sends its environment.');
+$assert(
+    $deferredStatus === 0,
+    "A deferred worker should boot once the host sends its environment (exit {$deferredStatus}): ".$deferredErrors,
+);
 $assert(
     str_contains($deferredErrors, '{"width":1400}|1|false'),
     'A deferred worker should see the boot environment, without PAM_BOOT_DEFERRED: '.$deferredErrors,

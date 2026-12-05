@@ -3,6 +3,7 @@
  * modules/updates.rs, modules/websocket.rs and the loopback check/download
  * of updater.rs. Everything stays on 127.0.0.1. */
 #define _GNU_SOURCE
+#include <errno.h>
 #include <stdatomic.h>
 #include <sys/stat.h>
 
@@ -316,7 +317,9 @@ static void transport_failures_are_messages(void) {
     /* io::Error, as ureq gives it: the system's text for WSAECONNREFUSED */
     CHECK(error && pam_ends_with(error, " (os error 10061)"));
 #else
-    CHECK_STR(error, "Connection refused (os error 111)"); /* io::Error, as ureq gives it */
+    char *expected = pam_format("Connection refused (os error %d)", ECONNREFUSED); /* io::Error, as ureq gives it */
+    CHECK_STR(error, expected);
+    free(expected);
 #endif
     free(error);
     const char *invalid[] = {"not a url", "http://exa mple.com/"};
