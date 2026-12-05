@@ -87,7 +87,9 @@
 
 @interface PABBackend : NSObject {
   @public
-    NSMutableDictionary<NSNumber *, PABViewEntry *> *views;
+    /* Node id + 1 (a plain integer key, no boxing) to its PABViewEntry,
+       retained. */
+    CFMutableDictionaryRef views;
     NSMutableDictionary<NSNumber *, PABWindowEntry *> *windows;
     PABFrameClock *frames;
     PABWakeTimer *wake;
@@ -113,19 +115,30 @@ static void release_services(PABBackend *self);
         image_store_install();
         frames = [PABFrameClock new];
         wake = [PABWakeTimer new];
-        views = [NSMutableDictionary new];
+        views = CFDictionaryCreateMutable(NULL, 0, NULL, &kCFTypeDictionaryValueCallBacks);
         windows = [NSMutableDictionary new];
         forced_dark = PAM_DESKTOP_UNSET;
     }
     return self;
 }
 
-- (void)dealloc { release_services(self); }
+- (void)dealloc
+{
+    release_services(self);
+    CFRelease(views);
+}
 @end
 
 #define BACKEND(pointer) ((__bridge PABBackend *)(pointer))
 
-static PABViewEntry *_Nullable view_entry(PABBackend *self, pam_desktop_node_id id) { return self->views[@(id)]; }
+#define VIEW_KEY(id) ((const void *)(uintptr_t)((id) + 1))
+
+static PABViewEntry *_Nullable view_in(CFDictionaryRef views, pam_desktop_node_id id)
+{
+    return (__bridge PABViewEntry *)CFDictionaryGetValue(views, VIEW_KEY(id));
+}
+
+static PABViewEntry *_Nullable view_entry(PABBackend *self, pam_desktop_node_id id) { return view_in(self->views, id); }
 
 static PABWindowEntry *_Nullable window_entry(PABBackend *self, pam_desktop_window_id id)
 {
@@ -152,7 +165,7 @@ static PABScrollHost *_Nullable scroll_host(PABBackend *self, pam_desktop_node_i
 }
 
 /* The window host holds the root view and, above it, the overlays. */
-static void arrange_window(PABWindowEntry *entry, NSDictionary<NSNumber *, PABViewEntry *> *views)
+static void arrange_window(PABWindowEntry *entry, CFDictionaryRef views)
 {
     NSMutableArray<NSView *> *wanted = [NSMutableArray new];
     NSMutableArray<NSNumber *> *ids = [NSMutableArray new];
@@ -161,7 +174,7 @@ static void arrange_window(PABWindowEntry *entry, NSDictionary<NSNumber *, PABVi
     if (entry->overlays)
         [ids addObjectsFromArray:entry->overlays];
     for (NSNumber *id in ids) {
-        PABViewEntry *view = views[id];
+        PABViewEntry *view = view_in(views, id.unsignedLongLongValue);
         if (view)
             [view->node stack:wanted];
     }
@@ -375,7 +388,7 @@ static void appkit_create_view(void *backend, pam_desktop_node_id id, pam_deskto
     if (view_class == PAM_DESKTOP_VIEW_WEB_VIEW)
         entry->web = [[PABWebHost alloc] initWithId:id];
     entry->applied = [PABApplied new];
-    self->views[@(id)] = entry;
+    CFDictionarySetValue(self->views, VIEW_KEY(id), (__bridge const void *)entry);
 }
 
 static void appkit_destroy_view(void *backend, pam_desktop_node_id id)
@@ -385,7 +398,7 @@ static void appkit_destroy_view(void *backend, pam_desktop_node_id id)
     PABViewEntry *entry = view_entry(self, id);
     if (!entry)
         return;
-    [self->views removeObjectForKey:@(id)];
+    CFDictionaryRemoveValue(self->views, VIEW_KEY(id));
     [entry->input destroy];
     [entry->media destroy];
     [entry->web destroy];
