@@ -122,6 +122,13 @@ bool pd_set_events_only(bool only) {
 
 void pd_runtime_install(pd_runtime *runtime) { PUMP = runtime; }
 
+/* The AppKit backend's busy probe (backends/appkit/include/backend_assumed.h,
+ * Rust's `Events::set_busy_probe`): an event that arrives while the runtime
+ * drains, or before it is installed, waits for the next turn of the run loop
+ * instead of pumping from inside the drain. */
+bool pam_desktop_runtime_busy(void);
+bool pam_desktop_runtime_busy(void) { return PUMP == NULL || PUMP->draining; }
+
 void pam_desktop_pump(void) {
     if (PUMP) {
         pd_runtime_drain(PUMP);

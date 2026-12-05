@@ -720,9 +720,16 @@ static _Atomic uint64_t UNIQUE;
 void pd_uuid(char out[37]) {
     uint8_t bytes[16] = {0};
     if (!pd_random_bytes(bytes, sizeof bytes)) {
+#if defined(_WIN32)
+        /* MSYS2's msvcrt headers have no timespec_get. */
+        FILETIME now;
+        GetSystemTimeAsFileTime(&now);
+        uint64_t nanos = ((uint64_t)now.dwHighDateTime << 32 | now.dwLowDateTime) * 100u;
+#else
         struct timespec now;
         timespec_get(&now, TIME_UTC);
         uint64_t nanos = (uint64_t)now.tv_sec * 1000000000u + (uint64_t)now.tv_nsec;
+#endif
         uint64_t count = atomic_fetch_add_explicit(&UNIQUE, 1, memory_order_relaxed);
 #if defined(_WIN32)
         uint32_t pid = (uint32_t)GetCurrentProcessId();

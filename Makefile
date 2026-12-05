@@ -41,6 +41,8 @@ endif
 
 ifeq ($(UNAME),Darwin)
 BACKEND ?= appkit
+# Every object for the oldest supported macOS, like the AppKit backend.
+export MACOSX_DEPLOYMENT_TARGET ?= 12.0
 else
 BACKEND ?= gtk
 endif
