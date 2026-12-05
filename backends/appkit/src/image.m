@@ -25,8 +25,10 @@ typedef struct job {
 
 static struct {
     bool installed;
-    NSMutableDictionary<NSNumber *, id> *images; /* CGImageRef */
-    NSMutableSet<NSNumber *> *pending;
+    /* Image key + 1 (a plain integer key, no boxing) to its CGImageRef,
+       retained; the keys being decoded. NULL while not installed. */
+    CFMutableDictionaryRef images;
+    CFMutableSetRef pending;
     /* The worker queue. */
     pthread_mutex_t lock;
     pthread_cond_t ready;
@@ -34,6 +36,8 @@ static struct {
     bool started, closed;
     int running;
 } STORE = {.lock = PTHREAD_MUTEX_INITIALIZER, .ready = PTHREAD_COND_INITIALIZER};
+
+#define IMAGE_KEY(key) ((const void *)(uintptr_t)((key) + 1))
 
 static void release_bytes(pam_desktop_bytes *bytes)
 {
@@ -198,16 +202,17 @@ static CGImageRef decode(job *j, NSString **error)
 /* On the main thread: the decoded image, unless it was released meanwhile. */
 static void deliver(pam_desktop_image_key key, CGImageRef image, NSString *message)
 {
-    if (!STORE.installed || ![STORE.pending containsObject:@(key)]) {
+    if (!STORE.installed || !CFSetContainsValue(STORE.pending, IMAGE_KEY(key))) {
         CGImageRelease(image);
         return;
     }
-    [STORE.pending removeObject:@(key)];
+    CFSetRemoveValue(STORE.pending, IMAGE_KEY(key));
     if (image) {
         pam_desktop_backend_event event = {.kind = PAM_DESKTOP_EVENT_IMAGE_LOADED};
         event.u.image_loaded.key = key;
         event.u.image_loaded.size = (pam_desktop_size){(float)CGImageGetWidth(image), (float)CGImageGetHeight(image)};
-        STORE.images[@(key)] = (__bridge_transfer id)image;
+        CFDictionarySetValue(STORE.images, IMAGE_KEY(key), image);
+        CGImageRelease(image);
         events_push(&event);
     } else {
         pam_desktop_backend_event event = {.kind = PAM_DESKTOP_EVENT_IMAGE_FAILED};
@@ -268,8 +273,10 @@ static bool start_workers(void)
 void image_store_install(void)
 {
     STORE.installed = true;
-    STORE.images = [NSMutableDictionary new];
-    STORE.pending = [NSMutableSet new];
+    if (!STORE.images)
+        STORE.images = CFDictionaryCreateMutable(NULL, 0, NULL, &kCFTypeDictionaryValueCallBacks);
+    if (!STORE.pending)
+        STORE.pending = CFSetCreateMutable(NULL, 0, NULL);
     pthread_mutex_lock(&STORE.lock);
     STORE.closed = false;
     pthread_mutex_unlock(&STORE.lock);
@@ -291,8 +298,12 @@ void image_store_uninstall(void)
     }
     STORE.started = false;
     STORE.installed = false;
-    STORE.images = nil;
-    STORE.pending = nil;
+    if (STORE.images)
+        CFRelease(STORE.images);
+    if (STORE.pending)
+        CFRelease(STORE.pending);
+    STORE.images = NULL;
+    STORE.pending = NULL;
 }
 
 void image_store_load(pam_desktop_image_key key, const pam_desktop_image_source *source, bool has_max_dimension,
@@ -314,7 +325,8 @@ void image_store_load(pam_desktop_image_key key, const pam_desktop_image_source 
     j->max_dimension = max_dimension;
     if (!STORE.started)
         STORE.started = start_workers();
-    [STORE.pending addObject:@(key)];
+    if (STORE.pending)
+        CFSetAddValue(STORE.pending, IMAGE_KEY(key));
     bool sent = false;
     if (STORE.started) {
         pthread_mutex_lock(&STORE.lock);
@@ -331,7 +343,8 @@ void image_store_load(pam_desktop_image_key key, const pam_desktop_image_source 
     }
     if (!sent) {
         job_free(j);
-        [STORE.pending removeObject:@(key)];
+        if (STORE.pending)
+            CFSetRemoveValue(STORE.pending, IMAGE_KEY(key));
         pam_desktop_backend_event event = {.kind = PAM_DESKTOP_EVENT_IMAGE_FAILED};
         event.u.image_failed.key = key;
         event.u.image_failed.message = pab_lit("image decoder could not start");
@@ -341,8 +354,13 @@ void image_store_load(pam_desktop_image_key key, const pam_desktop_image_source 
 
 void image_store_release(pam_desktop_image_key key)
 {
-    [STORE.pending removeObject:@(key)];
-    [STORE.images removeObjectForKey:@(key)];
+    if (STORE.pending)
+        CFSetRemoveValue(STORE.pending, IMAGE_KEY(key));
+    if (STORE.images)
+        CFDictionaryRemoveValue(STORE.images, IMAGE_KEY(key));
 }
 
-CGImageRef image_store_get(pam_desktop_image_key key) { return (__bridge CGImageRef)STORE.images[@(key)]; }
+CGImageRef image_store_get(pam_desktop_image_key key)
+{
+    return STORE.images ? (CGImageRef)CFDictionaryGetValue(STORE.images, IMAGE_KEY(key)) : NULL;
+}
