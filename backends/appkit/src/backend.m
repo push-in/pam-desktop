@@ -1018,7 +1018,9 @@ int pam_desktop_appkit_run(const char *application_id, pam_desktop_runtime_confi
            its window one by one (thousands of views: AppKit's teardown was
            a fifth of the Objective-C messages of a short run). */
         (void)backend;
-        discard_deferred();
+        /* So are the closed windows that deferred work still holds: an
+           NSWindow's dealloc walks every view of it again (its key view
+           loop). */
         application.delegate = nil;
         events_uninstall();
         pam_desktop_event_queue_free(queue);

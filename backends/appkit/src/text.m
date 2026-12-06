@@ -90,8 +90,8 @@ static NSRange word_at(NSString *text, NSUInteger index)
                                                  atIndex:index
                                         writingDirection:direction
                                            remainingRect:remaining];
-    NSTextStorage *storage = self.layoutManager.textStorage;
-    if (wide && storage) {
+    NSTextStorage *storage = wide ? self.layoutManager.textStorage : nil;
+    if (storage) {
         NSRange word = word_at(storage.string, index);
         if (word.length > 0) {
             CGFloat width = ceil([storage attributedSubstringFromRange:word].size.width);
