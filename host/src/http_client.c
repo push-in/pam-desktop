@@ -52,7 +52,7 @@
 #include "uri.h"
 #include "util.h"
 
-#define USER_AGENT "pam-desktop/2.3.1"
+#define USER_AGENT "pam-desktop/2.4.0"
 #define MAX_REDIRECTS 10L
 #define CANCELLED "Request cancelled"
 #define BUFFER_LIMIT (1024u * 1024u)

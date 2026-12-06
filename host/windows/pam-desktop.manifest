@@ -3,7 +3,7 @@
      controls (themed inputs, task dialogs), per-monitor v2 DPI awareness,
      long paths, UTF-8 as the process code page, Windows 10 behaviour. -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3" manifestVersion="1.0">
-  <assemblyIdentity name="Pushin.PamDesktop" type="win32" version="2.3.1.0"/>
+  <assemblyIdentity name="Pushin.PamDesktop" type="win32" version="2.4.0.0"/>
   <dependency>
     <dependentAssembly>
       <assemblyIdentity language="*" name="Microsoft.Windows.Common-Controls" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" type="win32" version="6.0.0.0"/>

@@ -104,7 +104,7 @@ Under Wine 10 (Alpine container): `json_test` 45, `windows_test` 235 (Credential
 On a real Windows 10/11 x64 machine, copy `host/build-windows/` and run from `cmd.exe`:
 
 1. `json_test.exe`, `windows_test.exe`, `core_adapter_test.exe`, `host_test.exe`, `net_test.exe`: each ends with `N tests, M checks, 0 failures` (the counts above). A failure prints the file, line and check.
-2. `pam-desktop-host.exe --version` prints `pam-desktop 2.3.1` in the console it was started from.
+2. `pam-desktop-host.exe --version` prints `pam-desktop 2.4.0` in the console it was started from.
 3. Report `ver` and the five summary lines.
 
 Building on Windows itself: MSYS2 *UCRT64* shell, `pacman -S --needed mingw-w64-ucrt-x86_64-gcc make`, then `make windows WINDOWS_CC=gcc WINDOWS_AR=ar`.

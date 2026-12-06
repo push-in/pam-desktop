@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 2.4.0 - 2026-12-06
+
+PAM Desktop is C and PHP only: no Rust. The PHP API, the wire protocol, the
+`pam-desktop.json` manifest and the release archives are unchanged, so
+applications on `^2.1` (what `pam init --template desktop` writes) get the
+new host with `composer update`.
 
 ### Changed
 
@@ -34,6 +39,17 @@
   SFTP timeout retires the subsystem; callers waiting on the same SFTP start
   time out together; and on Windows, local paths longer than 260 characters
   fail.
+- Against the 2.3.1 host, measured on the GitHub runners (Linux arm64,
+  macOS arm64 and Intel; `.github/workflows/platforms.yml`): the host binary
+  is about half the size (4.5-4.9 MB) and uses less memory when idle; on the
+  six example applications it opens the window and shows the first content
+  at least as fast and uses no more CPU (on Linux faster on every count).
+- On Linux the PHP worker starts before the toolkit and gets its boot
+  environment once the window exists (`PAM_DESKTOP_PRESTART=0` turns it
+  off); on macOS it starts after the toolkit, as before
+  (`PAM_DESKTOP_PRESTART=1` turns the early start on).
+- The test driver (`PAM_DESKTOP_SCRIPT`) scrolls a click's or a hover's
+  target into view first, and clicks the middle of its visible part.
 
 ## 2.3.1 - 2026-11-11
 

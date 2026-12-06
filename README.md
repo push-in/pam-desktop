@@ -6,7 +6,7 @@
 </picture>
 
 **Native desktop applications written in PHP.**<br>
-Components, state and styles in PHP; a native C host that lays the tree out and drives real platform views.<br>No Electron, no Node.js, no web view in the rendering path.
+Components, state and styles in PHP; a native C host that lays the tree out and drives real platform views.<br>Plain C and PHP: no Rust, no Electron, no Node.js, no web view in the rendering path.
 
 [![Packagist](https://img.shields.io/packagist/v/pushinbr/pam-desktop?label=packagist&color=f53003)](https://packagist.org/packages/pushinbr/pam-desktop)
 [![Latest release](https://img.shields.io/github/v/release/push-in/pam-desktop?label=release&color=e3a008)](https://github.com/push-in/pam-desktop/releases/latest)
