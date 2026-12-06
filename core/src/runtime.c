@@ -631,6 +631,7 @@ pd_measure pd_runtime_measure(pd_runtime *runtime) {
 }
 
 void pd_runtime_send_event(pd_runtime *runtime, uint64_t node, uint16_t kind, const uint8_t *payload, size_t len) {
+    if (getenv("PAM_DIAG_CLICK")) fprintf(stderr, "[diag] @%llu event %u node %llu (%zu bytes)\n", profile_clock(), (unsigned)kind, (unsigned long long)node, len);
     pd_out_events_push(&runtime->outbox, node, kind, payload, len);
 }
 
@@ -2503,6 +2504,32 @@ static void run_script(pd_runtime *runtime) {
             break;
         }
         case PD_DRIVE_CLICK:
+            if (getenv("PAM_DIAG_CLICK")) {
+                pd_node_id hit = 0;
+                bool any = pd_scene_hit_test(&runtime->scene, action.point, &hit);
+                fprintf(stderr, "[diag] @%llu click (%.1f, %.1f) wanted %llu hit %d %llu\n", profile_clock(),
+                        action.point.x, action.point.y, (unsigned long long)action.node, any, (unsigned long long)hit);
+                for (pd_node_id id = hit; id; ) {
+                    const pd_scene_node *n = pd_scene_node_get(&runtime->scene, id);
+                    if (!n) break;
+                    pd_point o = pd_scene_window_origin(&runtime->scene, id);
+                    pd_str text = {0};
+                    pd_props props = pd_scene_node_props(n);
+                    (void)pd_props_text(props, PD_KEY_TEXT, &text);
+                    fprintf(stderr, "[diag]   node %llu kind %u at (%.1f, %.1f) %.1fx%.1f pressable %d '%.*s'\n",
+                            (unsigned long long)id, n->kind, o.x, o.y, n->frame.width, n->frame.height,
+                            pd_scene_node_is_pressable(n), (int)(text.len > 40 ? 40 : text.len), text.ptr ? text.ptr : "");
+                    id = n->parent;
+                }
+                const pd_scene_node *w = pd_scene_node_get(&runtime->scene, action.node);
+                if (w) {
+                    pd_point o = pd_scene_window_origin(&runtime->scene, action.node);
+                    pd_rect shown = {0};
+                    bool vis = pd_scene_visible_rect(&runtime->scene, action.node, &shown);
+                    fprintf(stderr, "[diag]   wanted at (%.1f, %.1f) %.1fx%.1f visible %d (%.1f, %.1f) %.1fx%.1f\n", o.x, o.y,
+                            w->frame.width, w->frame.height, vis, shown.x, shown.y, shown.width, shown.height);
+                }
+            }
             for (uint8_t click = 1; click <= action.count; click++) {
                 handle_pointer_as_event(runtime, script_pointer(PAM_DESKTOP_POINTER_MOVE, action.point, 0, now));
                 handle_pointer_as_event(runtime, script_pointer(PAM_DESKTOP_POINTER_DOWN, action.point, click, now));

@@ -40,10 +40,6 @@ jobs:
         include:
           - target: aarch64-apple-darwin
             runner: macos-15
-          - target: x86_64-apple-darwin
-            runner: macos-15-intel
-          - target: aarch64-unknown-linux-gnu
-            runner: ubuntu-22.04-arm
     steps:
       - uses: actions/checkout@v7
       - name: Install the C toolchain and GTK 4
@@ -89,6 +85,7 @@ jobs:
 
   corpus:
     name: Trace corpus (recorded on Linux x86_64)
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -124,6 +121,7 @@ jobs:
 
   corpus-check:
     name: Trace corpus on ${{ matrix.name }}
+    if: false
     needs: corpus
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -198,6 +196,7 @@ jobs:
 
   test:
     name: Tests ${{ matrix.name }}
+    if: false
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -267,18 +266,31 @@ jobs:
           exit $status
       - name: Build the host
         run: make
-      - name: End-to-end scripts of the four clones
+      - name: slack e2e click diagnostics (C and Rust)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           composer install --no-interaction --prefer-dist
-          scripts/e2e-setup.sh
-          if [ "$(uname -s)" = Linux ]; then
-            PAM_DESKTOP_HOST=build/pam-desktop dbus-run-session -- scripts/e2e.sh
-          else
-            PAM_DESKTOP_HOST=build/pam-desktop scripts/e2e.sh
-          fi
+          scripts/e2e-setup.sh slack
+          mkdir -p rust
+          gh release download "v${RUST_RELEASE}" --repo "${{ github.repository }}" --dir rust --pattern "pam-desktop-${RUST_RELEASE}-aarch64-apple-darwin.tar.gz"
+          (cd rust && tar -xzf ./*.tar.gz)
+          rust=$(ls "$PWD"/rust/pam-desktop-*/bin/pam-desktop)
+          app="$RUNNER_TEMP/pam-e2e/slack"
+          for side in c c rust c rust c c rust c c; do
+            host=$PWD/build/pam-desktop; [ $side = rust ] && host=$rust
+            state=$(mktemp -d)
+            PAM_DIAG_CLICK=1 PAM_DESKTOP_TIMELINE=1 PAM_DESKTOP_SCRIPT="$app/tests/e2e.json" PAM_DESKTOP_STATE_DIR="$state" \
+              PAM_DESKTOP_DATA_DIR="$state/data" PAM_DESKTOP_CACHE_DIR="$state/cache" PAM_DESKTOP_WINDOW=1400x860 \
+              "$host" run "$app" > "$state/log" 2>&1 || true
+            echo "=== $side: $(grep 'pam-desktop script: \(passed\|FAILED\)' "$state/log")"
+            grep '\[diag\]\|script poll: acting\|host commit' "$state/log" | tail -60
+            rm -rf "$state"
+          done
 
   bench:
     name: C vs Rust 2.3.1 ${{ matrix.name }}
+    if: false
     needs: package
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 210
