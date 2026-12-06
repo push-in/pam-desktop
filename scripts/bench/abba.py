@@ -19,7 +19,8 @@ pam-native's for its startup):
   PAM_DESKTOP_PROFILE=1 in both hosts. slack's script stops after step 10
   (the click before the step that fails now and then in both hosts on the
   macOS runners) and sleeps 1 s.
-- Metrics: content (ms, startup run), main-thread CPU (ms, CPU run, the
+- Metrics: first frame (ms, startup run, as compare.py), content (ms,
+  startup run), main-thread CPU (ms, CPU run, the
   main thread's user + system time, scripts/bench/threads.c), host CPU (s,
   CPU run, every thread of the host) and host + PHP CPU (s, CPU run).
 - The engine's time: the core's layout + apply of every commit the host
@@ -28,9 +29,12 @@ pam-native's for its startup):
 - Statistic: the median of the pairs' differences C - Rust; its 95%
   interval: percentile bootstrap, 10000 resamples of the pairs, seed 1.
 - Verdict per application and metric: "win" when the interval is below 0;
-  "tie" when it contains 0 and the engine's interval is below 0 (the C
-  engine is faster, so whatever difference is left is not the engine's);
-  "loss" otherwise. Exits 1 on any loss.
+  "tie" when it contains 0; "loss" when it is above 0. Exits 1 on any
+  loss. The engine's interval is reported beside it. (Until 06/12 a tie
+  also needed the engine's interval below 0, pam-native's rule; counter
+  and terminal, whose engine time is the same in both hosts, could then
+  only win. The lead set the rule above for both hosts that day, and
+  first frame joined the metrics.)
 """
 import argparse
 import json
@@ -47,7 +51,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import compare  # noqa: E402
 
-METRICS = (("content", "content ms", "startup"), ("cpu_main", "main thread CPU ms", "cpu"),
+METRICS = (("first_frame", "first frame ms", "startup"), ("content", "content ms", "startup"), ("cpu_main", "main thread CPU ms", "cpu"),
            ("cpu_host", "host CPU s", "cpu"), ("cpu_total", "host + PHP CPU s", "cpu"))
 COMMIT = re.compile(r"host commit \d+ bytes [0-9.]+ ms: layout ([0-9.]+), apply ([0-9.]+)")
 
@@ -88,7 +92,8 @@ def run(args, host, app, kind):
         main = sum(float(line.split("\t")[1]) for line in per_thread.splitlines() if line.startswith("main\t"))
         engine = sum(float(a) + float(b) for a, b in COMMIT.findall(log))
         passed = result["status"] == 0 and "pam-desktop script: passed" in log and result["passed_ms"] >= 0
-        return {"passed": passed, "content": result["passed_ms"], "cpu_main": main, "cpu_host": result["cpu_host_s"],
+        return {"passed": passed and result["first_frame_ms"] >= 0, "first_frame": result["first_frame_ms"],
+                "content": result["passed_ms"], "cpu_main": main, "cpu_host": result["cpu_host_s"],
                 "cpu_total": result["cpu_total_s"], "engine": engine}
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -147,7 +152,7 @@ def main():
             r_med = statistics.median(p["rust"][index][key] for p in pairs)
             if high < 0:
                 verdict = "win"
-            elif low <= 0 <= high and ehigh < 0:
+            elif low <= 0 <= high:
                 verdict = "tie"
             else:
                 verdict = "loss"
