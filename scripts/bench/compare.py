@@ -286,7 +286,8 @@ def main():
         lines.append(f"| {app} | {rounds[app]} | " + " | ".join(row) + " |")
     lines += ["", "C / Rust, medians; bold is the lower. (ABBA win/tie): settled by the paired runs of abba.py."]
     if CONTENT_RUNS:
-        lines.append(f"- Content: runs of their own, both hosts polling every {args.content_poll} ms from their start.") + [f"- {note}" for note in notes]
+        lines.append(f"- Content: runs of their own, both hosts polling every {args.content_poll} ms from their start.")
+    lines += [f"- {note}" for note in notes]
     lines += ["", "Not compared, C / Rust: exit ms and host CPU s of the startup run; over the CPU runs, host system time s and host wake-ups (macOS) or context switches (Linux):", ""]
     for app in args.only:
         c, r = medians(store, "c", app), medians(store, "rust", app)
