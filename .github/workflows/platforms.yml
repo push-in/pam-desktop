@@ -358,6 +358,34 @@ jobs:
               rm -rf "$state"
             done
           done
+      - name: The main thread over time at startup (perf, both hosts)
+        if: runner.os == 'Linux'
+        timeout-minutes: 20
+        run: |
+          # Diagnostics only: per 25 ms slice from the host's start, what its
+          # main thread runs (scripts/bench/perf_slices.py), with the probe's
+          # first frame and content; 2 runs per host, C R R C, after a warm-up.
+          sudo apt-get install -y --no-install-recommends "linux-tools-$(uname -r)" linux-tools-common > /dev/null 2>&1 \
+            || sudo apt-get install -y --no-install-recommends linux-tools-azure linux-tools-common > /dev/null 2>&1 || true
+          perf=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -1)
+          [ -x "$perf" ] || { echo "no perf for $(uname -r)"; exit 0; }
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 > /dev/null
+          c=$(ls "$PWD"/c/pam-desktop-*/bin/pam-desktop); rust=$(ls "$PWD"/rust/pam-desktop-*/bin/pam-desktop)
+          for pair in "spotify:Daily Mix 1" "slack:Acme Inc" "vscode:EXPLORER"; do
+            app=${pair%%:*} text=${pair#*:}
+            for host in "$c" "$c" "$rust" "$rust" "$c"; do
+              state=$(mktemp -d)
+              echo '[{"wait": "'"$text"'"}]' > "$state/script.json"
+              PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
+                PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 GDK_DEBUG=no-portals GTK_USE_PORTAL=0 PROBE_LOG="$state/log" \
+                dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24 -nolisten tcp" \
+                "$perf" record -q -g -e cpu-clock -F 4000 -o "$state/perf.data" -- build/bench/probe 60 -- "$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/probe.json" 2>/dev/null || true
+              read -r ff passed < <(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r["first_frame_ms"], r["passed_ms"])' "$state/probe.json" 2>/dev/null || echo "-1 -1")
+              echo "== $app ${host#$PWD/}: first frame $ff ms, content $passed ms"
+              "$perf" script -F comm,pid,tid,time,period,ip,sym,dso -i "$state/perf.data" 2>/dev/null | python3 scripts/bench/perf_slices.py "$ff" "$passed" 25 | head -40
+              rm -rf "$state"
+            done
+          done
       - name: Where the CPU goes (both hosts, e2e scripts)
         run: |
           # Per host and app: user/sys time (and on macOS instructions
