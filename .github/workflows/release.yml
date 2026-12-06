@@ -7,6 +7,13 @@ name: Release host
 on:
   push:
     tags: ["v*"]
+  # Builds and publishes an existing tag again (a tag is never moved): the
+  # sources are the tag's, the workflow the branch's it is run from.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag to release (vX.Y.Z)"
+        required: true
 
 permissions:
   contents: write
@@ -25,9 +32,13 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - id: version
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          version=${GITHUB_REF_NAME#v}
+          version=${TAG#v}
           host_version=$(sed -n 's/^#define PAM_DESKTOP_VERSION "\(.*\)"$/\1/p' host/src/host.h)
           launcher_version=$(sed -n "s/^const HOST_VERSION = '\([^']*\)';$/\1/p" packages/desktop/bin/pam-desktop)
           [ "${version}" = "${host_version}" ] || { echo "host/src/host.h says ${host_version}, the tag says ${version}"; exit 1; }
@@ -74,6 +85,8 @@ jobs:
             binary: build/pam-desktop.exe
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - name: Install the C toolchain and GTK 4
         if: runner.os == 'Linux'
         run: |
@@ -87,10 +100,10 @@ jobs:
           msystem: ${{ matrix.msystem }}
           path-type: inherit
           install: make ${{ matrix.toolchain }}
-      - name: Build the host (release flags: -O3, LTO, stripped)
+      - name: "Build the host (release flags: -O3, LTO, stripped)"
         if: runner.os != 'Windows'
         run: make
-      - name: Build the host (release flags: -O3, LTO, stripped)
+      - name: "Build the host (release flags: -O3, LTO, stripped)"
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: ${{ matrix.make }}
@@ -126,6 +139,7 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
