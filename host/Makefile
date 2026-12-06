@@ -222,8 +222,12 @@ CORE_BUILD = $(abspath $(BUILD))/core
 CORE_LIBS = $(CORE_BUILD)/libpam_desktop_core.a $(CORE_BUILD)/engine/libpam_desktop_engine.a
 CORE_CFLAGS = -DPAM_HOST_WITH_CORE -I$(CORE_DIR)/include -I$(CORE_DIR)/../include -I$(CORE_ENGINE_INCLUDE)
 
-$(CORE_LIBS) &:
+# One recipe builds both libraries. Not a grouped target (`&:`): the GNU
+# make 3.81 of macOS reads that as two rules and, with -j, ran the recipe
+# twice at once (two `ar` on the same archive).
+$(firstword $(CORE_LIBS)):
 	$(MAKE) -C $(CORE_DIR) BUILD=$(CORE_BUILD) $(CORE_LIBS)
+$(lastword $(CORE_LIBS)): $(firstword $(CORE_LIBS))
 
 $(CORE_BUILD)/host/core_adapter.o: src/core_adapter.c src/core_adapter.h src/core_assumed.h
 	@mkdir -p $(dir $@)
