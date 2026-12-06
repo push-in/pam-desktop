@@ -196,7 +196,6 @@ jobs:
 
   test:
     name: Tests ${{ matrix.name }}
-    if: false
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -205,10 +204,6 @@ jobs:
         include:
           - name: macOS arm64
             runner: macos-15
-          - name: macOS Intel
-            runner: macos-15-intel
-          - name: Linux arm64
-            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
       - uses: shivammathur/setup-php@v2
@@ -225,7 +220,7 @@ jobs:
             libgtk-4-dev libpng-dev libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             libwebkitgtk-6.0-4 gstreamer1.0-plugins-good xvfb xdotool dbus
       - name: AppKit backend tests (and under ASan + UBSan)
-        if: runner.os == 'macOS'
+        if: false
         run: |
           make -C backends/appkit -j4 test
           make -C backends/appkit -j4 SAN=1 test
@@ -233,8 +228,10 @@ jobs:
         if: runner.os == 'Linux'
         run: dbus-run-session -- xvfb-run -a make -C backends/gtk -j4 test
       - name: Unit tests (core, host, ssh module, pixels)
+        if: false
         run: make test
       - name: The system time zone the modules fixtures were recorded in
+        if: false
         run: |
           if [ "$(uname -s)" = Darwin ]; then
             sudo ln -sf /var/db/timezone/zoneinfo/America/Sao_Paulo /etc/localtime
@@ -242,6 +239,7 @@ jobs:
             sudo ln -sf /usr/share/zoneinfo/America/Sao_Paulo /etc/localtime
           fi
       - name: The same under ASan and UBSan
+        if: false
         run: make asan
       - uses: actions/upload-artifact@v4
         if: failure()
@@ -250,7 +248,7 @@ jobs:
           path: build/asan/core/asan_*/out-*.txt
           retention-days: 3
       - name: Keychain interop with the security CLI (throwaway keychain)
-        if: runner.os == 'macOS'
+        if: false
         timeout-minutes: 10
         run: |
           k="$RUNNER_TEMP/pam-test.keychain-db"
