@@ -16,9 +16,11 @@ pam-native's for its startup):
 - A pair where a run did not pass is run again, at most PAIRS more times.
 - Each run of a pair is the application's startup (its first text, then
   exit) and then its CPU script, both as compare.py defines them, with
-  PAM_DESKTOP_PROFILE=1 in both hosts. slack's script stops after step 10
-  (the click before the step that fails now and then in both hosts on the
-  macOS runners) and sleeps 1 s.
+  PAM_DESKTOP_PROFILE=1 in both hosts. slack's script stops after step 9 and
+  sleeps 1 s: on the macOS runners' small screen Rust 2.3.1 clicks step
+  10's "4 replies" where another element covers it (the C driver scrolls
+  it into view first), so from there on the hosts would not do the same
+  work. (Steps 1-10 until 06/12.)
 - Metrics: first frame (ms, startup run, as compare.py), content (ms,
   startup run), main-thread CPU (ms, CPU run, the
   main thread's user + system time, scripts/bench/threads.c), host CPU (s,
@@ -119,7 +121,7 @@ def main():
     args = parser.parse_args()
     for name in ("probe", "threads", "c", "rust", "apps", "examples"):
         setattr(args, name, os.path.abspath(getattr(args, name)))
-    compare.CPU_STEPS["slack"] = 10
+    compare.CPU_STEPS["slack"] = 9
     rng = random.Random(1)
     verdicts, lines, lost = {}, [], []
     for app in args.only:

@@ -64,6 +64,18 @@ CELLS = (
 CPU_STEPS = {}  # app -> number of e2e steps both hosts finish
 
 
+def steps_before(app_dir, failed):
+    """The steps both hosts run when one fails step `failed`: those before
+    it, less a click the failed step was to check (where it lands is then
+    not the same in both hosts)."""
+    with open(os.path.join(app_dir, "tests", "e2e.json")) as f:
+        steps = json.load(f)
+    kept = failed - 1
+    while kept > 0 and isinstance(steps[kept - 1], dict) and ("click" in steps[kept - 1] or "doubleClick" in steps[kept - 1]):
+        kept -= 1
+    return kept
+
+
 def script_for(app, app_dir, wait, kind, cpu):
     if kind in ("startup", "content"):
         return [{"wait": wait}]
@@ -76,6 +88,10 @@ def script_for(app, app_dir, wait, kind, cpu):
             steps = steps[:CPU_STEPS[app]] + [{"sleep": 1000}]
         return steps
     return [{"wait": wait}, {"sleep": cpu}]
+
+
+def app_dir_of(args, app):
+    return os.path.join(args.apps if APPS[app][0] == "apps" else args.examples, app)
 
 
 def run_once(args, host, app, kind, logs):
@@ -193,7 +209,7 @@ def rounds_of(args, store, app, first, count, logs, notes):
                 round_of(args, store, app, number, logs)
             return
         except Truncate as cut:
-            CPU_STEPS[app] = cut.step - 1
+            CPU_STEPS[app] = steps_before(app_dir_of(args, app), cut.step)
             note = f"{app}: the {cut.side} host fails step {cut.step} of tests/e2e.json here; CPU over steps 1-{CPU_STEPS[app]} and 1 s for both"
             notes[:] = [n for n in notes if not n.startswith(f"{app}:")] + [note]
             print(note + "; the rounds start over", flush=True)
@@ -253,7 +269,7 @@ def main():
                 failures = [run_once(args, host, app, "cpu", logs) for _ in range(3)]
                 steps = [r["failed_step"] for r in failures if not r["passed"] and r["failed_step"]]
                 if steps and app not in CPU_STEPS:
-                    CPU_STEPS[app] = min(steps) - 1
+                    CPU_STEPS[app] = steps_before(app_dir_of(args, app), min(steps))
                     note = f"{app}: the {side} host fails step {min(steps)} of tests/e2e.json here; CPU over steps 1-{CPU_STEPS[app]} and 1 s for both"
                     notes.append(note)
                     print(note, flush=True)
