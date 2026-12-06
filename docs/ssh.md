@@ -2,11 +2,13 @@
 
 The `ssh` module keeps SSH sessions in the host: commands, SFTP, local port forwarding and interactive shells. The PHP API is the package `pushinbr/pam-desktop-ssh` ([README](../packages/ssh/README.md)); this page describes the module itself, for people who call it directly or build a native terminal on top of it.
 
-It is built on [russh](https://github.com/warp-tech/russh) and [russh-sftp](https://github.com/AspectUnk/russh-sftp), with pure Rust key exchange and ciphers (ring, the same crate the WebSocket TLS already uses), so no OpenSSL is needed on any system. It is the cargo feature `ssh` of `pam-desktop-host`, on by default.
+It is built on [libssh2](https://libssh2.org/) and [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/), with Monocypher for Ed25519, Curve25519 and Argon2, all vendored in `host/modules/ssh/vendor`, so no OpenSSL is needed on any system. It is always built into the host (`host/modules/ssh`).
+
+It is a C port of the module the Rust host had, with the same requests, replies, events, limits and failure messages. The few differences a user can notice (opens on one session run one at a time, smaller SFTP requests, no scrypt-encrypted PKCS#8 keys, and a few more) are listed in [the module's README](../host/modules/ssh/README.md#where-it-differs-from-the-rust-module).
 
 ## Threads and idle
 
-The module runs one tokio runtime: a `pam-ssh` thread that owns it, two `pam-ssh` workers and at most four `pam-ssh` blocking threads for local file work. It starts with the first `connect` and stops when the last session ends, so an application with no session open has no SSH thread. A module call is validated on the UI thread and answered from the runtime.
+Each session runs on its own `pam-ssh` thread, which `connect` starts (name resolution runs on a short-lived helper thread) and which ends with the session, so an application with no session open has no SSH thread. A module call is validated on the UI thread and answered from the session's thread.
 
 ## Methods
 
@@ -65,21 +67,23 @@ The queue holds at most 256 events and 512 KiB of shell output. Shell output is 
 
 ## Terminals without PHP
 
-A shell's output does not have to pass through PHP. `crates/pam-desktop-ui/src/modules/terminal.rs` holds the process-wide `TerminalHub` (`TerminalHub::shared()`), a registry of terminal channels by id; the `channel` that `shellOpen` returns is that id. The render core can reach it, so a native terminal element can be built there:
+A shell's output does not have to pass through PHP. `core/include/pam_terminal_hub.h` (implemented in `core/src/terminal_hub.c`) holds the process-wide hub (`pam_terminal_hub_shared()`), a registry of terminal channels by id; the `channel` that `shellOpen` returns is that id. The render core can reach it, so a native terminal element can be built there:
 
-```rust
-use pam_desktop_ui::modules::terminal::{TerminalEvent, TerminalHub};
+```c
+#include "pam_terminal_hub.h"
 
-let hub = TerminalHub::shared();
-let mut subscription = hub.subscribe(&channel, Arc::new(move |event| match event {
-    // Called on a pam-ssh thread: post the bytes to the UI thread's inbox.
-    TerminalEvent::Output(bytes) => inbox.post(/* … */),
-    TerminalEvent::Exited(status) => inbox.post(/* … */),
-}))?;
-let backlog = subscription.take_backlog(); // recent output, at most 128 KiB
-hub.write(&channel, b"ls\r");               // keystrokes
-hub.resize(&channel, 120, 40);              // cells
-drop(subscription);                         // detaches; output goes to PHP again
+/* Called on a pam-ssh thread: post the bytes or the exit to the UI thread's inbox. */
+static void on_event(void *context, const pam_terminal_event *event) { /* … */ }
+
+pam_terminal_hub *hub = pam_terminal_hub_shared();
+pam_terminal_subscription *subscription;
+if (pam_terminal_hub_subscribe(hub, channel, on_event, context, &subscription) == PAM_TERMINAL_SUBSCRIBED) {
+    size_t length;
+    const uint8_t *backlog = pam_terminal_subscription_backlog(subscription, &length); /* at most 128 KiB */
+    pam_terminal_hub_write(hub, channel, (const uint8_t *)"ls\r", 3);              /* keystrokes */
+    pam_terminal_hub_resize(hub, channel, 120, 40);                                /* cells */
+    pam_terminal_subscription_free(subscription); /* detaches; output goes to PHP again */
+}
 ```
 
 - One subscriber per channel; while it is attached, shell output is not sent to PHP's `next`.
@@ -123,7 +127,7 @@ Terminal::make($shell->channel())
 | `on:exit` | | `['exitCode' => …]` (-1 without a status) when the channel ends. |
 | `on:bell` | | BEL. |
 
-- **Emulation** is [alacritty_terminal](https://crates.io/crates/alacritty_terminal): xterm escape sequences, the alternate screen, 256 colours and truecolor, bold, dim, italic, underline, inverse, strike, wide characters, bracketed paste, application cursor keys, OSC titles and colour queries. Mouse reporting is not forwarded yet (the pointer always selects), and OSC 52 clipboard access is refused.
+- **Emulation** is the C terminal of the core: libvterm's parser with a port of [alacritty_terminal](https://crates.io/crates/alacritty_terminal)'s grid, scrollback and selection ([Terminal in the C core](terminal.md)): xterm escape sequences, the alternate screen, 256 colours and truecolor, bold, dim, italic, underline, inverse, strike, wide characters, bracketed paste, application cursor keys, OSC titles and colour queries. Mouse reporting is not forwarded yet (the pointer always selects), and OSC 52 clipboard access is refused.
 - **Size.** The terminal fills its frame with whole cells and sends the grid size to the remote end (and `on:resize`) 80 ms after it last changed.
 - **Keys** of the focused terminal are encoded like xterm: text, Enter, Backspace (Ctrl: `^H`), Tab and Shift+Tab, Escape, arrows, Home, End, Insert, Delete, PageUp, PageDown, F1–F12 (with xterm modifier parameters), Ctrl+letter and Ctrl+`[\]^_ @`, Alt as an Escape prefix. Shift+PageUp/PageDown scroll the scrollback. Typing returns to the bottom and drops the selection. Tab, arrows and Escape do not move focus while the terminal has it.
 - **Accents and IME.** The focused terminal takes text from the system input method: dead keys and compose sequences (`ç`, `á`, `ã`, `ê` on a Brazilian layout) and IME text arrive composed, as UTF-8. Done on GTK (verified with `setxkbmap br`); AppKit and Win32 do not have the input method path yet and send plain keys only.
@@ -136,21 +140,12 @@ The example `examples/terminal` connects with `PAM_SSH_HOST`, `PAM_SSH_PORT`, `P
 
 ## Testing
 
-The unit tests run with the host's (`cargo test -p pam-desktop-host ssh`). The end-to-end test needs an OpenSSH server and is ignored by default:
+The unit tests need no network:
 
 ```bash
-ssh-keygen -q -t ed25519 -N '' -f /tmp/pam-ssh/id_ed25519
-mkdir -p /tmp/pam-ssh/keys /tmp/pam-ssh/entry
-cp /tmp/pam-ssh/id_ed25519.pub /tmp/pam-ssh/keys/pam
-printf '#!/bin/sh\necho pam:pam-test-pass | chpasswd\nusermod -s /bin/sh pam\n' > /tmp/pam-ssh/entry/10-password
-chmod +x /tmp/pam-ssh/entry/10-password
-docker run -d --name pam-ssh-test -p 127.0.0.1:22922:22 \
-  -e SSH_USERS=pam:1000:1000 -e SSH_ENABLE_PASSWORD_AUTH=true -e TCP_FORWARDING=true \
-  -v /tmp/pam-ssh/keys:/etc/authorized_keys:ro -v /tmp/pam-ssh/entry:/etc/entrypoint.d:ro \
-  panubo/sshd
-PAM_SSH_TEST_PORT=22922 PAM_SSH_TEST_PASSWORD=pam-test-pass PAM_SSH_TEST_KEY=/tmp/pam-ssh/id_ed25519 \
-  cargo test -p pam-desktop-host end_to_end_against_openssh -- --ignored
-docker rm -f pam-ssh-test
+make -C host/modules/ssh test
 ```
+
+`make test` at the root runs them too, with the module's adapter test in `host/`. The end-to-end test runs the same binary against a throwaway OpenSSH server in a container, with user keys in every supported format; the commands are in [the module's README](../host/modules/ssh/README.md#build-and-test).
 
 It covers password and key authentication, a wrong password, a pinned and a mismatched host key, `exec` (exit code, both streams, the output cap, the timeout), every SFTP call, an upload and a download of 3 MiB with progress, a failed download, a local forward to the server's own sshd, and a shell read through `next` and then through the hub, with a resize checked by `stty size`.

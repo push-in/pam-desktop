@@ -1,0 +1,36 @@
+# vttest-style sequences: cursor movement, DECALN, scroll regions, origin
+# mode, tabs, insert/delete, erase, wrap, autowrap off, reverse index.
+term 20 8 50
+feed \e#8
+snap
+feed \e[2J\e[H
+feed \e[3;5Hx\e[Ay\e[2Bz\e[10Cw\e[30Dq\e[5;5f+
+snap
+feed \e[2J\e[1;1H*\e[8;20H*\e[1;20H*\e[8;1H*
+snap
+feed \e[2J\e[H\e[3;6r\e[?6h\e[1;1Htop\e[10;1Hbottom\e[?6l\e[H origin off
+snap
+feed \e[1;1H\e[3;6r\e[6;1H\r\nscrolled\r\n\r\nagain
+snap
+feed \e[r\e[2J\e[HA\tB\tC\e[3g\r\e[5C\eH\e[9C\eH\rx\ty\tz\e[2Z!\e[I?
+snap
+feed \e[2J\e[Habcdefghij\e[1;3H\e[2@\e[1;8H\e[3P\e[2;1Hklmnop\e[2;2H\e[4X
+snap
+feed \e[3;1Hline3\e[4;1Hline4\e[5;1Hline5\e[4;1H\e[L\e[6;1H\e[2M
+snap
+feed \e[7;1Hrightmost\e[7;15H\e[K\e[7;3H\e[1K\e[8;1Hall\e[2K
+snap
+feed \e[?7l\e[1;15Hno wrap here at all\e[?7h\e[2;15Hwrap here at all
+snap
+feed \e[H\eM\eM\e[4h\e[3;3HINS\e[4l\e[20h\e[5;5Hlf\nnl\e[20l
+snap
+feed \e[2J\e[1;1HJ above\e[3;1HJ\e[2;5H\e[1J\e[4;1Hbelow\e[4;3H\e[0J
+snap
+feed \e[2;2H\e7\e[31m\e[6;6Hmoved\e8saved\e[s\e[8;8H\e[uU
+snap
+feed \e[5;5H\e[2E\e[F\e[3G\e[2d\e[3`\e[2a\e[2e*
+snap
+feed \e[S\e[2T\e[3S
+snap
+feed \eD\eE\e[c\e[>c\e[0c\e[1c\eZ\e[5n\e[6n\e[3n\e[?6n
+snap

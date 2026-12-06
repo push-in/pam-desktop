@@ -1,0 +1,699 @@
+name: macOS and arm64
+
+# What the release builds on macOS (arm64, Intel) and Linux arm64, checked on
+# every pull request without publishing anything: the release archive of each
+# target, the C tests, the trace corpus against Linux x86_64, the clones'
+# end-to-end scripts, and the six real applications measured against the
+# last Rust release (2.3.1) on the same runner (scripts/bench/compare.py).
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: Rounds per application (C and Rust alternating)
+        default: "9"
+      extra:
+        description: More rounds for an application where C is not lower in every cell
+        default: "12"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platforms-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_RELEASE: "2.3.1"
+  # The last commit with the Rust sources (docs/parity.md).
+  RUST_SOURCES: 33c43cd3cbed0aa3313e57a74b60080974e13908
+
+jobs:
+  package:
+    name: Package ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the C toolchain and GTK 4
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config python3 zlib1g-dev \
+            libgtk-4-dev libpng-dev libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+      - name: Build the host (release flags, as release.yml)
+        run: make
+      - name: The host runs on glibc 2.35
+        if: runner.os == 'Linux'
+        run: scripts/check-glibc.sh build/pam-desktop 2.35
+      - name: The binary is for the target
+        run: |
+          file build/pam-desktop
+          case "${{ matrix.target }}" in
+            aarch64-apple-darwin) file build/pam-desktop | grep -q 'arm64' ;;
+            x86_64-apple-darwin) file build/pam-desktop | grep -q 'x86_64' ;;
+            aarch64-unknown-linux-gnu) file build/pam-desktop | grep -q 'aarch64' ;;
+          esac
+          [ "$(uname -s)" != Darwin ] || otool -L build/pam-desktop
+      - name: Pack the host (not published)
+        run: |
+          version=$(sed -n 's/^#define PAM_DESKTOP_VERSION "\(.*\)"$/\1/p' host/src/host.h)
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) scripts/package-host.sh build/pam-desktop dist "${version}" "${{ matrix.target }}"
+          tar -tzvf dist/*.tar.gz
+          cd dist && { sha256sum -c ./*.sha256 2>/dev/null || shasum -a 256 -c ./*.sha256; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host-${{ matrix.target }}
+          path: dist/pam-desktop-*
+          if-no-files-found: error
+      # The same host before stripping, for the bench's profile (Linux).
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: host-symbols-${{ matrix.target }}
+          path: build/host/pam-desktop
+          if-no-files-found: error
+          retention-days: 5
+
+  corpus:
+    name: Trace corpus (recorded on Linux x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.5"
+          extensions: sodium, intl
+          coverage: none
+      - name: Install the C toolchain, GTK 4 and a virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config python3 zlib1g-dev \
+            libgtk-4-dev libpng-dev libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libwebkitgtk-6.0-4 gstreamer1.0-plugins-good xvfb dbus
+      - name: Build the host and the trace driver (release flags)
+        run: |
+          make
+          make -C core BUILD="$PWD/build/corpus" CFLAGS="-O3 -flto=auto -ffat-lto-objects" all
+      - name: Record live runs of the examples
+        run: |
+          composer install --no-interaction --prefer-dist
+          scripts/e2e-setup.sh
+          scripts/bench/record-corpus.sh build/pam-desktop corpus
+      - name: The driver writes every live trace again, byte for byte
+        run: DRIVER=build/corpus/trace_driver scripts/bench/drive-corpus.sh corpus corpus/driven corpus
+      - uses: actions/upload-artifact@v4
+        with:
+          name: corpus
+          path: corpus
+          retention-days: 5
+
+  corpus-check:
+    name: Trace corpus on ${{ matrix.name }}
+    needs: corpus
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            runner: macos-15
+          - name: macOS Intel
+            runner: macos-15-intel
+          - name: Linux arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      # The Rust references are built here, from the last commit with the
+      # Rust sources (docs/parity.md): the same platform, the same libm.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RUST_SOURCES }}
+          path: rust-reference
+      - uses: actions/download-artifact@v4
+        with:
+          name: corpus
+          path: corpus
+      - name: Rust toolchain for the references
+        run: |
+          command -v cargo >/dev/null || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; }
+      - name: The Rust core's trace driver (33c43cd)
+        working-directory: rust-reference
+        run: cargo build --release --locked --example trace_driver -p pam-desktop-ui
+      - name: The C trace driver (release flags) writes the Rust driver's bytes on every trace
+        run: |
+          lto=-flto=thin
+          cc --version | grep -qi clang || lto="-flto=auto -ffat-lto-objects"
+          make -C core BUILD="$PWD/build/corpus" CFLAGS="-O3 $lto" all
+          mkdir -p "$RUNNER_TEMP/rust"
+          for trace in corpus/*.pdt; do
+            rust-reference/target/release/examples/trace_driver "$trace" "$RUNNER_TEMP/rust/$(basename "$trace")"
+          done
+          DRIVER=build/corpus/trace_driver scripts/bench/drive-corpus.sh corpus "$RUNNER_TEMP/driven" "$RUNNER_TEMP/rust"
+      - name: Same bytes as on Linux x86_64 (informational; macOS has its own libm, shortcuts and scrollbar gutter)
+        run: |
+          for trace in "$RUNNER_TEMP"/driven/*.pdt; do
+            cmp -s "$trace" "corpus/driven/$(basename "$trace")" && echo "same $(basename "$trace")" || echo "differs $(basename "$trace")"
+          done
+      - name: AppKit replay, C against Rust (pixels and events)
+        if: runner.os == 'macOS'
+        run: |
+          (cd rust-reference && cargo build --release --locked --example trace_replay -p pam-desktop-appkit)
+          make -C backends/appkit -j4
+          # The traces point at the Linux checkout's examples: point them at this one.
+          mkdir -p "$RUNNER_TEMP/traces"
+          for trace in corpus/*.pdt; do
+            sed "s#/home/runner/work/pam-desktop/pam-desktop/#$PWD/#g" "$trace" > "$RUNNER_TEMP/traces/$(basename "$trace")"
+          done
+          # The first window of the session can come out a few points shorter: warm up.
+          perl -e 'alarm 60; exec @ARGV' backends/appkit/build/trace_replay "$RUNNER_TEMP/traces/counter.pdt" "$RUNNER_TEMP/warm.png" 500 - /dev/null > /dev/null 2>&1 || true
+          backends/appkit/tools/proof.sh rust-reference/target/release/examples/trace_replay backends/appkit/build/trace_replay \
+            "$RUNNER_TEMP/traces" "$RUNNER_TEMP/proof" | tee "$RUNNER_TEMP/proof.txt"
+          total=$(ls "$RUNNER_TEMP"/traces/*.pdt | wc -l | tr -d ' ')
+          grep -q "^PNG $total/$total, events [0-9]*/$total, events masked $total/$total$" "$RUNNER_TEMP/proof.txt"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: corpus-${{ matrix.runner }}
+          path: |
+            ${{ runner.temp }}/driven
+            ${{ runner.temp }}/rust
+            ${{ runner.temp }}/proof
+          retention-days: 5
+
+  test:
+    name: Tests ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            runner: macos-15
+          - name: macOS Intel
+            runner: macos-15-intel
+          - name: Linux arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.5"
+          extensions: sodium, intl
+          coverage: none
+      - name: Install the C toolchain, GTK 4 and a virtual display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config python3 zlib1g-dev \
+            libgtk-4-dev libpng-dev libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libwebkitgtk-6.0-4 gstreamer1.0-plugins-good xvfb xdotool dbus
+      - name: AppKit backend tests (and under ASan + UBSan)
+        if: runner.os == 'macOS'
+        run: |
+          make -C backends/appkit -j4 test
+          make -C backends/appkit -j4 SAN=1 test
+      - name: GTK backend tests
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- xvfb-run -a make -C backends/gtk -j4 test
+      - name: Unit tests (core, host, ssh module, pixels)
+        run: make test
+      - name: The system time zone the modules fixtures were recorded in
+        run: |
+          if [ "$(uname -s)" = Darwin ]; then
+            sudo ln -sf /var/db/timezone/zoneinfo/America/Sao_Paulo /etc/localtime
+          else
+            sudo ln -sf /usr/share/zoneinfo/America/Sao_Paulo /etc/localtime
+          fi
+      - name: The same under ASan and UBSan
+        run: make asan
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: asan-fixture-outputs-${{ matrix.runner }}
+          path: build/asan/core/asan_*/out-*.txt
+          retention-days: 3
+      - name: Keychain interop with the security CLI (throwaway keychain)
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        run: |
+          k="$RUNNER_TEMP/pam-test.keychain-db"
+          old=$(security default-keychain -d user | tr -d ' "')
+          security create-keychain -p pamtest "$k"
+          security unlock-keychain -p pamtest "$k"
+          security set-keychain-settings "$k"
+          security default-keychain -d user -s "$k"
+          status=0
+          PAM_TEST_KEYCHAIN=1 build/test/host/host_test || status=$?
+          security default-keychain -d user -s "$old"
+          security delete-keychain "$k"
+          exit $status
+      - name: Build the host
+        run: make
+      - name: End-to-end scripts of the four clones
+        run: |
+          composer install --no-interaction --prefer-dist
+          scripts/e2e-setup.sh
+          if [ "$(uname -s)" = Linux ]; then
+            PAM_DESKTOP_HOST=build/pam-desktop dbus-run-session -- scripts/e2e.sh
+          else
+            PAM_DESKTOP_HOST=build/pam-desktop scripts/e2e.sh
+          fi
+
+  bench:
+    name: C vs Rust 2.3.1 ${{ matrix.name }}
+    needs: package
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 210
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+          - name: macOS Intel
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - name: Linux arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.5"
+          extensions: sodium, intl
+          coverage: none
+      - name: Install GTK 4, WebKitGTK, Xvfb and an SSH server
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential libx11-dev libgtk-4-1 libwebkitgtk-6.0-4 libgstreamer1.0-0 \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good xvfb dbus openssh-server
+      - uses: actions/download-artifact@v4
+        with:
+          name: host-${{ matrix.target }}
+          path: c
+      - name: The Rust ${{ env.RUST_RELEASE }} archive of the same target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p rust
+          gh release download "v${RUST_RELEASE}" --repo "${{ github.repository }}" --dir rust \
+            --pattern "pam-desktop-${RUST_RELEASE}-${{ matrix.target }}.tar.gz*"
+          (cd rust && { sha256sum -c ./*.sha256 2>/dev/null || shasum -a 256 -c ./*.sha256; })
+          (cd rust && tar -xzf ./*.tar.gz)
+          (cd c && tar -xzf ./*.tar.gz)
+          c/pam-desktop-*/bin/pam-desktop --version
+          rust/pam-desktop-*/bin/pam-desktop --version
+      - name: The applications (against this tree) and a private SSH server for the terminal
+        run: |
+          composer install --no-interaction --prefer-dist
+          scripts/e2e-setup.sh slack spotify trello vscode
+          scripts/bench/sshd.sh start "$RUNNER_TEMP/sshd" >> "$GITHUB_ENV"
+      - name: Build the probe
+        run: |
+          mkdir -p build/bench
+          if [ "$(uname -s)" = Darwin ]; then
+            cc -O2 -o build/bench/probe scripts/bench/probe.c -framework ApplicationServices
+          else
+            cc -O2 -o build/bench/probe scripts/bench/probe.c -lX11
+          fi
+      - name: Where the time goes before the first content (PAM_DESKTOP_PROFILE=1, both hosts)
+        if: runner.os == 'Linux'
+        run: |
+          for pair in "spotify:Daily Mix 1" "trello:Product Launch" "slack:Acme Inc"; do
+            app=${pair%%:*} text=${pair#*:}
+            # The third pair without accessibility (GTK_A11Y=none): how much
+            # of the first frame is the widgets' registration on the bus.
+            for host in c/pam-desktop-*/bin/pam-desktop rust/pam-desktop-*/bin/pam-desktop \
+                        c/pam-desktop-*/bin/pam-desktop rust/pam-desktop-*/bin/pam-desktop \
+                        none:c/pam-desktop-*/bin/pam-desktop none:rust/pam-desktop-*/bin/pam-desktop; do
+              a11y=; case $host in none:*) host=$(echo ${host#none:}); a11y=none;; esac
+              state=$(mktemp -d)
+              echo '[{"wait": "'"$text"'"}]' > "$state/script.json"
+              env ${a11y:+GTK_A11Y=$a11y} PAM_DESKTOP_TIMELINE=1 PAM_DESKTOP_PROFILE=1 PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
+                PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 GDK_DEBUG=no-portals GTK_USE_PORTAL=0 PROBE_LOG="$state/log" \
+                dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24 -nolisten tcp" build/bench/probe 60 -- "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" | cut -c1-200
+              echo "== $app $host ${a11y:+(GTK_A11Y=none)}"; grep -v 'DRI3\|libEGL\|dbus-daemon\|image requested\|image decoded' "$state/log" | head -90
+              rm -rf "$state"
+            done
+          done
+      - name: The main thread over time at startup (perf, both hosts)
+        if: runner.os == 'Linux'
+        timeout-minutes: 20
+        run: |
+          # Diagnostics only: per 25 ms slice from the host's start, what its
+          # main thread runs (scripts/bench/perf_slices.py), with the probe's
+          # first frame and content; 2 runs per host, C R R C, after a warm-up.
+          sudo apt-get install -y --no-install-recommends "linux-tools-$(uname -r)" linux-tools-common > /dev/null 2>&1 \
+            || sudo apt-get install -y --no-install-recommends linux-tools-azure linux-tools-common > /dev/null 2>&1 || true
+          perf=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -1)
+          [ -x "$perf" ] || { echo "no perf for $(uname -r)"; exit 0; }
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 > /dev/null
+          c=$(ls "$PWD"/c/pam-desktop-*/bin/pam-desktop); rust=$(ls "$PWD"/rust/pam-desktop-*/bin/pam-desktop)
+          for pair in "spotify:Daily Mix 1" "slack:Acme Inc" "vscode:EXPLORER"; do
+            app=${pair%%:*} text=${pair#*:}
+            for host in "$c" "$c" "$rust" "$rust" "$c"; do
+              state=$(mktemp -d)
+              echo '[{"wait": "'"$text"'"}]' > "$state/script.json"
+              PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
+                PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 GDK_DEBUG=no-portals GTK_USE_PORTAL=0 PROBE_LOG="$state/log" \
+                dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24 -nolisten tcp" \
+                "$perf" record -q -g -e cpu-clock -F 4000 -o "$state/perf.data" -- build/bench/probe 60 -- "$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/probe.json" 2>/dev/null || true
+              read -r ff passed < <(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r["first_frame_ms"], r["passed_ms"])' "$state/probe.json" 2>/dev/null || echo "-1 -1")
+              echo "== $app ${host#$PWD/}: first frame $ff ms, content $passed ms"
+              "$perf" script -F comm,pid,tid,time,period,ip,sym,dso -i "$state/perf.data" 2>/dev/null | python3 scripts/bench/perf_slices.py "$ff" "$passed" 25 | head -40
+              rm -rf "$state"
+            done
+          done
+      - name: Where the CPU goes (both hosts, e2e scripts)
+        run: |
+          # Per host and app: user/sys time (and on macOS instructions
+          # retired, /usr/bin/time -l), the frames the core committed and
+          # their layout and apply times (PAM_DESKTOP_PROFILE=1).
+          if [ "$(uname -s)" = Linux ]; then
+            timed() { dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24 -nolisten tcp" /usr/bin/time -f "%e real %U user %S sys" "$@"; }
+          else
+            timed() { /usr/bin/time -l "$@"; }
+          fi
+          for app in slack spotify trello vscode; do
+            for host in c/pam-desktop-*/bin/pam-desktop rust/pam-desktop-*/bin/pam-desktop; do
+              echo "== $app $host"
+              for run in 1 2 3; do
+                state=$(mktemp -d)
+                python3 -c "import json,sys; s=json.load(open(sys.argv[1])); json.dump(s[:8], open(sys.argv[2],'w'))" \
+                  "$RUNNER_TEMP/pam-e2e/$app/tests/e2e.json" "$state/script.json"
+                PAM_DESKTOP_PROFILE=1 PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
+                  PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 GDK_DEBUG=no-portals GTK_USE_PORTAL=0 \
+                  timed "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/log" 2>&1 || true
+                awk '/real .* user .* sys/ { t = $3 " user " $5 " sys" }
+                     /instructions retired/ { i = $1 } /cycles elapsed/ { c = $1 }
+                     /host commit/ { n++; l += $(NF-2); a += $NF; b += $6 }
+                     /widgets/ { w += $(NF-1); wn++ }
+                     /pam-desktop script:/ { s = $0 }
+                     END { printf "  %s s, %.0fM instructions, %.0fM cycles; %d commits %d KB: layout %.1f ms, apply %.1f ms; widgets>2ms %d: %.1f ms; %s\n", t, i / 1e6, c / 1e6, n, b / 1024, l, a, wn, w, s }' "$state/log"
+                rm -rf "$state"
+              done
+            done
+          done
+      - uses: actions/download-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: host-symbols-${{ matrix.target }}
+          path: c-symbols
+      - name: Where the CPU goes on Linux (perf, both hosts)
+        if: runner.os == 'Linux'
+        run: |
+          # The first 8 steps, sampled at 4 kHz: CPU per thread and library,
+          # then the busiest functions of each host (the C host with its
+          # symbols; the Rust release is stripped, its own code is one row).
+          sudo apt-get install -y --no-install-recommends "linux-tools-$(uname -r)" linux-tools-common > /dev/null 2>&1 \
+            || sudo apt-get install -y --no-install-recommends linux-tools-azure linux-tools-common > /dev/null 2>&1 || true
+          perf=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -1)
+          [ -x "$perf" ] || { echo "no perf for $(uname -r)"; exit 0; }
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 > /dev/null
+          chmod +x c-symbols/pam-desktop
+          for app in spotify trello slack; do
+            for host in c-symbols/pam-desktop rust/pam-desktop-*/bin/pam-desktop; do
+              for pass in warm profile; do
+                state=$(mktemp -d)
+                python3 -c "import json,sys; s=json.load(open(sys.argv[1])); json.dump(s[:8], open(sys.argv[2],'w'))" \
+                  "$RUNNER_TEMP/pam-e2e/$app/tests/e2e.json" "$state/script.json"
+                record=""
+                [ "$pass" = profile ] && record="$perf record -q -F 4000 -o $state/perf.data --"
+                PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
+                  PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 GDK_DEBUG=no-portals GTK_USE_PORTAL=0 \
+                  dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24 -nolisten tcp" $record "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/log" 2>&1 || true
+                if [ "$pass" = profile ]; then
+                  echo "== perf $app $host: $(grep 'pam-desktop script:' "$state/log" | tail -1)"
+                  "$perf" report -i "$state/perf.data" --stdio --no-children --sort comm,dso --percent-limit 0.7 2>/dev/null | grep -v '^#' | grep -v '^$' | head -30
+                  "$perf" report -i "$state/perf.data" --stdio --no-children --comms pam-desktop --sort dso,sym --percent-limit 0.4 2>/dev/null | grep -v '^#' | grep -v '^$' | head -60
+                fi
+                rm -rf "$state"
+              done
+            done
+          done
+      - name: GTK calls per host on Linux (uprobes, both hosts)
+        if: runner.os == 'Linux'
+        run: |
+          # The first 8 steps once warm, then counted: how often each host
+          # makes GTK lay out, snapshot and render, and how many textures
+          # it makes (the same core trace, so differences are the backend's).
+          perf=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -1)
+          [ -x "$perf" ] || { echo "no perf"; exit 0; }
+          gtk=$(ldconfig -p | awk '/libgtk-4.so.1 /{print $NF; exit}')
+          for fn in gsk_renderer_render gtk_widget_measure gtk_widget_size_allocate gtk_widget_queue_resize \
+                    gtk_widget_queue_draw gtk_widget_snapshot_child gtk_snapshot_append_texture \
+                    gtk_snapshot_append_scaled_texture gdk_memory_texture_new gtk_snapshot_append_cairo \
+                    gtk_snapshot_push_rounded_clip gtk_snapshot_append_node gtk_snapshot_push_clip \
+                    gtk_widget_set_child_visible gtk_widget_insert_before gtk_widget_unparent gtk_widget_add_css_class; do
+            sudo "$perf" probe -q -x "$gtk" -a "$fn" 2>/dev/null || echo "no probe for $fn"
+          done
+          events=$(sudo "$perf" probe -l 2>/dev/null | awk '{print $1}' | paste -sd, -)
+          echo "events: $events"
+          [ -n "$events" ] || exit 0
+          for app in trello spotify slack; do
+            for host in c/pam-desktop-*/bin/pam-desktop rust/pam-desktop-*/bin/pam-desktop; do
+              for pass in warm count; do
+                state=$(mktemp -d)
+                python3 -c "import json,sys; s=json.load(open(sys.argv[1])); json.dump(s[:8], open(sys.argv[2],'w'))" \
+                  "$RUNNER_TEMP/pam-e2e/$app/tests/e2e.json" "$state/script.json"
+                stat=""
+                [ "$pass" = count ] && stat="sudo -E $perf stat -x , -o $state/stat -e $events -- sudo -E -u $USER"
+                $stat env PATH="$PATH" PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
+                  PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 GDK_DEBUG=no-portals GTK_USE_PORTAL=0 \
+                  dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24 -nolisten tcp" "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/log" 2>&1 || true
+                if [ "$pass" = count ]; then
+                  echo "== $app $host: $(grep 'pam-desktop script:' "$state/log" | tail -1)"
+                  sudo cat "$state/stat" | awk -F, '/probe/ { sub(/^[^:]*:/, "", $3); printf "  %8s  %s\n", $1, $3 }'
+                fi
+                sudo rm -rf "$state"
+              done
+            done
+          done
+          # The probes go before the measurements: each hit traps.
+          sudo "$perf" probe -q -d '*' || true
+      - name: CPU per thread on macOS (both hosts, 5 runs each, alternating)
+        if: runner.os == 'macOS'
+        run: |
+          # The first 8 steps of each app; per thread name, the median over
+          # the runs of user + system ms (scripts/bench/threads.c).
+          cc -O2 -o build/bench/threads scripts/bench/threads.c
+          out=$(mktemp)
+          for app in slack spotify trello vscode; do
+            for run in 1 2 3 4 5; do
+              for side in c rust; do
+                host=$(ls $side/pam-desktop-*/bin/pam-desktop)
+                state=$(mktemp -d)
+                python3 -c "import json,sys; s=json.load(open(sys.argv[1])); json.dump(s[:8], open(sys.argv[2],'w'))" \
+                  "$RUNNER_TEMP/pam-e2e/$app/tests/e2e.json" "$state/script.json"
+                PAM_DESKTOP_SCRIPT="$state/script.json" PAM_DESKTOP_STATE_DIR="$state/s" PAM_DESKTOP_DATA_DIR="$state/s/data" \
+                  PAM_DESKTOP_CACHE_DIR="$state/s/cache" PAM_DESKTOP_WINDOW=1400x860 "$PWD/$host" run "$RUNNER_TEMP/pam-e2e/$app" > "$state/log" 2>&1 &
+                build/bench/threads $! | sed "s/^/$app\t$side\t$run\t/" >> "$out"
+                wait || true
+                rm -rf "$state"
+              done
+            done
+          done
+          python3 - "$out" <<'PY'
+          import collections, statistics, sys
+          runs = collections.defaultdict(lambda: collections.defaultdict(float))
+          for line in open(sys.argv[1]):
+              app, side, run, name, ms, _ = line.rstrip("\n").split("\t")
+              runs[(app, side, run)][name] += float(ms)
+          for app in ("slack", "spotify", "trello", "vscode"):
+              names = sorted({n for (a, _, _), t in runs.items() if a == app for n in t})
+              print(f"== {app}: median ms per thread, C / Rust")
+              rows = []
+              for name in names + ["(all)"]:
+                  med = []
+                  for side in ("c", "rust"):
+                      values = [sum(t.values()) if name == "(all)" else t.get(name, 0.0)
+                                for (a, s, _), t in runs.items() if a == app and s == side]
+                      med.append(statistics.median(values) if values else 0.0)
+                  rows.append((max(med), name, med))
+              for _, name, (c, r) in sorted(rows, reverse=True)[:14]:
+                  print(f"  {c:8.1f} / {r:8.1f}  {name}")
+          PY
+      - uses: actions/checkout@v7
+        if: runner.os == 'macOS'
+        with:
+          ref: ${{ env.RUST_SOURCES }}
+          path: rust-reference
+      - name: Where the main thread goes on macOS (DTrace, C and Rust with symbols)
+        if: runner.os == 'macOS'
+        timeout-minutes: 60
+        run: |
+          # Diagnostics only. The Rust host from the release's sources with
+          # symbols (profile performance: fat LTO, codegen-units 1). Per
+          # case, 5 runs of each host in ABBA order (after one of each not
+          # counted), the pam-desktop process sampled on CPU at 997 Hz
+          # (scripts/bench/dtrace_run.sh); the main thread's ms per
+          # function, C minus Rust (scripts/bench/dtrace_top.py). Cases: the
+          # startup of each app (first text) and slack's CPU script (steps
+          # 1-10, as abba.py runs it).
+          command -v cargo >/dev/null || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; export PATH="$HOME/.cargo/bin:$PATH"; }
+          (cd rust-reference && cargo build --profile performance --locked -p pam-desktop-host 2>&1 | tail -1)
+          rust=$PWD/rust-reference/target/performance/pam-desktop
+          c=$(ls "$PWD"/c/pam-desktop-*/bin/pam-desktop)
+          out="$RUNNER_TEMP/dtrace"; mkdir -p "$out"
+          for case in counter:startup slack:startup trello:startup spotify:startup vscode:startup slack:cpu; do
+            app=${case%%:*} kind=${case#*:}
+            dir="$RUNNER_TEMP/pam-e2e/$app"; [ -d "$dir" ] || dir="$PWD/examples/$app"
+            script="$out/script.json"
+            python3 -c 'import json, sys; sys.path.insert(0, "scripts/bench"); import compare
+          app, d, kind, out, ms = sys.argv[1:]; where, wait, cpu = compare.APPS[app]; compare.CPU_STEPS["slack"] = 10
+          json.dump(compare.script_for(app, d, wait, kind, cpu) + [{"sleep": int(ms)}], open(out, "w"))' "$app" "$dir" "$kind" "$script" \
+              "$([ "$kind" = cpu ] && echo 11000 || echo 5000)"
+            # DTrace stops 3 s (startup) or 9 s (CPU script) after the launch,
+            # while the host still sleeps at the end of its script.
+            seconds=6; [ "$kind" = cpu ] && seconds=12
+            cs="" rs=""
+            for run in 0 1 2 3 4 5; do
+              # ABBA: C first on even runs, Rust first on odd ones.
+              order="c rust"; [ $((run % 2)) = 1 ] && order="rust c"
+              for side in $order; do
+                host=$c; [ $side = rust ] && host=$rust
+                file="$out/$app-$kind-$side-$run.txt"
+                scripts/bench/dtrace_run.sh "$host" "$dir" "$script" "$file" $seconds
+                if [ $run -gt 0 ]; then
+                  if [ $side = c ]; then cs="$cs${cs:+,}$file"; else rs="$rs${rs:+,}$file"; fi
+                fi
+              done
+            done
+            echo "== $app $kind: main thread"
+            python3 scripts/bench/dtrace_top.py "$cs" "$rs" 45 || true
+          done
+          rm -f "$out/script.json"
+      - name: Objective-C messages per selector at startup (DTrace, C and Rust)
+        if: runner.os == 'macOS'
+        timeout-minutes: 30
+        run: |
+          # Diagnostics only: objc_msgSend and objc_msgSendSuper2 calls per
+          # selector from launch to exit of a startup run (first text, then
+          # exit), 2 runs per host in ABBA order (scripts/bench/objc_count.sh,
+          # scripts/bench/objc_diff.py).
+          rust=$PWD/rust-reference/target/performance/pam-desktop
+          c=$(ls "$PWD"/c/pam-desktop-*/bin/pam-desktop)
+          out="$RUNNER_TEMP/objc"; mkdir -p "$out"
+          for app in counter slack trello vscode; do
+            dir="$RUNNER_TEMP/pam-e2e/$app"; [ -d "$dir" ] || dir="$PWD/examples/$app"
+            python3 -c 'import json, sys; sys.path.insert(0, "scripts/bench"); import compare
+          app, d, out = sys.argv[1:]; where, wait, cpu = compare.APPS[app]
+          json.dump(compare.script_for(app, d, wait, "startup", cpu), open(out, "w"))' "$app" "$dir" "$out/script.json"
+            cs="" rs=""
+            for order in "c rust" "rust c"; do
+              for side in $order; do
+                host=$c; [ $side = rust ] && host=$rust
+                file="$out/$app-$side-${#cs}${#rs}.txt"
+                scripts/bench/objc_count.sh "$host" "$dir" "$out/script.json" "$file"
+                if [ $side = c ]; then cs="$cs${cs:+,}$file"; else rs="$rs${rs:+,}$file"; fi
+              done
+            done
+            echo "== $app startup: Objective-C messages"
+            python3 scripts/bench/objc_diff.py "$cs" "$rs" 40 || true
+          done
+          rm -f "$out/script.json"
+          cp -R "$out" "$RUNNER_TEMP/dtrace/objc" 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS' && always()
+        with:
+          name: dtrace-${{ matrix.target }}
+          path: ${{ runner.temp }}/dtrace
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Paired runs with the pre-registered criterion (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cc -O2 -o build/bench/threads scripts/bench/threads.c
+          status=0
+          python3 scripts/bench/abba.py --probe build/bench/probe --threads build/bench/threads \
+            --c c/pam-desktop-*/bin/pam-desktop --rust rust/pam-desktop-*/bin/pam-desktop \
+            --apps "$RUNNER_TEMP/pam-e2e" --examples examples --pairs 40 --json abba.json || status=$?
+          echo "$status" > abba.status
+      - uses: actions/checkout@v7
+        if: runner.os == 'Linux'
+        with:
+          ref: v${{ env.RUST_RELEASE }}
+          path: rust-content-src
+      - name: The Rust ${{ env.RUST_RELEASE }} host polling like the C host's content runs (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          # Content is timed by each host's own script, which looks at the
+          # screen 300 ms after the start and then every 50 ms; how a long
+          # first paint falls against that grid decided the cell here.
+          # Content runs of their own make both hosts look every 5 ms
+          # (PAM_DESKTOP_SCRIPT_POLL_MS): the C host reads it, and this is
+          # the release's sources with that one change, built as the release
+          # is (cargo --release, GTK 4 headers), in a copy of its archive.
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev
+          command -v cargo >/dev/null || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; export PATH="$HOME/.cargo/bin:$PATH"; }
+          file=rust-content-src/crates/pam-desktop-ui/src/runtime.rs
+          sed -i 's/let at = runtime.now_ms() + 300;/let at = runtime.now_ms() + script_poll_ms(300);/; s/let at = self.now_ms() + 50;/let at = self.now_ms() + script_poll_ms(50);/' "$file"
+          test "$(grep -c 'script_poll_ms(' "$file")" = 2
+          cat >> "$file" <<'RS'
+
+          /// PAM_DESKTOP_SCRIPT_POLL_MS (benchmarks): the script looks at the
+          /// screen this often, from the start (as the C host).
+          fn script_poll_ms(usual: u64) -> u64 {
+              std::env::var("PAM_DESKTOP_SCRIPT_POLL_MS")
+                  .ok()
+                  .and_then(|value| value.parse::<u64>().ok())
+                  .filter(|ms| (1..=1000).contains(ms))
+                  .unwrap_or(usual)
+          }
+          RS
+          (cd rust-content-src && cargo build --locked --release -p pam-desktop-host 2>&1 | tail -2)
+          cp -R rust rust-content
+          cp rust-content-src/target/release/pam-desktop rust-content/pam-desktop-*/bin/pam-desktop
+          rust-content/pam-desktop-*/bin/pam-desktop --version
+      - name: Measure (C and Rust alternating)
+        run: |
+          set -- python3 scripts/bench/compare.py --probe build/bench/probe \
+            --c c/pam-desktop-*/bin/pam-desktop --rust rust/pam-desktop-*/bin/pam-desktop \
+            --c-binary c/pam-desktop-*/bin/pam-desktop --rust-binary rust/pam-desktop-*/bin/pam-desktop \
+            --c-archive c/pam-desktop-*.tar.gz --rust-archive rust/pam-desktop-*.tar.gz \
+            --apps "$RUNNER_TEMP/pam-e2e" --examples examples \
+            --rounds "${{ inputs.rounds || '9' }}" --extra "${{ inputs.extra || '12' }}" \
+            --label "${{ matrix.name }} (${{ matrix.runner }})" --json bench.json --verdicts abba.json
+          if [ "$(uname -s)" = Linux ]; then
+            set -- "$@" --content-poll 5 --rust-content rust-content/pam-desktop-*/bin/pam-desktop
+            dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24 -nolisten tcp" "$@"
+          else
+            "$@"
+          fi
+      - name: The pre-registered criterion holds (macOS)
+        if: runner.os == 'macOS'
+        run: test "$(cat abba.status)" = 0
+      - name: Stop the SSH server
+        if: always()
+        run: scripts/bench/sshd.sh stop "$RUNNER_TEMP/sshd" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-${{ matrix.target }}
+          path: |
+            bench.json
+            abba.json
+          if-no-files-found: ignore
+          retention-days: 14

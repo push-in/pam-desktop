@@ -1,0 +1,27 @@
+# Attributes and how they paint: SGR (colon forms, 256/RGB colours,
+# underline styles and colours, dim, inverse, hidden, strike, blink),
+# hyperlinks, charsets, cursor shapes.
+term 24 6 0
+feed \e[1mB\e[2mD\e[22mN\e[3mI\e[23m\e[4mU\e[4:0mn\e[4:2mU\e[4:3mc\e[4:4mo\e[4:5ma\e[4:1mu\e[21mX\e[24m
+feed \e[5m\e[6m\e[25m\e[7mR\e[27m\e[8mH\e[28m\e[9mS\e[29m\e[0m|\e[1;31mbr\e[22;91mBR\e[0m
+feed \r\n\e[38;5;196mi\e[48;5;21mj\e[38;2;10;20;30mk\e[48;2;1;2;3ml\e[38:5:100mm\e[48:2::4:5:6mn\e[38:2:7:8:9mo\e[0m
+feed \e[38;5;300mp\e[38;2;1;2;300mq\e[38;9mr\e[38mS\e[39;49m\e[1;30mT\e[1;38;5;3mU\e[1;38;5;9mV\e[0m
+feed \r\n\e[58;5;1m\e[4mu1\e[58:2::9:8:7mu2\e[59mu3\e[58;2;1;2;3m\e[4:3mu4\e[0m \e[2;31md\e[7;32mi\e[8;33mh\e[0m
+feed \r\n\e]8;id=one;http://x.y\e\\link\e]8;;\e\\ \e]8;;file:///a;b\aL2\e]8;;\a done \e]8;x:id=\xff;u\aZ\e]8;;\a
+feed \r\n\e(0lqk\e(Bx\e)0\x0eqx\x0f\e*0\e+0abc\e(0`afgjmnotuvwxyz{|}~_\e(B
+feed \e[107m \e[100m \e[47m \e[40m \e[49m\e[97m.\e[37m.\e[90m.
+snap
+paint
+focus 1
+feed \e[3 q
+paint
+feed \e[5 q
+paint
+feed \e[1 q\e]50;CursorShape=0\a\e[6;3H
+paint
+feed \e[2;2H
+paint
+feed \e[3;1H
+paint
+feed \e]4;9;#010203;196;rgb:0/0/0\a\e]10;#aabbcc\a\e]11;#000001\a\e]12;#121212\a
+paint

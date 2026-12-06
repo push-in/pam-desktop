@@ -6,18 +6,16 @@ Linux is the reference: every example under `examples/` was run and checked ther
 
 ## Before anything else
 
-1. Build and run in **debug** first: `cargo build -p pam-desktop-host`, then `target/debug/pam-desktop dev examples/counter`.
-   - macOS: objc2 checks the signature of every Objective-C method the backend overrides when its classes are registered. A mismatch is a panic with the name of the method, at startup.
-   - Windows: the backend keeps its state in a `RefCell`. A re-entrant borrow is ignored in release and is a `debug_assert` in debug.
+1. Build and run in **debug** first, so a crash has symbols: `make DEBUG=1`, then `build-debug/pam-desktop dev examples/counter` (on Windows, `make windows DEBUG=1 WINDOWS_PREFIX=` and `build-debug\pam-desktop.exe`).
 2. Then walk through the examples in this order, which goes from the least to the most platform code: `counter`, `controls`, `lists`, `text`, `images`, `motion`, `navigation`, `shell`, `windows`, `dragdrop`, `canvas`, `media`, `webview`, `links`, `showcase`.
 3. `PAM_DESKTOP_DEBUG=1` prints every event the host sends to PHP.
 4. Two things the core does with ordinary views were only seen on Linux. The sliding line at the bottom of `examples/text` is a text view moved inside a clipping view: check that it is clipped at the padding of its box and slides smoothly. The blue card of `examples/navigation` flies to its route as two copies that are scaled and faded: check that the copies stretch from the top-left corner of the card, not from its center.
 
-## macOS (`pam-desktop-appkit`)
+## macOS (AppKit)
 
 ### What was verified on macOS
 
-macOS 26.7.1 (Tahoe, x86_64, a virtual machine without a GPU), Xcode 26.6, Rust stable, PHP from PAM 2.2.9. Windows of 1200×800, seen on the real screen and driven with real keyboard and pointer events (the virtual machine's USB keyboard and tablet).
+macOS 26.7.1 (Tahoe, x86_64, a virtual machine without a GPU), Xcode 26.6, PHP from PAM 2.2.9, with the Rust host of that time (before the port to C; the C AppKit backend is checked against it as described in [Parity](parity.md)). Windows of 1200×800, seen on the real screen and driven with real keyboard and pointer events (the virtual machine's USB keyboard and tablet).
 
 - **Startup and PHP.** No objc2 signature panic. With no PHP on the machine the host installed PAM 2.2.9 with its installer and ran the worker with `pam exec`.
 - **Examples:** `counter`, `controls`, `lists` (2000 rows), `text`, `images`, `motion`, `navigation` render like on Linux, in light and dark appearance. `showcase` needs `composer install` in its directory first.
@@ -129,19 +127,20 @@ System:
 - `Screen::secure()` sets the sharing type of every window to none. Capture tools built on ScreenCaptureKit may still record the window on recent systems.
 - Reduce Motion is followed while the application runs; macOS has no system text scale for applications.
 
-## Windows (`pam-desktop-win32`)
+## Windows (Win32)
 
 ### First test on a real Windows machine
 
 For any application. Windows 10 1809 or later, or Windows 11, x64.
 
-1. **Tools.** Rust with the MSVC toolchain (`rustup` default on Windows; it
-   needs the Visual Studio Build Tools with "Desktop development with C++"),
-   Git, Composer, and the Visual C++ Redistributable 2015-2022 x64
+1. **Tools.** MSYS2 with the MINGW64 environment and its `make` and
+   `mingw-w64-x86_64-gcc` packages, Git, Composer, and the Visual C++ Redistributable 2015-2022 x64
    (<https://aka.ms/vs/17/release/vc_redist.x64.exe>; the official PHP refuses
-   an older one). WebView2 comes with Windows 11 and current Windows 10.
-2. **Build the host** in a Developer PowerShell, from the checkout:
-   `cargo build -p pam-desktop-host`. Run `target\debug\pam-desktop.exe --version`.
+   an older one). WebView2 comes with Windows 11 and current Windows 10; the host loads
+   `WebView2Loader.dll` at run time, so put the x64 one from the WebView2 SDK
+   beside the host for the `webview` example.
+2. **Build the host** in the MSYS2 MINGW64 shell, from the checkout:
+   `make windows WINDOWS_PREFIX=`. Run `build\pam-desktop.exe --version`.
 3. **PHP.** Do nothing: the first `dev`, `run` or `build` without
    `PAM_DESKTOP_PHP` downloads the official PHP 8.5 NTS x64 from
    windows.php.net, checks its published SHA-256, and installs it under
@@ -149,22 +148,20 @@ For any application. Windows 10 1809 or later, or Windows 11, x64.
    another PHP 8.5, set `PAM_DESKTOP_PHP` to its `php.exe`. Extensions beyond
    the common set are listed in `pam-desktop.json` (`"extensions": ["auto", "gmp"]`).
 4. **Examples**, in the order of the list above, with
-   `$env:RUST_BACKTRACE=1; target\debug\pam-desktop.exe dev examples\counter`.
+   `build\pam-desktop.exe dev examples\counter`.
    On each: click, type into every input (the value must reach PHP; in
    `controls`, "PHP sees" follows the masked phone), Tab through the controls
    (the focus ring shows only after Tab, never after a click), scroll with the
    wheel and by dragging the bar, resize the window, switch Windows between
    light and dark.
-5. **A bundle**: `target\debug\pam-desktop.exe build examples\counter --format directory --format portable`
+5. **A bundle**: `build\pam-desktop.exe build examples\counter --format directory --format portable`
    (add `--format msi` with WiX 4 installed, `--format msix` with the Windows
    SDK). Copy the directory to another folder, ideally another machine
    without PHP or the redistributable, and start `bin\<name>.exe`.
-   Then build with `cargo build --release -p pam-desktop-host` and repeat: a
-   release host has no console.
 6. **Logs.** From a terminal, `$env:PAM_DESKTOP_DEBUG=1` prints every event
    sent to PHP; PHP errors go to the same terminal. Save the output with
-   `... 2>&1 | Tee-Object run.log`. For a crash: `RUST_BACKTRACE=1` and the
-   panic text; for a bundle that does not open, start `bin\<name>.exe` from a
+   `... 2>&1 | Tee-Object run.log`. For a crash: the last lines printed and
+   a backtrace of a `DEBUG=1` build under a debugger; for a bundle that does not open, start `bin\<name>.exe` from a
    PowerShell and the launcher attaches to it. Screenshots with Win+Shift+S.
    With the example, the step and what showed instead, the report is complete.
 
@@ -175,7 +172,7 @@ For any application. Windows 10 1809 or later, or Windows 11, x64.
    Symbolic links need Developer Mode on Windows; without it, set
    `"symlink": false` in the PDV's `composer.json` before `composer install`.
 2. In `pushinshop-pdv`: `composer install`, then
-   `..\pam-desktop-pdv\target\debug\pam-desktop.exe dev .`.
+   `..\pam-desktop-pdv\build\pam-desktop.exe dev .`.
 3. Check, besides the list above: the login (typing into e-mail and password
    enables the button, the eye shows the password), the icons of the fields
    (PrimeIcons, an `asset://` font), the logo (an SVG), POS, tables (scrolling of the main area
@@ -197,8 +194,10 @@ reference bundle is the one `pam-desktop build` makes on Windows.
 ### What was checked before the first run
 
 Not on Windows. Cross-compilation (`x86_64-pc-windows-gnu`, Ubuntu 24.04
-MinGW 13) of the host and the backend with Clippy; the backend's unit tests
-and the examples under Wine 9.0 with Xvfb. Wine is not Windows: it says that
+MinGW 13) of the Rust host and backend of that time; the backend's unit tests
+and the examples under Wine 9.0 with Xvfb. The C host is cross-built the same
+way (`make windows`) and CI runs the Win32 backend, host and core tests under
+Wine. Wine is not Windows: it says that
 the code starts, paints and answers, not how Windows draws it.
 
 - **Wine ran:** `counter` (clicks reach PHP and the count updates),
@@ -283,7 +282,7 @@ the code starts, paints and answers, not how Windows draws it.
 24. **Key capture** (`captureKeys`): captured keys are taken before `TranslateMessage`. Check that Space on a focused element with `captureKeys="Space"` reaches `on:keyDown` and types nothing, and that Control shortcuts still work.
 25. **Printing** (`pushinbr/pam-desktop-printing`): the system print dialog, "Microsoft Print to PDF", and a cancelled dialog reported as cancelled; the UI must stay responsive while a slow driver spools.
 26. **Typed drag and drop** (`DragSource`, `DropTarget`): enter, leave and drop on a target that accepts the type, nothing on one that does not, auto-scroll near the edge of a list, and a drag inside a secondary window.
-27. **SVG images** (`examples/images`, the PDV logo): drawn by Direct2D's SVG renderer into a WIC bitmap on the decoding worker. Check that one shows, sharp at the size of its box, not upside down, and that a failing one reports `ImageFailed` with a message; `cargo test -p pam-desktop-win32` draws one and checks its pixels.
+27. **SVG images** (`examples/images`, the PDV logo): drawn by Direct2D's SVG renderer into a WIC bitmap on the decoding worker. Check that one shows, sharp at the size of its box, not upside down, and that a failing one reports `ImageFailed` with a message; the Win32 backend tests (`make -C backends/win32 test`) only check that an SVG source is recognised, not its pixels.
 28. **HTTPS from PHP**: with the PHP PAM Desktop installed and in a bundle, run `file_get_contents('https://example.com')` and a `curl_exec` from the application (`PAM_DESKTOP_DEBUG=1`), behind a corporate proxy with its own root if there is one; then remove the network and check the error is a PHP warning, not a hang. The bundle is `%LOCALAPPDATA%\<applicationId>\Cache\php-ca-bundle.pem` (or the development cache directory).
 
 ### Known differences from the GTK backend
@@ -325,4 +324,4 @@ Shell:
 
 ## Reporting what you find
 
-The most useful report is the example, the step and what showed instead: a screenshot for anything visual, the panic message and backtrace for a crash (`RUST_BACKTRACE=1`), and the output of `PAM_DESKTOP_DEBUG=1` when an event did not reach PHP.
+The most useful report is the example, the step and what showed instead: a screenshot for anything visual, the last output and a backtrace for a crash (a `DEBUG=1` build under a debugger), and the output of `PAM_DESKTOP_DEBUG=1` when an event did not reach PHP.

@@ -6,6 +6,8 @@
     {"submit": "#composer"},
     {"expect": "Shipped the fix for sync_test"},
     {"click": "design"},
+    {"expect": "4 replies"},
+    {"sleep": 500},
     {"click": "4 replies"},
     {"expect": "Same spring as the sheets"},
     {"expectNot": "It fails on the second run only"}

@@ -9,11 +9,27 @@ binary wire protocol and layout/diff engine started as a copy of PAM Native
   origin commit  : 76eb554 (2026-11-02)
   copied into    : packages/desktop/src, packages/desktop/tests,
                    packages/desktop/resources, packages/desktop/bin/pam-desktop-*,
-                   crates/pam-desktop-wire, crates/pam-desktop-engine,
-                   examples/showcase
+                   examples/showcase, and the wire protocol keys of
+                   core/include/pd_keys.h
+  vendored       : engine/ is PAM Native's shared C layout engine (desktop
+                   profile), copied unchanged; see engine/UPSTREAM
 
 The copied files were renamed (Pam\Native -> Pam\Desktop, pam_native_* ->
 pam_desktop_*) and are modified here for desktop platforms. They remain under
-the Apache License 2.0 (see crates/pam-desktop-wire/LICENSE); everything
+the Apache License 2.0 (see LICENSE-APACHE); everything
 written for PAM Desktop is MIT (see LICENSE). Fixes are ported between the two
 projects by hand; neither depends on the other.
+
+Third-party C code vendored in this repository, each under its own license
+(the license file sits next to the code):
+
+  core/vendor/libvterm              libvterm                      MIT
+  host/vendor/bearssl               BearSSL (AES-GCM parts)       MIT
+  host/vendor/monocypher            Monocypher 4.0.2              BSD-2-Clause or CC0-1.0
+  host/vendor/ryu                   Ryu (d2s)                     Apache-2.0 or BSL-1.0
+  host/vendor/sqlite                SQLite                        public domain
+  host/vendor/webpki-root-certs     webpki root certificates      CDLA-Permissive-2.0 (data)
+  host/vendor/zlib                  zlib 1.3.1 inflate (Windows)  Zlib
+  host/modules/ssh/vendor/libssh2   libssh2                       BSD-3-Clause
+  host/modules/ssh/vendor/mbedtls   Mbed TLS                      Apache-2.0 or GPL-2.0-or-later (used under Apache-2.0)
+  host/modules/ssh/vendor/monocypher Monocypher 4.0.2             BSD-2-Clause or CC0-1.0

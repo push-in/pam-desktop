@@ -7,7 +7,7 @@ This page takes you from an empty directory to a running application, then expla
 - PHP 8.5 and Composer, or the [PAM CLI](https://github.com/push-in/pam), which brings both (`pam composer ...`, `pam desktop ...`). Ubuntu 24.04 and older package PHP 8.3 or older.
 - On Debian and Ubuntu: `sudo apt install libgtk-4-1 gstreamer1.0-plugins-base gstreamer1.0-plugins-good`. Every command of the host needs GTK, `init` included.
 - On Linux, to run a released host: glibc 2.35 or newer, GTK 4.6 or newer and the GStreamer plugins for media (Ubuntu 22.04 and later); WebKitGTK 6 (`libwebkitgtk-6.0-4`, Ubuntu 24.04 and later) only for applications that show a `WebView`. The released host is built on Ubuntu 22.04.
-- To build the host from a checkout instead: a Rust toolchain, 1.92 or newer (`rust-toolchain.toml` selects the stable channel) and, on Linux, `libgtk-4-dev`.
+- To build the host from a checkout instead: a C11 compiler and `make` (no Rust toolchain) and, on Linux, `build-essential pkg-config python3 zlib1g-dev libgtk-4-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev`. See [Development](development.md#building-the-host).
 
 [Platforms](platforms.md) has the details for each system.
 
@@ -95,14 +95,14 @@ To work on PAM Desktop itself, or to run the examples, build the host from the r
 git clone https://github.com/push-in/pam-desktop.git
 cd pam-desktop
 composer install
-cargo build -p pam-desktop-host
-target/debug/pam-desktop dev examples/counter
+make
+build/pam-desktop dev examples/counter
 ```
 
 `composer install` writes the `vendor/autoload.php` that the examples load. A project of your own uses that host through the launcher:
 
 ```bash
-PAM_DESKTOP_HOST=/path/to/pam-desktop/target/debug/pam-desktop vendor/bin/pam-desktop dev
+PAM_DESKTOP_HOST=/path/to/pam-desktop/build/pam-desktop vendor/bin/pam-desktop dev
 ```
 
 ## The command line
@@ -211,7 +211,7 @@ The host starts the worker as `<php> <bootstrap> <entry script>`.
 
 Nothing is installed without consent. In a terminal the host shows what it will download, from where and into which folder, and asks `Install it now? [y/N]`. Scripts and CI agree beforehand with `pam-desktop dev --yes` (also `run --yes`) or `PAM_DESKTOP_AUTO_INSTALL=1`; without a terminal and without either, the host stops with the ways to install PHP yourself.
 
-The PAM runtime is not installed by piping a script into `sh`. The host reads the latest release tag (or the one in `PAM_DESKTOP_PAM_VERSION`, for example `v2.2.9`), downloads that release's update manifest, the document `pam self-update` trusts, and checks its Ed25519 signature against the PAM release key, whose SHA-256 is pinned in the host (`runtime_install::SIGNING_IDENTITIES`); the release, the target system, the archive type and, for the latest release, the signed freshness window (at most 31 days) must match. Then it downloads `pam-<version>-<target>.tar.gz` and accepts it only with the byte length and SHA-256 the manifest signs. The archive is unpacked in Rust (only regular files and folders below the release folder, at most 100,000 entries and 4 GiB, no owners or setuid bits), `bin/pam-run --version` must name the verified release, and it is installed the way the PAM installer does it (`$PAM_INSTALL_DIR`, else `$XDG_DATA_HOME/pam`, else `~/.local/share/pam`, `<version>-<target>`), with `pam` linked at `$XDG_BIN_HOME/pam` or `~/.local/bin/pam`, replacing only a symlink. Downloads use the host's HTTPS stack (system trust store); `curl`, `tar` and `sh` are not used. When the latest manifest has expired (PAM published nothing for a month), name a release with `PAM_DESKTOP_PAM_VERSION`: an explicitly chosen release is checked the same way, except for the freshness window.
+The PAM runtime is not installed by piping a script into `sh`. The host reads the latest release tag (or the one in `PAM_DESKTOP_PAM_VERSION`, for example `v2.2.9`), downloads that release's update manifest, the document `pam self-update` trusts, and checks its Ed25519 signature against the PAM release key, whose SHA-256 is pinned in the host (`pam_signing_identities` in `host/src/runtime_install.c`); the release, the target system, the archive type and, for the latest release, the signed freshness window (at most 31 days) must match. Then it downloads `pam-<version>-<target>.tar.gz` and accepts it only with the byte length and SHA-256 the manifest signs. The host unpacks the archive itself (only regular files and folders below the release folder, at most 100,000 entries and 4 GiB, no owners or setuid bits), `bin/pam-run --version` must name the verified release, and it is installed the way the PAM installer does it (`$PAM_INSTALL_DIR`, else `$XDG_DATA_HOME/pam`, else `~/.local/share/pam`, `<version>-<target>`), with `pam` linked at `$XDG_BIN_HOME/pam` or `~/.local/bin/pam`, replacing only a symlink. Downloads use the host's HTTPS stack (system trust store); `curl`, `tar` and `sh` are not used. When the latest manifest has expired (PAM published nothing for a month), name a release with `PAM_DESKTOP_PAM_VERSION`: an explicitly chosen release is checked the same way, except for the freshness window.
 
 PAM has no Windows release. On Windows `<php>` is the path in `PAM_DESKTOP_PHP`, the PHP that PAM Desktop installed earlier, or `php.exe` on `PATH`; when there is none, the host asks as above, then downloads the newest official PHP 8.5 build (non thread safe, x64) from windows.php.net and installs it under `%LOCALAPPDATA%\PAM Desktop\php\<version>`. The archive must match the SHA-256 that windows.php.net publishes in `releases.json` and the SHA-256 PAM Desktop pins for that build (`windows_php::PINNED`), since `releases.json` comes from the same server as the archive. When windows.php.net lists a newer build than this host knows, the newest pinned build is installed from its `archives/` folder instead; `PAM_DESKTOP_PHP_ALLOW_UNPINNED=1` accepts the unknown build with only the published SHA-256 (and says so). The PHP builds of windows.php.net carry no Authenticode signature, so there is no publisher signature to check. That build needs the Visual C++ Redistributable 2015-2022 (x64). This path has not been run on Windows yet; see [Platforms](platforms.md#windows).
 
@@ -329,6 +329,12 @@ Variables the host sets for the worker (read them, do not set them):
 | `PAM_DESKTOP_MODE` | `development` or `production`. |
 | `PAM_DESKTOP_LAUNCH_URL` | The link the application was opened with, when there is one. |
 | `PAM_BOOT_METRICS`, `PAM_APPEARANCE_MODE`, `PAM_SYSTEM_APPEARANCE`, `PAM_SYSTEM_DARK`, `PAM_RENDERER_CONTRACT` | The window as it is when PHP starts (size, scale, text scale, appearance) and the protocol range of the host. |
+
+The host starts PHP before it opens the window, so the window variables do
+not exist yet when the process starts: `pam-desktop-worker` waits for them
+(they arrive over the channel) before it loads the entry script, and they
+are set by the time the application reads them. `PAM_DESKTOP_PRESTART=0`
+starts PHP after the window instead.
 
 ## Where application data lives
 

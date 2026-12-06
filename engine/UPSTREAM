@@ -1,0 +1,10 @@
+# Vendored copy of the shared C layout engine (pam-native `engine/`, desktop
+# profile). Do not edit here: change it in pam-native and copy it again.
+repository: github.com/push-in/pam-native
+branch: norust/engine-desktop
+commit: 30dd6d6b6a06dceadbe9e144b4b19820739bc494
+paths: engine/src engine/include engine/Makefile engine/DESKTOP_PROFILE.md engine/tools engine/.gitignore
+left out: engine/tools/*.rs and engine/tools/desktop_reference.patch (Rust; pam-desktop has no Rust sources:
+          their built drivers are in the pinned reference set, docs/parity.md)
+tree-sha256: b5a65017e532b8cb92bac65df7e34e4d97c1af28702236e9338dcc5a17f5b852
+# tree-sha256 = sha256 of `find . -type f ! -name UPSTREAM ! -path './build*' | LC_ALL=C sort | xargs sha256sum` inside engine/

@@ -1,5 +1,56 @@
 # Changelog
 
+## 2.4.0 - 2026-12-06
+
+PAM Desktop is C and PHP only: no Rust. The PHP API, the wire protocol, the
+`pam-desktop.json` manifest and the release archives are unchanged, so
+applications on `^2.1` (what `pam init --template desktop` writes) get the
+new host with `composer update`.
+
+### Changed
+
+- **The native host is C11.** The render core, the host runtime and its
+  modules, and the GTK 4, AppKit and Win32 backends are C (Objective-C for
+  AppKit), on the shared C layout engine vendored from PAM Native
+  (`engine/`). The Rust crates are gone: building from a checkout needs a C
+  compiler and `make`, no Rust toolchain (`make` builds
+  `build/pam-desktop`; see [Development](docs/development.md#building-the-host)).
+  The wire protocol, the layout frames and the backend calls are unchanged
+  (see [Parity](docs/parity.md)).
+- Releases ship the same archives
+  (`pam-desktop-<version>-<target>.tar.gz` and their `.sha256`, same target
+  names) and the Composer launcher downloads them as before. The Windows
+  hosts are built with mingw-w64 (GCC on x64, llvm-mingw on arm64).
+- The host version lives in `host/src/host.h` (`PAM_DESKTOP_VERSION`).
+- WebView, the tray, global shortcuts, SQLite and SSH are always built in;
+  there are no build features. On Linux and macOS the HTTP client and
+  WebSocket TLS use the system's libcurl, loaded at run time; on Windows the
+  host loads `WebView2Loader.dll` at run time, the first time a `WebView` is
+  shown.
+- **SSH** runs on libssh2 and Mbed TLS (vendored) instead of russh, with the
+  same requests, replies, events and limits. What a user can notice
+  ([full list](host/modules/ssh/README.md#where-it-differs-from-the-rust-module)):
+  opens on one session (shells, `exec`, SFTP, forwarded connections) run one
+  at a time; SFTP requests carry at most 30000 bytes (uploads and downloads
+  may be slower on high-latency links); PKCS#8 keys encrypted with scrypt are
+  not supported; a few malformed PKCS#8 keys the Rust host refused are
+  accepted; PuTTY v3 keys asking for more than 1 GiB of Argon2 memory fail;
+  a cancelled transfer may report `cancelled` one SFTP round trip later; an
+  SFTP timeout retires the subsystem; callers waiting on the same SFTP start
+  time out together; and on Windows, local paths longer than 260 characters
+  fail.
+- Against the 2.3.1 host, measured on the GitHub runners (Linux arm64,
+  macOS arm64 and Intel; `.github/workflows/platforms.yml`): the host binary
+  is about half the size (4.5-4.9 MB) and uses less memory when idle; on the
+  six example applications it opens the window and shows the first content
+  at least as fast and uses no more CPU (on Linux faster on every count).
+- On Linux the PHP worker starts before the toolkit and gets its boot
+  environment once the window exists (`PAM_DESKTOP_PRESTART=0` turns it
+  off); on macOS it starts after the toolkit, as before
+  (`PAM_DESKTOP_PRESTART=1` turns the early start on).
+- The test driver (`PAM_DESKTOP_SCRIPT`) scrolls a click's or a hover's
+  target into view first, and clicks the middle of its visible part.
+
 ## 2.3.1 - 2026-11-11
 
 ### Fixed

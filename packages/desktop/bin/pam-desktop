@@ -4,10 +4,14 @@
 declare(strict_types=1);
 
 /*
- * Runs the native PAM Desktop host with the arguments it was given:
+ * The PAM Desktop command:
  *
  *     vendor/bin/pam-desktop dev
  *     vendor/bin/pam-desktop build --format deb
+ *
+ * `init`, `build`, `update-key` and `publish-update` run in PHP
+ * (`src/Tooling`); `dev` and `run` start the native host, and `build`
+ * ships it inside the bundle.
  *
  * `vendor/bin/pam-desktop check [--json] [--src=<dir>]` is handled here in
  * PHP: it compiles and validates every component template, stylesheet and
@@ -21,7 +25,7 @@ declare(strict_types=1);
  * PAM_DESKTOP_HOST_CACHE_DIR names another absolute directory for the cache.
  */
 
-const HOST_VERSION = '2.3.1';
+const HOST_VERSION = '2.4.0';
 const REPOSITORY = 'push-in/pam-desktop';
 const MAX_ARCHIVE_BYTES = 536_870_912;
 const MAX_EXTRACTED_BYTES = 1_073_741_824;
@@ -181,6 +185,99 @@ function extractArchive(string $archive, string $work, string $package, string $
     fail('verified archive does not contain the native desktop host');
 }
 
+/**
+ * The host binary of this version: PAM_DESKTOP_HOST, or the verified
+ * release kept in the cache of the user, downloaded the first time.
+ */
+function hostBinary(): string
+{
+    // PAM_DESKTOP_HOST_BINARY is the name PAM Desktop 1.x used.
+    foreach (['PAM_DESKTOP_HOST', 'PAM_DESKTOP_HOST_BINARY'] as $variable) {
+        $override = getenv($variable);
+        if (is_string($override) && $override !== '') {
+            if (!absolutePath($override) || !is_file($override) || is_link($override)) {
+                fail("{$variable} must be an absolute regular non-symlink file");
+            }
+            return $override;
+        }
+    }
+
+    $target = target();
+    $suffix = PHP_OS_FAMILY === 'Windows' ? '.exe' : '';
+    $cacheBase = getenv('PAM_DESKTOP_HOST_CACHE_DIR');
+    if (!is_string($cacheBase) || $cacheBase === '') {
+        $cacheBase = match (PHP_OS_FAMILY) {
+            'Windows' => (getenv('LOCALAPPDATA') ?: fail('LOCALAPPDATA is unavailable')) . '\\pam-desktop',
+            'Darwin' => (getenv('HOME') ?: fail('HOME is unavailable')) . '/Library/Caches/pam-desktop',
+            default => (getenv('XDG_CACHE_HOME') ?: (getenv('HOME') ?: fail('HOME is unavailable')) . '/.cache') . '/pam-desktop',
+        };
+    }
+    if (!absolutePath($cacheBase)) {
+        fail('the desktop host cache directory must be absolute');
+    }
+    $hostDirectory = $cacheBase . DIRECTORY_SEPARATOR . HOST_VERSION . DIRECTORY_SEPARATOR . $target;
+    $hostBinary = $hostDirectory . DIRECTORY_SEPARATOR . 'bin' . DIRECTORY_SEPARATOR . "pam-desktop{$suffix}";
+    pruneCache($cacheBase, HOST_VERSION);
+    if (is_file($hostBinary)) {
+        return $hostBinary;
+    }
+    if (!extension_loaded('phar')) {
+        fail('the PHP Phar extension is required for the first native host installation');
+    }
+    if (!is_dir($cacheBase) && !mkdir($cacheBase, 0700, true) && !is_dir($cacheBase)) {
+        fail("cannot create native host cache {$cacheBase}");
+    }
+    $lockPath = $cacheBase . DIRECTORY_SEPARATOR . '.install-' . HOST_VERSION . "-{$target}.lock";
+    $lock = fopen($lockPath, 'c+b');
+    if ($lock === false || !flock($lock, LOCK_EX)) {
+        fail('cannot acquire the native host installation lock');
+    }
+    if (is_file($hostBinary)) {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+        return $hostBinary;
+    }
+
+    $work = $cacheBase . DIRECTORY_SEPARATOR . '.download-' . HOST_VERSION . '-' . bin2hex(random_bytes(8));
+    if (!mkdir($work, 0700)) {
+        fail('cannot create native host staging directory');
+    }
+    register_shutdown_function(static fn () => removeTree($work));
+    $package = 'pam-desktop-' . HOST_VERSION . "-{$target}";
+    $archiveName = "{$package}.tar.gz";
+    $release = 'https://github.com/' . REPOSITORY . '/releases/download/v' . HOST_VERSION;
+    $archive = $work . DIRECTORY_SEPARATOR . $archiveName;
+    $checksum = $archive . '.sha256';
+    fwrite(STDERR, 'pam-desktop: downloading verified host ' . HOST_VERSION . " for {$target}...\n");
+    download("{$release}/{$archiveName}", $archive);
+    download("{$release}/{$archiveName}.sha256", $checksum);
+    $expected = strtolower(strtok(trim((string) file_get_contents($checksum)), " \t"));
+    $actual = hash_file('sha256', $archive);
+    if (!is_string($actual) || strlen($expected) !== 64 || !hash_equals($expected, strtolower($actual))) {
+        fail('native host archive checksum verification failed');
+    }
+    $candidate = extractArchive($archive, $work, $package, "pam-desktop{$suffix}");
+    // The cache keeps one layout whatever the archive looked like.
+    $staged = $work . DIRECTORY_SEPARATOR . 'host';
+    $stagedBinary = $staged . DIRECTORY_SEPARATOR . 'bin' . DIRECTORY_SEPARATOR . "pam-desktop{$suffix}";
+    if (!mkdir(dirname($stagedBinary), 0700, true) || !rename($candidate, $stagedBinary) || !chmod($stagedBinary, 0755)) {
+        fail('cannot stage the native desktop host');
+    }
+    if (!is_dir(dirname($hostDirectory)) && !mkdir(dirname($hostDirectory), 0700, true) && !is_dir(dirname($hostDirectory))) {
+        fail('cannot create the versioned native host cache');
+    }
+    if (!@rename($staged, $hostDirectory) && !is_file($hostBinary)) {
+        fail('cannot atomically publish the native desktop host');
+    }
+    // Shutdown functions do not run once this process becomes the host.
+    removeTree($work);
+    flock($lock, LOCK_UN);
+    fclose($lock);
+    @unlink($lockPath);
+    fwrite(STDERR, 'pam-desktop: host ' . HOST_VERSION . " ready.\n");
+    return $hostBinary;
+}
+
 $arguments = array_slice($argv, 1);
 if (($arguments[0] ?? null) === 'check') {
     $project = getcwd();
@@ -203,88 +300,18 @@ if (($arguments[0] ?? null) === 'check') {
     }
     exit(\Pam\Desktop\Tooling\ProjectCheck::run(array_slice($arguments, 1), $project));
 }
-// PAM_DESKTOP_HOST_BINARY is the name PAM Desktop 1.x used.
-foreach (['PAM_DESKTOP_HOST', 'PAM_DESKTOP_HOST_BINARY'] as $variable) {
-    $override = getenv($variable);
-    if (is_string($override) && $override !== '') {
-        if (!absolutePath($override) || !is_file($override) || is_link($override)) {
-            fail("{$variable} must be an absolute regular non-symlink file");
+// `init`, `build`, `update-key` and `publish-update` run here in PHP; the
+// host only runs applications (`dev`, `run`) and applies updates.
+spl_autoload_register(static function (string $class): void {
+    $prefix = 'Pam\\Desktop\\Tooling\\';
+    if (str_starts_with($class, $prefix)) {
+        $file = dirname(__DIR__).'/src/Tooling/'.str_replace('\\', '/', substr($class, strlen($prefix))).'.php';
+        if (is_file($file)) {
+            require $file;
         }
-        execute($override, $arguments);
     }
+});
+if (\Pam\Desktop\Tooling\Cli::handles($arguments)) {
+    exit(\Pam\Desktop\Tooling\Cli::run($arguments, HOST_VERSION, hostBinary(...)));
 }
-
-$target = target();
-$suffix = PHP_OS_FAMILY === 'Windows' ? '.exe' : '';
-$cacheBase = getenv('PAM_DESKTOP_HOST_CACHE_DIR');
-if (!is_string($cacheBase) || $cacheBase === '') {
-    $cacheBase = match (PHP_OS_FAMILY) {
-        'Windows' => (getenv('LOCALAPPDATA') ?: fail('LOCALAPPDATA is unavailable')) . '\\pam-desktop',
-        'Darwin' => (getenv('HOME') ?: fail('HOME is unavailable')) . '/Library/Caches/pam-desktop',
-        default => (getenv('XDG_CACHE_HOME') ?: (getenv('HOME') ?: fail('HOME is unavailable')) . '/.cache') . '/pam-desktop',
-    };
-}
-if (!absolutePath($cacheBase)) {
-    fail('the desktop host cache directory must be absolute');
-}
-$hostDirectory = $cacheBase . DIRECTORY_SEPARATOR . HOST_VERSION . DIRECTORY_SEPARATOR . $target;
-$hostBinary = $hostDirectory . DIRECTORY_SEPARATOR . 'bin' . DIRECTORY_SEPARATOR . "pam-desktop{$suffix}";
-pruneCache($cacheBase, HOST_VERSION);
-if (is_file($hostBinary)) {
-    execute($hostBinary, $arguments);
-}
-if (!extension_loaded('phar')) {
-    fail('the PHP Phar extension is required for the first native host installation');
-}
-if (!is_dir($cacheBase) && !mkdir($cacheBase, 0700, true) && !is_dir($cacheBase)) {
-    fail("cannot create native host cache {$cacheBase}");
-}
-$lockPath = $cacheBase . DIRECTORY_SEPARATOR . '.install-' . HOST_VERSION . "-{$target}.lock";
-$lock = fopen($lockPath, 'c+b');
-if ($lock === false || !flock($lock, LOCK_EX)) {
-    fail('cannot acquire the native host installation lock');
-}
-if (is_file($hostBinary)) {
-    flock($lock, LOCK_UN);
-    fclose($lock);
-    execute($hostBinary, $arguments);
-}
-
-$work = $cacheBase . DIRECTORY_SEPARATOR . '.download-' . HOST_VERSION . '-' . bin2hex(random_bytes(8));
-if (!mkdir($work, 0700)) {
-    fail('cannot create native host staging directory');
-}
-register_shutdown_function(static fn () => removeTree($work));
-$package = 'pam-desktop-' . HOST_VERSION . "-{$target}";
-$archiveName = "{$package}.tar.gz";
-$release = 'https://github.com/' . REPOSITORY . '/releases/download/v' . HOST_VERSION;
-$archive = $work . DIRECTORY_SEPARATOR . $archiveName;
-$checksum = $archive . '.sha256';
-fwrite(STDERR, 'pam-desktop: downloading verified host ' . HOST_VERSION . " for {$target}...\n");
-download("{$release}/{$archiveName}", $archive);
-download("{$release}/{$archiveName}.sha256", $checksum);
-$expected = strtolower(strtok(trim((string) file_get_contents($checksum)), " \t"));
-$actual = hash_file('sha256', $archive);
-if (!is_string($actual) || strlen($expected) !== 64 || !hash_equals($expected, strtolower($actual))) {
-    fail('native host archive checksum verification failed');
-}
-$candidate = extractArchive($archive, $work, $package, "pam-desktop{$suffix}");
-// The cache keeps one layout whatever the archive looked like.
-$staged = $work . DIRECTORY_SEPARATOR . 'host';
-$stagedBinary = $staged . DIRECTORY_SEPARATOR . 'bin' . DIRECTORY_SEPARATOR . "pam-desktop{$suffix}";
-if (!mkdir(dirname($stagedBinary), 0700, true) || !rename($candidate, $stagedBinary) || !chmod($stagedBinary, 0755)) {
-    fail('cannot stage the native desktop host');
-}
-if (!is_dir(dirname($hostDirectory)) && !mkdir(dirname($hostDirectory), 0700, true) && !is_dir(dirname($hostDirectory))) {
-    fail('cannot create the versioned native host cache');
-}
-if (!@rename($staged, $hostDirectory) && !is_file($hostBinary)) {
-    fail('cannot atomically publish the native desktop host');
-}
-// Shutdown functions do not run once this process becomes the host.
-removeTree($work);
-flock($lock, LOCK_UN);
-fclose($lock);
-@unlink($lockPath);
-fwrite(STDERR, 'pam-desktop: host ' . HOST_VERSION . " ready.\n");
-execute($hostBinary, $arguments);
+execute(hostBinary(), $arguments);

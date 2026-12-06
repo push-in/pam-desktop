@@ -1,0 +1,79 @@
+# Reflow on resize: wrapped lines, wide characters at the edges, cursor
+# positions, pending wrap, history growth and shrink, alt screen.
+term 10 4 50
+feed 0123456789abcdefghij\r\nshort\r\n\xe4\xb8\xad\xe6\x96\x87\xe4\xb8\xad\xe6\x96\x87\xe4\xb8\xad\xe6\x96\x87x
+snap
+resize 7 4
+snap
+resize 5 4
+snap
+resize 13 4
+snap
+resize 20 6
+snap
+resize 3 2
+snap
+resize 10 4
+snap
+term 8 3 5
+feed abcdefgh
+snap
+resize 9 3
+snap
+resize 4 3
+snap
+resize 8 3
+snap
+term 8 3 5
+feed 1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\e[1;1H
+snap
+resize 8 6
+snap
+resize 8 2
+snap
+resize 8 1
+snap
+resize 8 9
+snap
+term 6 3 0
+feed abcdefghijklmn
+snap
+resize 4 3
+snap
+resize 12 3
+snap
+term 5 3 10
+feed \xe4\xb8\xad\xe6\x96\x87\xe4\xb8\xadx\r\n1234\xe4\xb8\xad
+snap
+resize 4 3
+snap
+resize 3 3
+snap
+resize 6 3
+snap
+resize 2 3
+snap
+resize 9 3
+snap
+term 10 4 10
+feed main\r\nscreen\e7\e[?1049halt\r\nscreen 123456789
+resize 5 3
+snap
+resize 12 5
+snap
+feed \e[?1049l
+snap
+feed \e8x
+snap
+term 10 4 10
+feed a\e[3;5r\e[4;1Hb
+resize 10 6
+feed \e[Bc\r\n\r\n\r\n\r\nd
+snap
+term 6 2 3
+feed \e[42mgreen bg wraps\e[0m
+resize 9 2
+snap
+resize 4 4
+snap
+paint

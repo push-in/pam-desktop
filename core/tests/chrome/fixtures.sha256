@@ -1,0 +1,10 @@
+# SHA-256 of the Rust chrome recorder's output (x86_64 Linux, crates/pam-desktop-ui
+# at this commit): python3 gen_cases.py <seed> <count> | recorder.
+# Python 3.10.12; cases files hash first, output second.
+# Check a C driver: ../fixtures.sh check chrome <chrome_driver> <workdir>
+# count 300
+seed 1 cases c18e4367c7ad6c29b68f107d30ad8141922c17b5c0fb82c16fb0562fb21b66d1 output 3870ca3a35d5c7b63f24f097918a850632734c3f0fbf065b16982d05df3483c7
+seed 2 cases 97e903e22ebb4054fd8334504e9908498ba489e6cb5d7be9239b1f0a5a7ade01 output fbf57f9727fdda10aba17c0aeab0e3cbf2860a09f5d6a31566bfa8697450e270
+seed 3 cases dd49ccec2922fd9426b91ce6637bebd6247e1344c9b19188ae00d44296f3f425 output b2af7c5bf2a8be6aa6d4da0aecdf755828df1aa64a2f85c99937409bc7158be2
+seed 4 cases 7da0ade6942061345dafadcd2807a609cf251759ff4abccf240f6fc3671e7928 output ef257d153c3df83c9c7e4e27126f128e51e7482d625479f99bac287ae35fa9c8
+seed 5 cases 50488bdfb3a3af63c32b7c1c6f65ed1a97f766f96dc14b3712ac122e023cac9d output 1edf301df483f5e1c8209b8351c9696cfbca3a8d87399ecbe70083f6d50e8605

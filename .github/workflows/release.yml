@@ -13,9 +13,6 @@ permissions:
   id-token: write
   attestations: write
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
   checks:
     name: Checks
@@ -31,9 +28,9 @@ jobs:
       - id: version
         run: |
           version=${GITHUB_REF_NAME#v}
-          cargo_version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          host_version=$(sed -n 's/^#define PAM_DESKTOP_VERSION "\(.*\)"$/\1/p' host/src/host.h)
           launcher_version=$(sed -n "s/^const HOST_VERSION = '\([^']*\)';$/\1/p" packages/desktop/bin/pam-desktop)
-          [ "${version}" = "${cargo_version}" ] || { echo "Cargo.toml says ${cargo_version}, the tag says ${version}"; exit 1; }
+          [ "${version}" = "${host_version}" ] || { echo "host/src/host.h says ${host_version}, the tag says ${version}"; exit 1; }
           [ "${version}" = "${launcher_version}" ] || { echo "The launcher says ${launcher_version}, the tag says ${version}"; exit 1; }
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
@@ -45,50 +42,66 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # The archive names are the ones the Composer launcher downloads
+        # (pam-desktop-X.Y.Z-<target>.tar.gz); the Windows hosts are built
+        # with mingw-w64 (GCC on x64, LLVM on arm64) under the msvc names.
         include:
           # Linux hosts are built on the oldest supported system (glibc 2.35,
           # GTK 4.6) and use newer GTK functions when they are installed.
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-22.04
-            binary: pam-desktop
+            binary: build/pam-desktop
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-22.04-arm
-            binary: pam-desktop
+            binary: build/pam-desktop
           - target: aarch64-apple-darwin
             runner: macos-15
-            binary: pam-desktop
+            binary: build/pam-desktop
           - target: x86_64-apple-darwin
             runner: macos-15-intel
-            binary: pam-desktop
+            binary: build/pam-desktop
           - target: x86_64-pc-windows-msvc
             runner: windows-2025
-            binary: pam-desktop.exe
+            msystem: MINGW64
+            toolchain: mingw-w64-x86_64-gcc
+            make: make windows WINDOWS_PREFIX=
+            binary: build/pam-desktop.exe
           - target: aarch64-pc-windows-msvc
             runner: windows-11-arm
-            binary: pam-desktop.exe
+            msystem: CLANGARM64
+            toolchain: mingw-w64-clang-aarch64-clang
+            make: make windows WINDOWS_PREFIX= WINDOWS_COMPILER=clang
+            binary: build/pam-desktop.exe
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: release-${{ matrix.target }}
-      - name: Install GTK 4
+      - name: Install the C toolchain and GTK 4
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-4-dev
-      - name: Build the host
-        run: cargo build --locked --release -p pam-desktop-host --target ${{ matrix.target }}
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config python3 zlib1g-dev \
+            libgtk-4-dev libpng-dev libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: ${{ matrix.msystem }}
+          path-type: inherit
+          install: make ${{ matrix.toolchain }}
+      - name: Build the host (release flags: -O3, LTO, stripped)
+        if: runner.os != 'Windows'
+        run: make
+      - name: Build the host (release flags: -O3, LTO, stripped)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: ${{ matrix.make }}
       - name: The host runs on glibc 2.35
         if: runner.os == 'Linux'
-        run: scripts/check-glibc.sh "target/${{ matrix.target }}/release/${{ matrix.binary }}" 2.35
+        run: scripts/check-glibc.sh "${{ matrix.binary }}" 2.35
       - name: Pack the host
         shell: bash
         run: |
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) scripts/package-host.sh \
-            "target/${{ matrix.target }}/release/${{ matrix.binary }}" dist \
+            "${{ matrix.binary }}" dist \
             "${{ needs.version.outputs.version }}" "${{ matrix.target }}"
       - uses: actions/attest@v4
         with:

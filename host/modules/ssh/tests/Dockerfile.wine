@@ -1,0 +1,5 @@
+# MinGW-w64 + Wine, to build the module for Windows and run its unit tests
+# (tests/wine.sh). Same recipe as the pam-win32-wine image of the GTK stage.
+FROM alpine:3.22
+RUN apk add --no-cache mingw-w64-gcc make wine xvfb-run
+ENV WINEDEBUG=-all WINEPREFIX=/wine

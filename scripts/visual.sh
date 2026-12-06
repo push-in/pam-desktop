@@ -65,8 +65,8 @@ list)
     ;;
 esac
 
-[ -x "$root/target/debug/pam-desktop" ] || {
-    echo "build the host first: cargo build -p pam-desktop-host" >&2
+[ -x "$root/build/pam-desktop" ] || {
+    echo "build the host first: make" >&2
     exit 2
 }
 

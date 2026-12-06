@@ -1,0 +1,4 @@
+{"argv": ["man", "ls"],
+ "env": {"MANPAGER": "less -R", "MANWIDTH": "80", "GROFF_SGR": "1"},
+ "timeout": 15,
+ "steps": [[1.2, " "], [0.3, "/sort\r"], [0.3, "n"], [0.3, "q"]]}

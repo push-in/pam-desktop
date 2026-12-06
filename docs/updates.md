@@ -233,8 +233,8 @@ Only an application that runs from a bundle it may replace can be updated: the
 portable bundle (extracted, or installed with `install.sh`) and the macOS
 `.app`. A development run, a system package below `/opt`, an AppImage or an
 MSIX report a failure at `download` or `install`; their package managers
-update them. Nothing is taken from `PATH`: on Linux the archive is unpacked in
-Rust (regular files, folders and relative symlinks that stay inside the
+update them. Nothing is taken from `PATH`: on Linux the archive is unpacked by
+the host itself (regular files, folders and relative symlinks that stay inside the
 archive; no owners, setuid bits, extended attributes, hard links or device
 files); on macOS the helper runs `/usr/bin/ditto` (and `/usr/bin/codesign`); on
 Windows the PowerShell and `tasklist.exe` of `%SystemRoot%\System32`.

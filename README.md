@@ -6,7 +6,7 @@
 </picture>
 
 **Native desktop applications written in PHP.**<br>
-Components, state and styles in PHP; a Rust host that lays the tree out and drives real platform views.<br>No Electron, no Node.js, no web view in the rendering path.
+Components, state and styles in PHP; a native C host that lays the tree out and drives real platform views.<br>Plain C and PHP: no Rust, no Electron, no Node.js, no web view in the rendering path.
 
 [![Packagist](https://img.shields.io/packagist/v/pushinbr/pam-desktop?label=packagist&color=f53003)](https://packagist.org/packages/pushinbr/pam-desktop)
 [![Latest release](https://img.shields.io/github/v/release/push-in/pam-desktop?label=release&color=e3a008)](https://github.com/push-in/pam-desktop/releases/latest)
@@ -81,9 +81,9 @@ Assigning to a `#[State]` property schedules a render. The host receives a patch
 
 | Platform | Support | Notes |
 | --- | --- | --- |
-| Linux | GTK 4 (`pam-desktop-gtk`) | The reference backend. Every example and every feature was run and checked on Linux. |
-| macOS | AppKit (`pam-desktop-appkit`) | Run on macOS 26 (x86_64) in a VM without a GPU: core examples, hot reload, input, a real application and a DMG from `pam-desktop build`. Not run on Apple Silicon; blur, media, web views, notifications, printing and drag and drop not verified. |
-| Windows | Win32 + Direct2D/DirectWrite (`pam-desktop-win32`) | Type-checked by cross compilation against the same `Backend` contract. Not run on Windows yet: first runs are expected to need fixes. |
+| Linux | GTK 4 (`backends/gtk`) | The reference backend. Every example and every feature was run and checked on Linux. |
+| macOS | AppKit (`backends/appkit`) | Run on macOS 26 (x86_64) in a VM without a GPU: core examples, hot reload, input, a real application and a DMG from `pam-desktop build`. Not run on Apple Silicon; blur, media, web views, notifications, printing and drag and drop not verified. |
+| Windows | Win32 + Direct2D/DirectWrite (`backends/win32`) | Cross-built with mingw-w64 against the same backend contract; its tests run under Wine. Not run on a Windows desktop yet: first runs are expected to need fixes. |
 
 <a id="requirements"></a>
 ## <picture><img src=".github/assets/icons/shield.svg" width="22" height="22" alt=""></picture> Requirements
@@ -93,10 +93,12 @@ Assigning to a `#[State]` property schedules a render. The host receives a patch
 | PHP 8.5 | The `php` executable on `PATH`, or `pam` (the host then runs `pam exec`), or the path in `PAM_DESKTOP_PHP`. On Linux and macOS without any of them, the host installs the PAM runtime, which embeds PHP; on Windows it downloads the official PHP 8.5 build from windows.php.net (not run on Windows yet). |
 | Composer | To install the `pushinbr/pam-desktop` package. |
 | Linux, to run a released host | glibc 2.35 or newer, GTK 4.6 or newer and the GStreamer plugins for media (Ubuntu 22.04, Debian 12, Fedora 36 and later). WebKitGTK 6 (`libwebkitgtk-6.0-4`, Ubuntu 24.04 and later) only for applications that show a `WebView`. The released host is built on Ubuntu 22.04 and uses the GTK features newer than 4.6 when the installed GTK has them. |
-| Rust 1.92 or newer | Only to build the host from a checkout. `rust-toolchain.toml` selects the stable channel. |
-| Linux, to build: `libgtk-4-dev` | GTK 4.6 or newer. |
+| A C11 compiler and `make` | Only to build the host from a checkout: `make` builds `build/pam-desktop`. No Rust toolchain. |
+| Linux, to build | `build-essential pkg-config python3 zlib1g-dev libgtk-4-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev` (Ubuntu names); GTK 4.6 or newer. |
+| macOS, to build | The Xcode command line tools (Apple clang); the host targets macOS 12 or later. |
+| Windows, to build | mingw-w64 GCC (x64) or llvm-mingw (arm64): `make windows`, cross from Linux or from an MSYS2 shell. |
 
-The optional features of the host on Linux, `tray` and `hotkeys`, need no extra system library. [Platforms](docs/platforms.md) lists what each feature does.
+The tray and global shortcuts on Linux are always built in and need no extra system library. Build and test commands: [Development](docs/development.md#building-the-host); what each platform feature does: [Platforms](docs/platforms.md).
 
 The host starts the backend of the system it was built for. Two things were not verified on Linux either: the accessibility tree with a real screen reader, and global shortcuts through the Wayland portal (X11 key grabs were verified). Per-feature status: [Platforms](docs/platforms.md); first-run checklist: [First run on macOS and Windows](docs/first-run-macos-windows.md).
 
@@ -158,7 +160,7 @@ Four clones of desktop apps, written only with PAM and PAM Desktop (no web view,
   </tr>
 </table>
 
-Every directory under [`examples/`](examples) is a runnable application that exercises one feature: `slack`, `spotify`, `trello`, `vscode`, `counter`, `showcase`, `controls`, `lists`, `chat`, `navigation`, `motion`, `gestures`, `images`, `media`, `webview`, `canvas`, `shell`, `windows`, `dragdrop`, `text`, `modules`, `links`, `toast`, `errors`, `web-defaults`. What each one shows and how to run them from a checkout: [docs/examples.md](docs/examples.md). Crate and package map: [docs/repository-layout.md](docs/repository-layout.md).
+Every directory under [`examples/`](examples) is a runnable application that exercises one feature: `slack`, `spotify`, `trello`, `vscode`, `counter`, `showcase`, `controls`, `lists`, `chat`, `navigation`, `motion`, `gestures`, `images`, `media`, `webview`, `canvas`, `shell`, `windows`, `dragdrop`, `text`, `modules`, `links`, `toast`, `errors`, `web-defaults`. What each one shows and how to run them from a checkout: [docs/examples.md](docs/examples.md). Directory and package map: [docs/repository-layout.md](docs/repository-layout.md).
 
 <a id="docs"></a>
 ## <picture><img src=".github/assets/icons/book.svg" width="22" height="22" alt=""></picture> Docs
@@ -188,7 +190,23 @@ Every directory under [`examples/`](examples) is a runnable application that exe
 - [Migrating from 1.x](docs/migrating-from-1.x.md)
 - [Examples](docs/examples.md)
 - [Repository layout](docs/repository-layout.md)
+- [Terminal in the C core](docs/terminal.md)
 - [Changelog](CHANGELOG.md)
+
+<a id="evaluated-packages"></a>
+## Evaluated packages
+
+Third-party C code the host vendors or considered. Downloads are
+n/a for C libraries shipped as tarballs (no package registry counts them).
+
+| package | license | latest version | downloads | decision |
+| --- | --- | --- | --- | --- |
+| [libvterm](https://www.leonerd.org.uk/code/libvterm/) | MIT | 0.3.3 (2023-01-15) | n/a | **Used** in `core/vendor/libvterm` for the terminal (stage 5g): small, plain C99, no dependencies, packaged by every distribution. Only its parser is used, with an opt-in vte-compatible mode and two overflow fixes ([PATCHES.md](core/vendor/libvterm/PATCHES.md)); the grid, scrollback, reflow and selection are a port of alacritty_terminal so the terminal behaves as the Rust version did ([docs/terminal.md](docs/terminal.md)). |
+| libvterm as vendored by Neovim | Apache-2.0 (Neovim) and MIT | in-tree, no release | n/a | Not used: a fork inside Neovim's tree, not released on its own. |
+| [libtsm](https://github.com/Aetf/libtsm) | MIT, with LGPL-2.1+ parts | 4.x | n/a | Not used: state model further from alacritty's (no reflow), and the LGPL parts complicate static linking. |
+| [VTE](https://gitlab.gnome.org/GNOME/vte) | LGPL-3.0+ | GNOME release train | n/a | Not used: a GTK widget, C++ internals, LGPL. |
+| [libghostty-vt](https://github.com/ghostty-org/ghostty) | MIT | no stable C API yet | n/a | Not used: Zig toolchain and an API not yet declared stable. |
+| [st](https://st.suckless.org/) | MIT | 0.9.x | n/a | Not used: the emulator is part of an X11 program, not a library, and has no scrollback. |
 
 <a id="pam-ecosystem"></a>
 ## <picture><img src=".github/assets/icons/plug.svg" width="22" height="22" alt=""></picture> Part of the PAM ecosystem

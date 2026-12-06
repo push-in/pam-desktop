@@ -1,0 +1,13 @@
+Vendored C libraries of the ssh module (host/modules/ssh).
+
+libssh2 1.11.1      https://libssh2.org/download/libssh2-1.11.1.tar.gz
+                    sha256 d9ec76cbe34db98eec3539fe2c899d26b0c837cb3eb466a56b0f109cabf658f7
+                    kept: include/, src/ (minus the openssl, libgcrypt, wincng
+                    and os400qc3 backends and the build files), COPYING
+                    local changes: see PATCHES
+mbedTLS 3.6.2 (LTS) https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.2/mbedtls-3.6.2.tar.bz2
+                    sha256 8b54fb9bcf4d5a7078028e0520acddefb7900b3e66fec7f7175bb5b7d85ccdca
+                    kept: include/, library/ (minus build files), LICENSE
+Monocypher 4.0.2    https://monocypher.org/download/monocypher-4.0.2.tar.gz
+                    sha256 38d07179738c0c90677dba3ceb7a7b8496bcfea758ba1a53e803fed30ae0879c
+                    kept: src/monocypher.{c,h}, src/optional/monocypher-ed25519.{c,h}, LICENCE.md
