@@ -31,7 +31,8 @@ typedef enum pd_driver_action_kind {
     PD_DRIVE_KEY,    /* text */
     PD_DRIVE_NEXT,
     PD_DRIVE_DONE,
-    PD_DRIVE_FAIL /* text = reason */
+    PD_DRIVE_FAIL, /* text = reason */
+    PD_DRIVE_SCROLL /* point, delta: a wheel there, the step stays */
 } pd_driver_action_kind;
 
 typedef struct pd_driver_action {
@@ -39,6 +40,7 @@ typedef struct pd_driver_action {
     bool has_node;
     uint64_t node;
     pd_point point;
+    pd_point delta;
     uint8_t count;
     char *text; /* owned */
 } pd_driver_action;

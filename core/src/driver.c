@@ -45,6 +45,7 @@ struct pd_driver {
     size_t index;
     bool has_started;
     uint64_t started;
+    unsigned scrolls; /* wheels sent for the current step */
 };
 
 void pd_driver_action_free(pd_driver_action *action) {
@@ -401,6 +402,50 @@ static void visible_texts(const pd_scene *scene, pd_string *out) {
     free(texts);
 }
 
+/* A target its scroll views leave (partly) out of view is scrolled in
+   first, as a person would before clicking it: a wheel over the nearest
+   scroll view that hides some of it, by what it hides plus a margin. */
+static bool scroll_needed(const pd_scene *scene, pd_node_id id, pd_point *at, pd_point *delta) {
+    const pd_scene_node *node = pd_scene_node_get(scene, id);
+    if (!node) {
+        return false;
+    }
+    pd_point origin = pd_scene_window_origin(scene, id);
+    float top = origin.y, bottom = origin.y + node->frame.height;
+    float left = origin.x, right = origin.x + node->frame.width;
+    for (pd_node_id current = node->parent; current;) {
+        const pd_scene_node *ancestor = pd_scene_node_get(scene, current);
+        if (!ancestor) {
+            break;
+        }
+        if (ancestor->view_class == PAM_DESKTOP_VIEW_SCROLL) {
+            pd_rect shown;
+            if (pd_scene_visible_rect(scene, current, &shown) && shown.width > 0.0f && shown.height > 0.0f) {
+                float dy = 0.0f, dx = 0.0f;
+                if (top < shown.y) {
+                    dy = top - shown.y - 8.0f;
+                } else if (bottom > shown.y + shown.height) {
+                    dy = bottom - (shown.y + shown.height) + 8.0f;
+                }
+                if (left < shown.x) {
+                    dx = left - shown.x - 8.0f;
+                } else if (right > shown.x + shown.width) {
+                    dx = right - (shown.x + shown.width) + 8.0f;
+                }
+                if (dx != 0.0f || dy != 0.0f) {
+                    at->x = shown.x + shown.width / 2.0f;
+                    at->y = shown.y + shown.height / 2.0f;
+                    delta->x = dx;
+                    delta->y = dy;
+                    return true;
+                }
+            }
+        }
+        current = ancestor->parent;
+    }
+    return false;
+}
+
 pd_driver_action pd_driver_poll(pd_driver *driver, const pd_scene *scene, uint64_t now) {
     pd_driver_action action;
     memset(&action, 0, sizeof action);
@@ -440,7 +485,11 @@ pd_driver_action pd_driver_poll(pd_driver *driver, const pd_scene *scene, uint64
     case STEP_CLICK:
     case STEP_HOVER:
     case STEP_SUBMIT:
-        if (pd_driver_find(scene, pd_str_c(s->text), &id, &point)) {
+        if (pd_driver_find(scene, pd_str_c(s->text), &id, &point) && s->kind != STEP_SUBMIT && driver->scrolls < 20 &&
+            scroll_needed(scene, id, &action.point, &action.delta)) {
+            driver->scrolls++;
+            action.kind = PD_DRIVE_SCROLL;
+        } else if (pd_driver_find(scene, pd_str_c(s->text), &id, &point)) {
             action.kind = s->kind == STEP_CLICK ? PD_DRIVE_CLICK : s->kind == STEP_HOVER ? PD_DRIVE_HOVER : PD_DRIVE_SUBMIT;
             action.has_node = true;
             action.node = id;
@@ -476,9 +525,11 @@ pd_driver_action pd_driver_poll(pd_driver *driver, const pd_scene *scene, uint64
         action.text = pd_xstrndup(s->text, strlen(s->text));
         break;
     }
-    if (action.kind != PD_DRIVE_WAIT && action.kind != PD_DRIVE_FAIL && action.kind != PD_DRIVE_DONE) {
+    if (action.kind != PD_DRIVE_WAIT && action.kind != PD_DRIVE_FAIL && action.kind != PD_DRIVE_DONE &&
+        action.kind != PD_DRIVE_SCROLL) {
         driver->index++;
         driver->has_started = false;
+        driver->scrolls = 0;
     }
     if (action.kind == PD_DRIVE_FAIL) {
         pd_driver_fail();

@@ -2490,6 +2490,18 @@ static void run_script(pd_runtime *runtime) {
         case PD_DRIVE_HOVER:
             handle_pointer_as_event(runtime, script_pointer(PAM_DESKTOP_POINTER_MOVE, action.point, 0, now));
             break;
+        case PD_DRIVE_SCROLL: {
+            pam_desktop_backend_event wheel;
+            memset(&wheel, 0, sizeof wheel);
+            wheel.kind = PAM_DESKTOP_EVENT_WHEEL;
+            wheel.u.wheel.window = PAM_DESKTOP_MAIN_WINDOW;
+            wheel.u.wheel.position.x = action.point.x;
+            wheel.u.wheel.position.y = action.point.y;
+            wheel.u.wheel.delta.x = action.delta.x;
+            wheel.u.wheel.delta.y = action.delta.y;
+            handle_backend_event(runtime, &wheel);
+            break;
+        }
         case PD_DRIVE_CLICK:
             for (uint8_t click = 1; click <= action.count; click++) {
                 handle_pointer_as_event(runtime, script_pointer(PAM_DESKTOP_POINTER_MOVE, action.point, 0, now));
