@@ -108,6 +108,8 @@ pd_worker *pd_worker_detached(void);
 /* Closes stdin (ending the worker loop), waits up to 500 ms for the process
  * and kills it if it is still there, then joins the threads. */
 void pd_worker_free(pd_worker *worker);
+/* The worker's process in the background band or out of it (macOS). */
+void pd_worker_set_background(pd_worker *worker, bool background);
 
 void pd_worker_send_event(pd_worker *worker, uint64_t node, uint16_t kind, const uint8_t *payload, size_t len);
 void pd_worker_send_module_result(pd_worker *worker, uint64_t request, uint8_t status, const uint8_t *payload,

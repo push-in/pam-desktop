@@ -691,6 +691,7 @@ typedef struct pd_holder {
 static struct {
     pd_worker *worker;
     pd_holder *holder;
+    bool background;
 } prestarted;
 
 static void holder_release(pd_holder *holder) {
@@ -775,6 +776,13 @@ void pd_worker_prestart(const pam_desktop_runtime_config *config) {
     }
     prestarted.worker = worker;
     prestarted.holder = holder;
+    /* Experiment (bench): PHP starts in the background band, so the
+       toolkit's start has the CPU, and leaves it once the window exists. */
+    const char *background = getenv("PAM_DESKTOP_PRESTART_BACKGROUND");
+    prestarted.background = background && !strcmp(background, "1");
+    if (prestarted.background) {
+        pd_worker_set_background(worker, true);
+    }
 }
 
 void pd_worker_prestart_discard(void) {
@@ -797,6 +805,10 @@ static pd_worker *adopt_prestarted(const char *boot, const char *mode, bool syst
                                    uint64_t generation) {
     pd_worker *worker = prestarted.worker;
     pd_holder *holder = prestarted.holder;
+    if (prestarted.background) {
+        pd_worker_set_background(worker, false);
+        prestarted.background = false;
+    }
     prestarted.worker = NULL;
     prestarted.holder = NULL;
     pd_string env = {0};
