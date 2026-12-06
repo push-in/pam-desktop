@@ -13,7 +13,10 @@ first flips every round), after one warm-up run of each. Per application:
 - first frame: spawn to the first on-screen window wider than 200 px;
 - content: spawn to the host's report that its script saw the app's first
   text (the script polls the screen every 50 ms in both hosts); the exit
-  that follows is reported, not compared;
+  that follows is reported, not compared. With --content-poll MS the
+  content comes from runs of their own where both hosts poll every MS ms
+  from their start (PAM_DESKTOP_SCRIPT_POLL_MS; the Rust host of those
+  runs is --rust-content, the release's sources with that one change);
 - idle RSS: the host (and +PHP: the host and its children) during the last
   3 s of 6 s idle after that text, median of the samples of one run;
 - CPU: user + system time of the host (and +PHP: with its children) over
@@ -62,7 +65,7 @@ CPU_STEPS = {}  # app -> number of e2e steps both hosts finish
 
 
 def script_for(app, app_dir, wait, kind, cpu):
-    if kind == "startup":
+    if kind in ("startup", "content"):
         return [{"wait": wait}]
     if kind == "idle":
         return [{"wait": wait}, {"sleep": 6000}]
@@ -94,6 +97,10 @@ def run_once(args, host, app, kind, logs):
             GTK_USE_PORTAL="0",
             PROBE_LOG=os.path.join(work, "host.log"),
         )
+        if kind == "content":
+            env["PAM_DESKTOP_SCRIPT_POLL_MS"] = str(args.content_poll)
+            if host == args.rust and args.rust_content:
+                host = args.rust_content
         out = subprocess.run(
             [args.probe, str(args.timeout), "--", host, "run", app_dir],
             env=env, stdout=subprocess.PIPE, check=True, text=True,
@@ -117,12 +124,18 @@ def idle_rss(result):
     return (statistics.median(s[1] for s in window) / 1e6, statistics.median(s[2] for s in window) / 1e6)
 
 
+CONTENT_RUNS = False
+
+
 def record(store, side, app, kind, result):
     cells = store[side][app]
-    if kind == "startup":
+    if kind == "content":
+        cells["content"].append(result["passed_ms"])
+    elif kind == "startup":
         if result["first_frame_ms"] >= 0:
             cells["first_frame"].append(result["first_frame_ms"])
-        cells["content"].append(result["passed_ms"])
+        if not CONTENT_RUNS:
+            cells["content"].append(result["passed_ms"])
         cells["exit"].append(result["exit_ms"])
         cells["cpu_startup"].append(result["cpu_host_s"])
     elif kind == "idle":
@@ -149,7 +162,7 @@ def round_of(args, store, app, number, logs):
     hosts = [("c", args.c), ("rust", args.rust)]
     if number % 2:
         hosts.reverse()
-    for kind in KINDS:
+    for kind in KINDS + (("content",) if CONTENT_RUNS else ()):
         for side, host in hosts:
             result = None
             for _ in range(3):
@@ -210,7 +223,13 @@ def main():
     # abba.py's verdicts: a content or CPU cell C does not win on the
     # medians is settled by the pre-registered paired criterion instead.
     parser.add_argument("--verdicts")
+    parser.add_argument("--content-poll", type=int)
+    parser.add_argument("--rust-content")
     args = parser.parse_args()
+    global CONTENT_RUNS
+    CONTENT_RUNS = bool(args.content_poll)
+    if args.rust_content:
+        args.rust_content = os.path.abspath(args.rust_content)
     verdicts = {}
     if args.verdicts and os.path.exists(args.verdicts):
         with open(args.verdicts) as f:
@@ -227,6 +246,8 @@ def main():
     for app in args.only:
         for host in (args.c, args.rust):
             run_once(args, host, app, "startup", logs)
+            if CONTENT_RUNS:
+                run_once(args, host, app, "content", logs)
         if APPS[app][2] == "e2e":
             for side, host in (("C", args.c), ("Rust", args.rust)):
                 failures = [run_once(args, host, app, "cpu", logs) for _ in range(3)]
@@ -263,7 +284,9 @@ def main():
                 row.append(f"{a} / **{b}**")
                 lost.append(f"{app} {key}")
         lines.append(f"| {app} | {rounds[app]} | " + " | ".join(row) + " |")
-    lines += ["", "C / Rust, medians; bold is the lower. (ABBA win/tie): settled by the paired runs of abba.py."] + [f"- {note}" for note in notes]
+    lines += ["", "C / Rust, medians; bold is the lower. (ABBA win/tie): settled by the paired runs of abba.py."]
+    if CONTENT_RUNS:
+        lines.append(f"- Content: runs of their own, both hosts polling every {args.content_poll} ms from their start.") + [f"- {note}" for note in notes]
     lines += ["", "Not compared, C / Rust: exit ms and host CPU s of the startup run; over the CPU runs, host system time s and host wake-ups (macOS) or context switches (Linux):", ""]
     for app in args.only:
         c, r = medians(store, "c", app), medians(store, "rust", app)

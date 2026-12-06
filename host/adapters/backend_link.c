@@ -91,6 +91,23 @@ static void move_modules(pam_runtime_config *from, pam_desktop_runtime_config *t
     to->module_count = count;
 }
 
+/* PHP starts before the toolkit (pd_worker_prestart) where that pays: on
+   Linux and on Intel Macs the window comes up sooner with PHP starting
+   beside it (macOS Intel runner: slack's first frame 986 ms with it, 1113
+   without). On Apple silicon the two contend at launch and the content
+   came no sooner: on the arm64 runner the host and PHP spent about 25%
+   more CPU with it on the counter example. There it is opt-in
+   (PAM_DESKTOP_PRESTART=1). */
+static bool prestart_wanted(void)
+{
+#if defined(__APPLE__) && defined(__aarch64__)
+    const char *wanted = getenv("PAM_DESKTOP_PRESTART");
+    return wanted && !strcmp(wanted, "1");
+#else
+    return true;
+#endif
+}
+
 int pam_backend_run(const char *application_id, pam_runtime_config *from) {
     pam_desktop_runtime_config *config = pd_runtime_config_new();
     pd_worker_command_free(&config->worker);
@@ -123,7 +140,8 @@ int pam_backend_run(const char *application_id, pam_runtime_config *from) {
     config->http.client = from->http_client;
     config->http.body_read = pam_http_body_read;
     config->http.response_free = pam_http_response_free;
-    pd_worker_prestart(config);
+    if (prestart_wanted())
+        pd_worker_prestart(config);
     int status = BACKEND_RUN(application_id, config);
     pd_worker_prestart_discard();
     return status;

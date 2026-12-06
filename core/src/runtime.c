@@ -22,6 +22,8 @@
 #include "runtime_internal.h"
 #include "pd_watch.h"
 
+static uint64_t script_poll_ms(uint64_t usual);
+
 /* A ported controller: allocated and initialised in place. */
 #define NEW_CONTROLLER(name, init)                                                                               \
     do {                                                                                                         \
@@ -1002,7 +1004,7 @@ pd_runtime *pd_runtime_new(pam_desktop_backend backend, pd_inbox *inbox, pam_des
         if (runtime->driver) {
             fprintf(stderr, "pam-desktop script: %llu steps from %s\n", (unsigned long long)pd_driver_steps(runtime->driver),
                     config->script);
-            pd_timers_schedule(&runtime->timers, pd_timer_make(PD_TIMER_SCRIPT, 0), pd_runtime_now_ms(runtime) + 300);
+            pd_timers_schedule(&runtime->timers, pd_timer_make(PD_TIMER_SCRIPT, 0), pd_runtime_now_ms(runtime) + script_poll_ms(300));
         } else {
             fprintf(stderr, "pam-desktop script: %s\n", message ? message : "");
             free(message);
@@ -1615,6 +1617,19 @@ static bool select_text(pd_runtime *runtime, const pam_desktop_pointer_event *po
 static bool press_span(pd_runtime *runtime, const pam_desktop_pointer_event *pointer);
 static void handle_key(pd_runtime *runtime, const pam_desktop_key_event *key);
 static void tick(pd_runtime *runtime);
+/* PAM_DESKTOP_SCRIPT_POLL_MS (benchmarks): the script looks at the screen
+   this often, from the start, instead of 300 ms after it and then every
+   50 ms. */
+static uint64_t script_poll_ms(uint64_t usual) {
+    const char *value = getenv("PAM_DESKTOP_SCRIPT_POLL_MS");
+    if (!value || !*value) {
+        return usual;
+    }
+    char *end = NULL;
+    unsigned long long ms = strtoull(value, &end, 10);
+    return end && !*end && ms > 0 && ms <= 1000 ? (uint64_t)ms : usual;
+}
+
 static void run_script(pd_runtime *runtime);
 
 static pam_desktop_pointer_event cancelled(const pam_desktop_pointer_event *pointer) {
@@ -2527,7 +2542,7 @@ static void run_script(pd_runtime *runtime) {
             break;
         }
     }
-    pd_timers_schedule(&runtime->timers, pd_timer_make(PD_TIMER_SCRIPT, 0), pd_runtime_now_ms(runtime) + 50);
+    pd_timers_schedule(&runtime->timers, pd_timer_make(PD_TIMER_SCRIPT, 0), pd_runtime_now_ms(runtime) + script_poll_ms(50));
 }
 
 static bool is_modifier_key(const pam_desktop_key_event *key) {

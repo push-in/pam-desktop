@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Paired C vs Rust 2.3.1 runs with a criterion fixed before they run
-(macOS arm64, where the runner's noise is wider than the differences the
+(macOS, where the runner's noise is wider than the differences the
 medians of scripts/bench/compare.py can resolve):
 
     python3 scripts/bench/abba.py --probe build/bench/probe --threads build/bench/threads \\

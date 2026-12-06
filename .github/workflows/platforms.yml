@@ -622,8 +622,8 @@ jobs:
           path: ${{ runner.temp }}/dtrace
           if-no-files-found: ignore
           retention-days: 7
-      - name: Paired runs with the pre-registered criterion (macOS arm64)
-        if: matrix.target == 'aarch64-apple-darwin'
+      - name: Paired runs with the pre-registered criterion (macOS)
+        if: runner.os == 'macOS'
         run: |
           cc -O2 -o build/bench/threads scripts/bench/threads.c
           status=0
@@ -631,6 +631,42 @@ jobs:
             --c c/pam-desktop-*/bin/pam-desktop --rust rust/pam-desktop-*/bin/pam-desktop \
             --apps "$RUNNER_TEMP/pam-e2e" --examples examples --pairs 40 --json abba.json || status=$?
           echo "$status" > abba.status
+      - uses: actions/checkout@v7
+        if: runner.os == 'Linux'
+        with:
+          ref: v${{ env.RUST_RELEASE }}
+          path: rust-content-src
+      - name: The Rust ${{ env.RUST_RELEASE }} host polling like the C host's content runs (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          # Content is timed by each host's own script, which looks at the
+          # screen 300 ms after the start and then every 50 ms; how a long
+          # first paint falls against that grid decided the cell here.
+          # Content runs of their own make both hosts look every 5 ms
+          # (PAM_DESKTOP_SCRIPT_POLL_MS): the C host reads it, and this is
+          # the release's sources with that one change, built as the release
+          # is (cargo --release, GTK 4 headers), in a copy of its archive.
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev
+          command -v cargo >/dev/null || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; export PATH="$HOME/.cargo/bin:$PATH"; }
+          file=rust-content-src/crates/pam-desktop-ui/src/runtime.rs
+          sed -i 's/let at = runtime.now_ms() + 300;/let at = runtime.now_ms() + script_poll_ms(300);/; s/let at = self.now_ms() + 50;/let at = self.now_ms() + script_poll_ms(50);/' "$file"
+          test "$(grep -c 'script_poll_ms(' "$file")" = 2
+          cat >> "$file" <<'RS'
+
+          /// PAM_DESKTOP_SCRIPT_POLL_MS (benchmarks): the script looks at the
+          /// screen this often, from the start (as the C host).
+          fn script_poll_ms(usual: u64) -> u64 {
+              std::env::var("PAM_DESKTOP_SCRIPT_POLL_MS")
+                  .ok()
+                  .and_then(|value| value.parse::<u64>().ok())
+                  .filter(|ms| (1..=1000).contains(ms))
+                  .unwrap_or(usual)
+          }
+          RS
+          (cd rust-content-src && cargo build --locked --release -p pam-desktop-host 2>&1 | tail -2)
+          cp -R rust rust-content
+          cp rust-content-src/target/release/pam-desktop rust-content/pam-desktop-*/bin/pam-desktop
+          rust-content/pam-desktop-*/bin/pam-desktop --version
       - name: Measure (C and Rust alternating)
         run: |
           set -- python3 scripts/bench/compare.py --probe build/bench/probe \
@@ -641,12 +677,13 @@ jobs:
             --rounds "${{ inputs.rounds || '9' }}" --extra "${{ inputs.extra || '12' }}" \
             --label "${{ matrix.name }} (${{ matrix.runner }})" --json bench.json --verdicts abba.json
           if [ "$(uname -s)" = Linux ]; then
+            set -- "$@" --content-poll 5 --rust-content rust-content/pam-desktop-*/bin/pam-desktop
             dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24 -nolisten tcp" "$@"
           else
             "$@"
           fi
-      - name: The pre-registered criterion holds (macOS arm64)
-        if: matrix.target == 'aarch64-apple-darwin'
+      - name: The pre-registered criterion holds (macOS)
+        if: runner.os == 'macOS'
         run: test "$(cat abba.status)" = 0
       - name: Stop the SSH server
         if: always()
