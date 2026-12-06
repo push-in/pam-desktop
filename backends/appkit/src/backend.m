@@ -1013,7 +1013,11 @@ int pam_desktop_appkit_run(const char *application_id, pam_desktop_runtime_confi
 
         events_set_ready(false);
         pam_desktop_runtime_free(runtime);
-        pam_desktop_appkit_free(backend);
+        /* The process ends right after: the backend and its views are left
+           to it, as in the Rust host. Releasing them took every view out of
+           its window one by one (thousands of views: AppKit's teardown was
+           a fifth of the Objective-C messages of a short run). */
+        (void)backend;
         discard_deferred();
         application.delegate = nil;
         events_uninstall();

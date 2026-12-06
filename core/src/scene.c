@@ -1312,6 +1312,33 @@ float pd_scene_visible_fraction(const pd_scene *scene, pd_node_id id, pd_size vi
     return pd_clampf(pd_maxf(right - left, 0.0f) * pd_maxf(bottom - top, 0.0f) / area, 0.0f, 1.0f);
 }
 
+bool pd_scene_visible_rect(const pd_scene *scene, pd_node_id id, pd_rect *out) {
+    const pd_scene_node *node = node_at(scene, id);
+    if (!node) {
+        return false;
+    }
+    pd_point origin = pd_scene_window_origin(scene, id);
+    float left = origin.x, top = origin.y;
+    float right = origin.x + node->frame.width, bottom = origin.y + node->frame.height;
+    pd_node_id current = node->parent;
+    const pd_scene_node *ancestor;
+    while ((ancestor = node_at(scene, current)) != NULL) {
+        if (ancestor->view_class == PAM_DESKTOP_VIEW_SCROLL || ancestor->decoration.clip) {
+            pd_point at = pd_scene_window_origin(scene, current);
+            left = pd_maxf(left, at.x);
+            top = pd_maxf(top, at.y);
+            right = pd_minf(right, at.x + ancestor->frame.width);
+            bottom = pd_minf(bottom, at.y + ancestor->frame.height);
+        }
+        current = ancestor->parent;
+    }
+    if (right <= left || bottom <= top) {
+        return false;
+    }
+    *out = pd_rect_new(left, top, right - left, bottom - top);
+    return true;
+}
+
 static bool hit_test_node(const pd_scene *scene, pd_node_id id, pd_point point, pd_node_id *out) {
     const pd_scene_node *node = node_at(scene, id);
     if (!node) {

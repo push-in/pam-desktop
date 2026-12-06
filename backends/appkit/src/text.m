@@ -190,19 +190,79 @@ static bool quarter_positions(const CGPoint *positions, size_t count, CGAffineTr
 }
 @end
 
+/* A cache key: the bytes of what decides the cached value, and their
+   hash (FNV-1a), compared without Objective-C messages. */
+typedef struct {
+    uint8_t *bytes;
+    size_t len, cap;
+    uint64_t hash;
+} pab_key;
+
+static void key_bytes(pab_key *key, const void *bytes, size_t len)
+{
+    if (key->len + len > key->cap) {
+        size_t cap = key->cap ? key->cap : 64;
+        while (cap < key->len + len)
+            cap *= 2;
+        key->bytes = realloc(key->bytes, cap);
+        if (!key->bytes)
+            abort();
+        key->cap = cap;
+    }
+    memcpy(key->bytes + key->len, bytes, len);
+    key->len += len;
+}
+
+static void key_str(pab_key *key, pam_desktop_str s)
+{
+    uint64_t len = s.len;
+    key_bytes(key, &len, sizeof len);
+    if (s.len)
+        key_bytes(key, s.ptr, s.len);
+}
+
+static void key_f32(pab_key *key, float v)
+{
+    uint32_t bits;
+    memcpy(&bits, &v, sizeof bits);
+    key_bytes(key, &bits, sizeof bits);
+}
+
+static void key_finish(pab_key *key)
+{
+    uint64_t hash = 1469598103934665603ull;
+    for (size_t i = 0; i < key->len; i++)
+        hash = (hash ^ key->bytes[i]) * 1099511628211ull;
+    key->hash = hash;
+}
+
+static bool key_equal(const pab_key *a, const pab_key *b)
+{
+    return a->hash == b->hash && a->len == b->len && memcmp(a->bytes, b->bytes, a->len) == 0;
+}
+
+static void key_free(pab_key *key)
+{
+    free(key->bytes);
+    *key = (pab_key){0};
+}
+
 @interface PABTypesetter : NSObject {
   @public
     NSTextStorage *storage;
     NSLayoutManager *manager;
     PABLineHeights *lines;
     PABWordContainer *container;
-    NSMutableDictionary<NSData *, NSFont *> *fonts;
+    /* Fonts by their spec (FONT_CACHE_LIMIT, then all are dropped). */
+    pab_key font_keys[FONT_CACHE_LIMIT];
+    void *font_values[FONT_CACHE_LIMIT]; /* NSFont, retained */
+    size_t font_count;
     /* Paragraph and width the storage currently holds. */
     uint64_t loaded_serial;
     uint32_t loaded_width;
     uint64_t next_serial;
     /* Paragraphs measured lately, by what decides their size. */
-    NSMutableArray<NSData *> *measured_keys;
+    pab_key measured_keys[MEASURE_CACHE_LIMIT];
     NSMutableArray<PABParagraph *> *measured;
 }
 @end
@@ -223,9 +283,7 @@ static bool quarter_positions(const CGPoint *positions, size_t count, CGAffineTr
         [storage addLayoutManager:manager];
         lines = [PABLineHeights new];
         manager.delegate = lines;
-        fonts = [NSMutableDictionary new];
         next_serial = 1;
-        measured_keys = [NSMutableArray new];
         measured = [NSMutableArray new];
     }
     return self;
@@ -255,22 +313,6 @@ static PABTypesetter *typesetter(void)
     return shared;
 }
 
-static void key_bytes(NSMutableData *key, const void *bytes, size_t len) { [key appendBytes:bytes length:len]; }
-
-static void key_str(NSMutableData *key, pam_desktop_str s)
-{
-    uint64_t len = s.len;
-    key_bytes(key, &len, sizeof len);
-    if (s.len)
-        key_bytes(key, s.ptr, s.len);
-}
-
-static void key_f32(NSMutableData *key, float v)
-{
-    uint32_t bits;
-    memcpy(&bits, &v, sizeof bits);
-    key_bytes(key, &bits, sizeof bits);
-}
 
 /* AppKit's weight scale (-1..1) for a CSS weight. */
 static CGFloat system_weight(uint16_t weight)
@@ -506,20 +548,35 @@ static NSFont *resolve_font(const pam_desktop_font_spec *spec)
 NSFont *text_font(const pam_desktop_font_spec *spec)
 {
     PABTypesetter *t = typesetter();
-    NSMutableData *key = [NSMutableData new];
-    key_str(key, spec->family);
-    key_f32(key, spec->size);
-    key_bytes(key, &spec->weight, sizeof spec->weight);
+    pab_key key = {0};
+    key_str(&key, spec->family);
+    key_f32(&key, spec->size);
+    key_bytes(&key, &spec->weight, sizeof spec->weight);
     uint8_t italic = spec->italic;
-    key_bytes(key, &italic, 1);
-    key_str(key, spec->features);
-    NSFont *cached = t->fonts[key];
-    if (cached)
-        return cached;
+    key_bytes(&key, &italic, 1);
+    key_str(&key, spec->features);
+    key_finish(&key);
+    for (size_t i = 0; i < t->font_count; i++) {
+        if (key_equal(&t->font_keys[i], &key)) {
+            key_free(&key);
+            return (__bridge NSFont *)t->font_values[i];
+        }
+    }
     NSFont *font = resolve_font(spec);
-    if (t->fonts.count >= FONT_CACHE_LIMIT)
-        [t->fonts removeAllObjects];
-    t->fonts[key] = font;
+    if (t->font_count >= FONT_CACHE_LIMIT) {
+        for (size_t i = 0; i < t->font_count; i++) {
+            key_free(&t->font_keys[i]);
+            CFRelease(t->font_values[i]);
+        }
+        t->font_count = 0;
+    }
+    if (!font) {
+        key_free(&key);
+        return nil;
+    }
+    t->font_keys[t->font_count] = key;
+    t->font_values[t->font_count] = (void *)CFBridgingRetain(font);
+    t->font_count++;
     return font;
 }
 
@@ -1181,9 +1238,9 @@ static void paint_box(CGContextRef context, CGRect rect, const pam_desktop_inlin
 @end
 
 /* Everything that decides the size, whatever the width (`layout_key(0.0)`). */
-static NSData *layout_key(const pam_desktop_text_block *block)
+static pab_key layout_key(const pam_desktop_text_block *block)
 {
-    NSMutableData *key = [NSMutableData new];
+    pab_key storage = {0}, *key = &storage;
     uint64_t runs = block->run_count;
     key_bytes(key, &runs, sizeof runs);
     for (size_t i = 0; i < block->run_count; i++) {
@@ -1213,26 +1270,32 @@ static NSData *layout_key(const pam_desktop_text_block *block)
     key_bytes(key, flags, sizeof flags);
     key_f32(key, block->line_height);
     key_f32(key, 0.0f);
-    return key;
+    key_finish(key);
+    return storage;
 }
 
 pam_desktop_text_metrics text_measure(const pam_desktop_text_block *block, float max_width)
 {
     PABTypesetter *t = typesetter();
-    NSData *key = layout_key(block);
-    NSUInteger found = [t->measured_keys indexOfObject:key];
+    pab_key key = layout_key(block);
     COUNTS.measures++;
-    if (found != NSNotFound) {
-        COUNTS.hits++;
-        return [t->measured[found] reported:max_width];
+    NSUInteger count = t->measured.count;
+    for (NSUInteger i = 0; i < count; i++) {
+        if (key_equal(&t->measured_keys[i], &key)) {
+            COUNTS.hits++;
+            key_free(&key);
+            return [t->measured[i] reported:max_width];
+        }
     }
     PABParagraph *paragraph = [[PABParagraph alloc] initWithBlock:block];
     pam_desktop_text_metrics metrics = [paragraph reported:max_width];
-    if (t->measured.count >= MEASURE_CACHE_LIMIT) {
+    if (count >= MEASURE_CACHE_LIMIT) {
         [t->measured removeObjectAtIndex:0];
-        [t->measured_keys removeObjectAtIndex:0];
+        key_free(&t->measured_keys[0]);
+        memmove(&t->measured_keys[0], &t->measured_keys[1], (MEASURE_CACHE_LIMIT - 1) * sizeof(pab_key));
+        count--;
     }
     [t->measured addObject:paragraph];
-    [t->measured_keys addObject:key];
+    t->measured_keys[count] = key;
     return metrics;
 }

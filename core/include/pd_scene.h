@@ -310,6 +310,9 @@ bool pd_scene_find_native_ref(const pd_scene *scene, pd_node_id scope, pd_str re
 /* Appends the node's plain text to `out`. */
 bool pd_scene_plain_text(const pd_scene *scene, pd_node_id id, pd_string *out);
 float pd_scene_visible_fraction(const pd_scene *scene, pd_node_id id, pd_size viewport);
+/* The part of the node its scrolling and clipping ancestors leave in view,
+   in window coordinates (false: none of it). */
+bool pd_scene_visible_rect(const pd_scene *scene, pd_node_id id, pd_rect *out);
 bool pd_scene_hit_test(const pd_scene *scene, pd_point point, pd_node_id *out);
 pd_point pd_scene_window_origin(const pd_scene *scene, pd_node_id id);
 pd_point pd_scene_window_point(const pd_scene *scene, pd_node_id id, pd_point point);

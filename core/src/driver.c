@@ -224,15 +224,23 @@ bool pd_driver_find(const pd_scene *scene, pd_str selector, uint64_t *id, pd_poi
         if (!matches || node->frame.width <= 0.0f || node->frame.height <= 0.0f) {
             continue;
         }
-        pd_point origin = pd_scene_window_origin(scene, node->id);
         /* The smallest match: the most specific element. */
         float area = node->frame.width * node->frame.height;
         if (!found || area < smallest) {
             found = true;
             smallest = area;
             *id = node->id;
-            point->x = origin.x + node->frame.width / 2.0f;
-            point->y = origin.y + node->frame.height / 2.0f;
+            /* The middle of what its scroll views and clips leave in view (a
+               click elsewhere lands on what covers the rest). */
+            pd_rect shown;
+            if (pd_scene_visible_rect(scene, node->id, &shown)) {
+                point->x = shown.x + shown.width / 2.0f;
+                point->y = shown.y + shown.height / 2.0f;
+            } else {
+                pd_point origin = pd_scene_window_origin(scene, node->id);
+                point->x = origin.x + node->frame.width / 2.0f;
+                point->y = origin.y + node->frame.height / 2.0f;
+            }
         }
     }
     return found;
