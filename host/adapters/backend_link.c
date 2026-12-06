@@ -91,6 +91,21 @@ static void move_modules(pam_runtime_config *from, pam_desktop_runtime_config *t
     to->module_count = count;
 }
 
+/* PHP starts before the toolkit (pd_worker_prestart) where that pays: on
+   Linux the window and PHP come up side by side and the first content is
+   earlier. On macOS the two contend at launch: on the runners the host and
+   PHP spent about 40% more CPU with it on the counter example and the
+   content came no sooner, so there it is opt-in (PAM_DESKTOP_PRESTART=1). */
+static bool prestart_wanted(void)
+{
+#ifdef __APPLE__
+    const char *wanted = getenv("PAM_DESKTOP_PRESTART");
+    return wanted && !strcmp(wanted, "1");
+#else
+    return true;
+#endif
+}
+
 int pam_backend_run(const char *application_id, pam_runtime_config *from) {
     pam_desktop_runtime_config *config = pd_runtime_config_new();
     pd_worker_command_free(&config->worker);
@@ -123,7 +138,8 @@ int pam_backend_run(const char *application_id, pam_runtime_config *from) {
     config->http.client = from->http_client;
     config->http.body_read = pam_http_body_read;
     config->http.response_free = pam_http_response_free;
-    pd_worker_prestart(config);
+    if (prestart_wanted())
+        pd_worker_prestart(config);
     int status = BACKEND_RUN(application_id, config);
     pd_worker_prestart_discard();
     return status;
