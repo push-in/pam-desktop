@@ -399,12 +399,6 @@ pd_worker *pd_worker_spawn(const pd_worker_command *command, pd_worker_sink sink
 
 pd_worker *pd_worker_detached(void) { return pd_xcalloc(1, sizeof(pd_worker)); }
 
-void pd_worker_set_background(pd_worker *worker, bool background) {
-    if (worker && worker->child) {
-        pd_child_set_background(worker->child, background);
-    }
-}
-
 static void drop_sender(pd_worker *worker) {
     pd_writer_state *writer = worker->writer;
     if (!writer) {

@@ -334,11 +334,6 @@ void pd_child_kill(pd_child *child) {
     child->reaped = true;
 }
 
-void pd_child_set_background(pd_child *child, bool background) {
-    (void)child;
-    (void)background;
-}
-
 void pd_child_free(pd_child *child) {
     if (child) {
         CloseHandle(child->process);

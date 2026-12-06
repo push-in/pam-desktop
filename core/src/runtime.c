@@ -691,7 +691,6 @@ typedef struct pd_holder {
 static struct {
     pd_worker *worker;
     pd_holder *holder;
-    bool background;
 } prestarted;
 
 static void holder_release(pd_holder *holder) {
@@ -776,21 +775,6 @@ void pd_worker_prestart(const pam_desktop_runtime_config *config) {
     }
     prestarted.worker = worker;
     prestarted.holder = holder;
-    /* On Intel Macs PHP starts in the background band (low CPU and I/O
-       priority) and leaves it once the window exists: started beside the
-       toolkit at the usual priority it brought the window about 100 ms
-       sooner on the macOS Intel runner but cost 20-30 ms more CPU (host
-       and PHP) on the small examples, the two contending at launch.
-       PAM_DESKTOP_PRESTART_BACKGROUND=0 or 1 overrides it. */
-    const char *background = getenv("PAM_DESKTOP_PRESTART_BACKGROUND");
-#if defined(__APPLE__) && defined(__x86_64__)
-    prestarted.background = !(background && !strcmp(background, "0"));
-#else
-    prestarted.background = background && !strcmp(background, "1");
-#endif
-    if (prestarted.background) {
-        pd_worker_set_background(worker, true);
-    }
 }
 
 void pd_worker_prestart_discard(void) {
@@ -813,10 +797,6 @@ static pd_worker *adopt_prestarted(const char *boot, const char *mode, bool syst
                                    uint64_t generation) {
     pd_worker *worker = prestarted.worker;
     pd_holder *holder = prestarted.holder;
-    if (prestarted.background) {
-        pd_worker_set_background(worker, false);
-        prestarted.background = false;
-    }
     prestarted.worker = NULL;
     prestarted.holder = NULL;
     pd_string env = {0};

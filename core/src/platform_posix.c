@@ -13,7 +13,6 @@
 #include <spawn.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -165,17 +164,6 @@ void pd_child_kill(pd_child *child) {
 }
 
 void pd_child_free(pd_child *child) { free(child); }
-
-void pd_child_set_background(pd_child *child, bool background) {
-#ifdef __APPLE__
-    if (child && !child->reaped) {
-        (void)setpriority(PRIO_DARWIN_PROCESS, child->pid, background ? PRIO_DARWIN_BG : 0);
-    }
-#else
-    (void)child;
-    (void)background;
-#endif
-}
 
 long pd_pipe_read(pd_pipe pipe_end, void *buffer, size_t len) {
     for (;;) {

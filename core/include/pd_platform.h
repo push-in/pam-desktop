@@ -39,9 +39,6 @@ bool pd_child_try_wait(pd_child *child);
 /* Kills the child and waits for it. */
 void pd_child_kill(pd_child *child);
 void pd_child_free(pd_child *child);
-/* macOS: puts the child in the background band (low CPU and I/O priority,
- * PRIO_DARWIN_BG) or takes it out again. Elsewhere it does nothing. */
-void pd_child_set_background(pd_child *child, bool background);
 
 /* Bytes read (> 0), 0 at the end of the stream, < 0 on error. */
 long pd_pipe_read(pd_pipe pipe, void *buffer, size_t len);
