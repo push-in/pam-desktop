@@ -103,7 +103,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config python3 zlib1g-dev \
             libgtk-4-dev libpng-dev libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
-      - uses: msys2/setup-msys2@v2
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         if: runner.os == 'Windows'
         with:
           msystem: ${{ matrix.msystem }}
@@ -148,7 +148,7 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
           generate_release_notes: true
