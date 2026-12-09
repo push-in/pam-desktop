@@ -24,8 +24,10 @@
 #include "ssh_platform.h"
 
 #include <libssh2.h>
+#include <mbedtls/asn1.h>
 #include <mbedtls/build_info.h>
 #include <mbedtls/ecdsa.h>
+#include <mbedtls/pkcs5.h>
 #include <mbedtls/version.h>
 
 #ifdef _WIN32
@@ -589,6 +591,90 @@ static void test_keys_errors(void)
     error = NULL;
     CHECK(!ssh_key_decode(ppk, strlen(ppk), NULL, 0, &error));
     CHECK(error && strcmp(error, SSH_KEY_UNREADABLE) == 0, "%s", error);
+}
+
+/* PBES2-params (RFC 8018) as an encrypted PKCS#8 key carries them: PBKDF2
+ * with HMAC-SHA256, a fixed salt and the given iteration count, then
+ * AES-256-CBC. Returns the length of the SEQUENCE's contents, which is what
+ * mbedtls_pkcs5_pbes2_ext() reads (ssh_keys.c, decode_pkcs8_encrypted). */
+static size_t pbes2_params(uint8_t *out, uint32_t iterations)
+{
+    static const uint8_t pbkdf2[] = {0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x05, 0x0c};
+    static const uint8_t hmac_sha256[] = {0x30, 0x0c, 0x06, 0x08, 0x2a, 0x86, 0x48, 0x86,
+                                          0xf7, 0x0d, 0x02, 0x09, 0x05, 0x00};
+    static const uint8_t aes256_cbc[] = {0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x2a};
+    uint8_t count[5];
+    size_t count_length = 0;
+    for (int shift = 24; shift >= 0; shift -= 8) {
+        uint8_t byte = (uint8_t)(iterations >> shift);
+        if (count_length == 0 && byte == 0 && shift > 0)
+            continue;
+        if (count_length == 0 && (byte & 0x80))
+            count[count_length++] = 0; /* a positive INTEGER */
+        count[count_length++] = byte;
+    }
+    uint8_t kdf_params[64];
+    size_t k = 0;
+    kdf_params[k++] = 0x04; /* salt */
+    kdf_params[k++] = 16;
+    memset(kdf_params + k, 0x5a, 16);
+    k += 16;
+    kdf_params[k++] = 0x02;
+    kdf_params[k++] = (uint8_t)count_length;
+    memcpy(kdf_params + k, count, count_length);
+    k += count_length;
+    memcpy(kdf_params + k, hmac_sha256, sizeof(hmac_sha256));
+    k += sizeof(hmac_sha256);
+
+    size_t n = 0;
+    out[n++] = 0x30; /* keyDerivationFunc */
+    out[n++] = (uint8_t)(sizeof(pbkdf2) + 2 + k);
+    memcpy(out + n, pbkdf2, sizeof(pbkdf2));
+    n += sizeof(pbkdf2);
+    out[n++] = 0x30;
+    out[n++] = (uint8_t)k;
+    memcpy(out + n, kdf_params, k);
+    n += k;
+    out[n++] = 0x30; /* encryptionScheme, with its IV */
+    out[n++] = (uint8_t)(sizeof(aes256_cbc) + 18);
+    memcpy(out + n, aes256_cbc, sizeof(aes256_cbc));
+    n += sizeof(aes256_cbc);
+    out[n++] = 0x04;
+    out[n++] = 16;
+    memset(out + n, 0xa5, 16);
+    n += 16;
+    return n;
+}
+
+/* An encrypted PKCS#8 key names its own PBKDF2 iteration count. mbedTLS 3.6.8
+ * refuses more than MBEDTLS_PK_DECRYPT_MAX_ITERATIONS (10,000,000) before
+ * deriving anything, so a crafted key cannot hold the session thread
+ * (CVE-2026-50582): with 3.6.2, 10,000,001 iterations took about 12 s, and
+ * 2^31 - 1 about 45 min. The same parameters with 2,048 iterations (what
+ * ssh-keygen and OpenSSL write) are derived, and only the decryption of this
+ * made-up ciphertext fails. The key files themselves are in the key matrix
+ * (make_test_keys.py, ecdsa256_pkcs8_over_cap). */
+static void test_pbkdf2_iteration_cap(void)
+{
+    uint8_t buffer[128], ciphertext[32], plain[32];
+    memset(ciphertext, 0x3c, sizeof(ciphertext));
+    size_t plain_length = 0;
+    mbedtls_asn1_buf params = {.tag = MBEDTLS_ASN1_CONSTRUCTED | MBEDTLS_ASN1_SEQUENCE};
+    params.p = buffer;
+
+    params.len = pbes2_params(buffer, 2048);
+    int ret = mbedtls_pkcs5_pbes2_ext(&params, MBEDTLS_PKCS5_DECRYPT, (const unsigned char *)"pam-test", 8,
+                                      ciphertext, sizeof(ciphertext), plain, sizeof(plain), &plain_length);
+    CHECK(ret == MBEDTLS_ERR_PKCS5_PASSWORD_MISMATCH, "2048 iterations: -0x%04x", (unsigned)-ret);
+
+    params.len = pbes2_params(buffer, 10000001);
+    int64_t started = now_ms();
+    ret = mbedtls_pkcs5_pbes2_ext(&params, MBEDTLS_PKCS5_DECRYPT, (const unsigned char *)"pam-test", 8,
+                                  ciphertext, sizeof(ciphertext), plain, sizeof(plain), &plain_length);
+    int64_t took = now_ms() - started;
+    CHECK(ret == MBEDTLS_ERR_PKCS5_BAD_INPUT_DATA, "10,000,001 iterations: -0x%04x after %lld ms",
+          (unsigned)-ret, (long long)took);
+    CHECK(took < 500, "the refusal took %lld ms", (long long)took);
 }
 
 /* ---- tests.rs ------------------------------------------------------------------------------- */
@@ -1610,6 +1696,7 @@ int main(int argc, char **argv)
         {"key_errors", test_keys_errors},
         {"random_bytes_stay_distinct_across_session_threads", test_random_threads},
         {"ecdsa_nonces_stay_distinct_across_session_threads", test_ecdsa_threads},
+        {"pbkdf2_iterations_above_the_cap_are_refused_before_deriving", test_pbkdf2_iteration_cap},
         {"platform_layer", test_platform},
         {"calls_without_a_session_fail_and_nothing_starts", test_without_session},
         {"a_refused_connection_fails_and_the_runtime_stops_again", test_refused},

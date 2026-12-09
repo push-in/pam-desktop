@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Security
+
+- **SSH: Mbed TLS 3.6.8 (LTS) instead of 3.6.2.** The ssh module's crypto library gains the six
+  security releases since October 2024. Nothing remote was in its path: the module does not
+  build TLS or X.509, and does not offer ECDH over NIST curves. What applied to it:
+  - a local attacker on the same machine could recover part of the private key that signs the
+    SSH login, through side channels in ECDSA signatures and ECC operations (CVE-2026-93835,
+    CVE-2026-93842, CVE-2026-54435) and in RSA's modular inversion (CVE-2025-54764), or part of
+    AES keys and data (CVE-2026-115493, CVE-2025-52496);
+  - an encrypted PKCS#8 key could ask for any number of PBKDF2 iterations. Mbed TLS now refuses
+    more than 10,000,000 (`MBEDTLS_PK_DECRYPT_MAX_ITERATIONS`, its default) before deriving
+    anything, so such a key fails at once with `invalid-key: …` (CVE-2026-50582). With 3.6.2, a
+    key with 10,000,001 iterations held the session thread for about 12 s, and one with the
+    largest count (2³¹ − 1) for about 45 minutes. `ssh-keygen` and OpenSSL write 2,048.
+
 ## 2.4.3 - 2026-12-10
 
 ### Security
