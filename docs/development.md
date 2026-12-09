@@ -340,6 +340,8 @@ Runs when a tag `v*` is pushed:
 4. Runs the checks of `ci.yml` beside the builds.
 5. Once the checks and every build passed, publishes `pam-desktop-<version>-<target>.tar.gz` and its `.sha256` on the GitHub release of the tag. These are the files `vendor/bin/pam-desktop` downloads.
 
+The workflow token is read-only. Only the build jobs get OIDC and the attestations permission, to attest their archives, and only the publish job may write the release. No checkout keeps the token. Every action is pinned by commit, and Dependabot (`.github/dependabot.yml`) keeps the pins current.
+
 ### Packing a host by hand
 
 ```bash
