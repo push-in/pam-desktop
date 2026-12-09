@@ -609,6 +609,91 @@ static void test_shell_events_queue_until_php_polls(void) {
     pd_inbox_release(inbox);
 }
 
+/* ---- a worker that ends before it boots ------------------------------------------------------- */
+
+static char *path_in(const char *directory, const char *name) {
+    size_t len = strlen(directory) + strlen(name) + 2;
+    char *path = malloc(len);
+    snprintf(path, len, "%s/%s", directory, name);
+    return path;
+}
+
+static void ignore_wake(void *context) { (void)context; }
+
+/* Runs a production or development runtime on the worker messages of
+ * `inputs` (trace lines after the header), as core/tools/trace_driver.c
+ * does; answers whether the runtime finished. */
+static bool drive_worker_trace(bool development, const char *inputs) {
+    char trace[512];
+    snprintf(trace, sizeof trace, "PDT1\n@platform \"linux\"\n@development %d\n%s", development ? 1 : 0, inputs);
+    char error[256] = "";
+    pd_trace_header header;
+    pd_trace_header_init(&header);
+    CHECK(pd_trace_header_parse(&header, trace, strlen(trace), error, sizeof error));
+    pd_trace_script *script = pd_trace_script_parse(trace, strlen(trace), error, sizeof error);
+    CHECK(script != NULL);
+    if (!script) {
+        pd_trace_header_free(&header);
+        return false;
+    }
+    char *scratch = temporary_path("pd-worker-boot");
+    pam_desktop_runtime_config *config = pd_runtime_config_new();
+    config->directories.data = path_in(scratch, "data");
+    config->directories.cache = path_in(scratch, "cache");
+    config->directories.state = path_in(scratch, "state");
+    config->directories.assets = pd_xstrndup("", 0);
+    CHECK(pd_make_dirs(config->directories.data) && pd_make_dirs(config->directories.cache) &&
+          pd_make_dirs(config->directories.state));
+    char *output = path_in(scratch, "out.pdt");
+    pd_trace_start_driving(fopen(output, "wb"), true, &header, script);
+    pd_worker_command_init(&config->worker, "pam-trace-worker", "index.php");
+    config->platform = "linux";
+    config->development = header.development;
+    pd_trace_header_free(&header);
+    pam_desktop_event_queue *events = pam_desktop_event_queue_new();
+    pd_inbox *inbox = pd_inbox_new(ignore_wake, NULL);
+    pd_scripted_backend scripted;
+    pd_scripted_backend_init(&scripted);
+    pd_tracing_backend tracing;
+    tracing.inner = pd_scripted_backend_make(&scripted);
+    pd_runtime *runtime = pd_runtime_new(pd_tracing_backend_make(&tracing), inbox, events, config, error, sizeof error);
+    pd_inbox_release(inbox);
+    CHECK(runtime != NULL);
+    bool finished = false;
+    if (runtime) {
+        pd_trace_input_kind kind;
+        uint64_t time;
+        bool events_only;
+        while (pd_trace_next_input(&kind, &time, &events_only)) {
+            CHECK(kind == PD_TRACE_INPUT_PUMP);
+            pd_trace_set_clock(time);
+            pd_runtime_drain(runtime);
+        }
+        finished = pd_runtime_is_finished(runtime);
+        pd_runtime_drop(runtime);
+    }
+    pd_trace_finish();
+    pam_desktop_event_queue_free(events);
+    pd_remove_tree(scratch);
+    free(output);
+    free(scratch);
+    return finished;
+}
+
+/* Production ends with an error when PHP never booted (a runtime that
+ * cannot start), and quietly once it did; development keeps the window. */
+static void test_worker_that_never_boots_fails_the_run(void) {
+    CHECK(!pd_runtime_worker_failed());
+    CHECK(drive_worker_trace(false, "< pump 0\n< inbox\n< worker 1 ready\n< pump 1\n< inbox\n< worker 1 exited 0\n"
+                                    "< pump 2\n"));
+    CHECK(!pd_runtime_worker_failed());
+    CHECK(!drive_worker_trace(true, "< pump 0\n< inbox\n< worker 1 exited 70\n< pump 1\n"));
+    CHECK(!pd_runtime_worker_failed());
+    /* Last: the failure is the process's and stays. */
+    CHECK(drive_worker_trace(false, "< pump 0\n< inbox\n< worker 1 exited 70\n< pump 1\n"));
+    CHECK(pd_runtime_worker_failed());
+}
+
 int main(void) {
     test_writer_escapes_like_rust();
     test_reader_round_trips();
@@ -625,6 +710,7 @@ int main(void) {
     test_accelerators_parse_like_rust();
     test_menus_decode_like_rust();
     test_shell_events_queue_until_php_polls();
+    test_worker_that_never_boots_fails_the_run();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

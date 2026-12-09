@@ -145,6 +145,10 @@ int pam_backend_run(const char *application_id, pam_runtime_config *from) {
         pd_worker_prestart(config);
     int status = BACKEND_RUN(application_id, config);
     pd_worker_prestart_discard();
+    /* The window closed because PHP never ran the application: an error,
+     * as when the worker cannot be spawned at all. */
+    if (status == 0 && pd_runtime_worker_failed())
+        status = 1;
     return status;
 }
 

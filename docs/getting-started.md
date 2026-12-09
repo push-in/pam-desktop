@@ -131,7 +131,7 @@ Exit codes of `dev` and `run`:
 | 66 | The entry script does not exist (outside a project, the message says no `pam-desktop.json` was found). |
 | 69 | The worker bootstrap of the `pushinbr/pam-desktop` package was not found. |
 | 73 | The application directories could not be created. |
-| 1 | The PHP worker could not be started, or the host was built for a system other than Linux, macOS and Windows. |
+| 1 | The PHP worker could not be started, or `run` saw it end before it booted the application (a PHP runtime that cannot start, a fatal error while booting; the host says so after what PHP printed), or the host was built for a system other than Linux, macOS and Windows. With `dev` the window stays open and the next change restarts PHP. |
 | 0 | The application ended, or it is a [single instance](distribution.md#links-and-single-instance) that already runs and was handed the link. |
 
 ## A first application
