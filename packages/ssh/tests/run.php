@@ -10,6 +10,7 @@ use Pam\Desktop\Modules\WireBytes;
 use Pam\DesktopSsh\AuthFailed;
 use Pam\DesktopSsh\ExecResult;
 use Pam\DesktopSsh\HostKeyMismatch;
+use Pam\DesktopSsh\HostKeyUnknown;
 use Pam\DesktopSsh\PortForward;
 use Pam\DesktopSsh\SftpEntryKind;
 use Pam\DesktopSsh\SftpListing;
@@ -116,12 +117,20 @@ sshCheck($options->payload() === [
 ], 'Options become the connect payload.');
 sshCheck(!str_contains(print_r($options, true), 's3cret'), 'Dumps hide the password.');
 sshCheck(!array_key_exists('password', SshOptions::key('h', 'u', 'KEY')->payload()), 'Unset secrets are not sent.');
+$unknownHost = SshOptions::key('h', 'u', 'KEY', requireKnownHostKey: true);
+sshCheck($unknownHost->payload()['requireKnownHostKey'] === true, 'requireKnownHostKey is sent as a boolean.');
+sshCheck(!array_key_exists('requireKnownHostKey', SshOptions::key('h', 'u', 'KEY')->payload()), 'requireKnownHostKey is off by default.');
+sshCheck(SshOptions::password('h', 'u', 'x', requireKnownHostKey: true)->payload()['requireKnownHostKey'] === true, 'Both shortcuts take requireKnownHostKey.');
+sshCheck(str_contains(print_r($unknownHost, true), '[requireKnownHostKey] => 1'), 'Dumps show requireKnownHostKey.');
 
 // Failures become typed exceptions.
 $error = null;
 Ssh::connect($options, static fn () => throw new LogicException('connected'), static function (SshException $e) use (&$error): void { $error = $e; });
 $transport->fail('connect', 'host-key-mismatch:NEWprint');
 sshCheck($error instanceof HostKeyMismatch && $error->fingerprint === 'NEWprint', 'Host key mismatch carries the new fingerprint.');
+Ssh::connect($unknownHost, static fn () => throw new LogicException('connected'), static function (SshException $e) use (&$error): void { $error = $e; });
+$transport->fail('connect', 'host-key-unknown:SEENprint');
+sshCheck($error instanceof HostKeyUnknown && $error->fingerprint === 'SEENprint' && $error->getMessage() === 'host-key-unknown:SEENprint', 'An unconfirmed host key carries its fingerprint.');
 Ssh::connect($options, static fn () => throw new LogicException('connected'), static function (SshException $e) use (&$error): void { $error = $e; });
 $transport->fail('connect', 'auth-failed');
 sshCheck($error instanceof AuthFailed, 'Authentication failure is typed.');
@@ -129,6 +138,22 @@ Ssh::connect($options, static fn () => throw new LogicException('connected'), st
 $transport->fail('connect', 'connect-failed: refused');
 sshCheck($error::class === SshException::class && $error->getMessage() === 'connect-failed: refused', 'Other failures keep the code.');
 sshCheck($transport->calls === [], 'A failed connect leaves no call behind.');
+
+// A host that ignores requireKnownHostKey (older than the option) and logs in:
+// the session is ended, never handed over, and the failure says why.
+$error = null;
+Ssh::connect($unknownHost, static fn () => throw new LogicException('connected without a confirmed key'), static function (SshException $e) use (&$error): void { $error = $e; });
+$transport->succeed('connect', ['id' => 'S0', 'fingerprint' => 'FP', 'algorithm' => 'ssh-ed25519']);
+sshCheck($error !== null && $error::class === SshException::class && str_contains($error->getMessage(), 'does not support requireKnownHostKey'), 'An old host that logs in anyway is refused.');
+sshCheck($transport->succeed('disconnect') === ['id' => 'S0'] && $transport->calls === [], 'Its session is released, and no event is read from it.');
+$pinned = null;
+Ssh::connect(SshOptions::key('h', 'u', 'KEY', expectedFingerprint: 'FP', requireKnownHostKey: true), static function (SshSession $s) use (&$pinned): void { $pinned = $s; }, static fn (SshException $e) => throw $e);
+$transport->succeed('connect', ['id' => 'S9', 'fingerprint' => 'FP', 'algorithm' => 'ssh-ed25519']);
+sshCheck($pinned instanceof SshSession && $pinned->isOpen(), 'With the confirmed key, requireKnownHostKey connects.');
+$pinned->disconnect();
+sshCheck($transport->succeed('disconnect') === ['id' => 'S9'], 'Pinned session released.');
+$transport->take('next');
+sshCheck($transport->calls === [], 'Nothing left from the pinned session.');
 
 // Connect and pump events.
 $connected = null;

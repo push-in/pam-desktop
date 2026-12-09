@@ -6,6 +6,11 @@ declare(strict_types=1);
 // PAM_SSH_PASSWORD (or PAM_SSH_KEY, a private key file), opens a shell and
 // shows it in a native <Terminal>. Output and keystrokes do not pass through
 // PHP; PHP only hears the title, the size and the end of the shell.
+//
+// It logs in only to the server whose host key is PAM_SSH_FINGERPRINT (what
+// `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints on the server).
+// Without it, or with another key, nothing is sent and the window shows the
+// fingerprint the server presented.
 
 use Pam\Desktop\App;
 use Pam\Desktop\Attributes\State;
@@ -14,6 +19,8 @@ use Pam\Desktop\Style;
 use Pam\Desktop\UI\Column;
 use Pam\Desktop\UI\Terminal;
 use Pam\Desktop\UI\Text;
+use Pam\DesktopSsh\HostKeyMismatch;
+use Pam\DesktopSsh\HostKeyUnknown;
 use Pam\DesktopSsh\Shell;
 use Pam\DesktopSsh\Ssh;
 use Pam\DesktopSsh\SshException;
@@ -43,6 +50,8 @@ final class TerminalExample extends Component
             (int) (getenv('PAM_SSH_PORT') ?: 22),
             password: getenv('PAM_SSH_PASSWORD') ?: null,
             privateKey: $key !== '' ? (string) file_get_contents($key) : null,
+            expectedFingerprint: getenv('PAM_SSH_FINGERPRINT') ?: null,
+            requireKnownHostKey: true,
         );
         $this->session = Ssh::connect(
             $options,
@@ -53,7 +62,13 @@ final class TerminalExample extends Component
                 }, cols: 100, rows: 30);
             },
             function (SshException $error): void {
-                $this->status = 'Failed: '.$error->getMessage();
+                $this->status = match (true) {
+                    $error instanceof HostKeyUnknown => 'Not connected, nothing sent: set PAM_SSH_FINGERPRINT once you have checked that the server\'s key is SHA256:'
+                        .$error->fingerprint.' (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on the server)',
+                    $error instanceof HostKeyMismatch => 'Not connected, nothing sent: the server presented SHA256:'
+                        .$error->fingerprint.', not PAM_SSH_FINGERPRINT. Check it on the server before trusting it.',
+                    default => 'Failed: '.$error->getMessage(),
+                };
             },
             owner: $this,
         );
