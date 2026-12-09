@@ -102,6 +102,53 @@ jobs:
           scripts/package-host.sh build/pam-desktop "${RUNNER_TEMP}/two" "${version}" x86_64-unknown-linux-gnu
           cmp "${RUNNER_TEMP}"/one/*.tar.gz "${RUNNER_TEMP}"/two/*.tar.gz
 
+  bundle:
+    # A desktop application is built with the developer's PAM as its PHP and
+    # must open where neither PAM nor PHP is installed. v2.2.28 is the last
+    # runtime with one bin/pam; since 2.2.29 bin/pam is a launcher for
+    # libexec/pam-engine, and "latest" is what a developer installs today.
+    name: Bundle built with PAM ${{ matrix.pam }} opens on a clean machine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        pam: ["v2.2.28", "latest"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the C toolchain, GTK 4, GStreamer and a virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config python3 zlib1g-dev \
+            libgtk-4-dev libpng-dev libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libwebkitgtk-6.0-4 gstreamer1.0-plugins-good xvfb xdotool dbus
+      - name: Build the host
+        run: make
+      - name: Install the PAM runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAM_RELEASE: ${{ matrix.pam }}
+        run: |
+          set -euo pipefail
+          # The installer resolves "latest" through the anonymous GitHub API,
+          # which rate-limits hosted runners: resolve the tag with the job token.
+          tag=$PAM_RELEASE
+          if [ "$tag" = latest ]; then tag=$(gh release view --repo push-in/pam --json tagName --jq .tagName); fi
+          mkdir -p "$RUNNER_TEMP/pam-release"
+          gh release download "$tag" --repo push-in/pam \
+            --pattern install.sh --pattern install.sh.sha256 --dir "$RUNNER_TEMP/pam-release"
+          (cd "$RUNNER_TEMP/pam-release" && sha256sum --check install.sh.sha256)
+          PAM_VERSION="$tag" PAM_INSTALL_DIR="$RUNNER_TEMP/pam" PAM_BIN_DIR="$RUNNER_TEMP/bin" \
+            sh "$RUNNER_TEMP/pam-release/install.sh"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: A new application's bundle opens without PAM or PHP
+        env:
+          PAM_DESKTOP_HOST: ${{ github.workspace }}/build/pam-desktop
+        run: xvfb-run -a scripts/test-bundle-pam-runtime.sh "$RUNNER_TEMP/bundle"
+
   linux-baseline:
     name: Linux (GTK 4.6, glibc 2.35)
     runs-on: ubuntu-22.04
