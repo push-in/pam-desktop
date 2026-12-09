@@ -11,7 +11,9 @@ on:
     # Every source, script and example change runs it; documentation,
     # licences, README assets and the other workflows cannot change what these
     # macOS and arm64 jobs build or measure, and macOS runners are shared by
-    # every CI of the organisation.
+    # every CI of the organisation. Everything under examples/ is data of the
+    # applications these jobs run, Markdown included: the vscode clone's
+    # end-to-end script and the bench open its README.md.
     paths:
       - '**'
       - '!docs/**'
@@ -20,6 +22,7 @@ on:
       - '!.github/**'
       - .github/workflows/platforms.yml
       - '!**/*.md'
+      - 'examples/**'
   workflow_dispatch:
     inputs:
       rounds:
