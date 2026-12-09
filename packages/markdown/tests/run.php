@@ -16,7 +16,7 @@ $texts = static fn (array $runs): string => implode('', array_column($runs, 'tex
 $blocks = Markdown::parse(<<<'MD'
 # Release *2.2*
 
-Ship it **now**, see [the log](https://ci.example.com/42) or https://pam.dev.
+Ship it **now**, see [the log](https://ci.example.com/42) or https://example.com.
 Second line  
 after a hard break, `code_here` and snake_case_name.
 
@@ -47,11 +47,11 @@ $kinds === ['heading', 'paragraph', 'quote', 'list', 'list', 'table', 'code', 'h
 $blocks[0][1] === 1 && $texts($blocks[0][2]) === 'Release 2.2' && $blocks[0][2][1]['italic'] || $fail('Heading with emphasis.');
 
 $paragraph = $blocks[1][1];
-$texts($paragraph) === "Ship it now, see the log or https://pam.dev. Second line\nafter a hard break, code_here and snake_case_name." || $fail('Paragraph text: '.json_encode($texts($paragraph)));
+$texts($paragraph) === "Ship it now, see the log or https://example.com. Second line\nafter a hard break, code_here and snake_case_name." || $fail('Paragraph text: '.json_encode($texts($paragraph)));
 $bold = array_values(array_filter($paragraph, static fn ($run) => $run['bold']));
 $bold[0]['text'] === 'now' || $fail('Strong emphasis.');
 $links = array_values(array_filter($paragraph, static fn ($run) => $run['link'] !== null));
-array_column($links, 'link') === ['https://ci.example.com/42', 'https://pam.dev'] || $fail('Links and bare URLs (without trailing period): '.json_encode(array_column($links, 'link')));
+array_column($links, 'link') === ['https://ci.example.com/42', 'https://example.com'] || $fail('Links and bare URLs (without trailing period): '.json_encode(array_column($links, 'link')));
 $code = array_values(array_filter($paragraph, static fn ($run) => $run['code']));
 $code[0]['text'] === 'code_here' || $fail('Inline code keeps underscores.');
 
@@ -76,14 +76,14 @@ $texts(Markdown::parse('2 * 3 = 6 and \\*not em\\* and **open')[0][1]) === '2 * 
 
 // Rendering: native elements, pressable links.
 $opened = [];
-$element = Markdown::render("Hello [docs](https://pam.dev) **you**\n\n- item", MarkdownTheme::dark(), static function (string $url) use (&$opened): void {
+$element = Markdown::render("Hello [docs](https://example.com) **you**\n\n- item", MarkdownTheme::dark(), static function (string $url) use (&$opened): void {
     $opened[] = $url;
 });
 $paragraphText = $element->children()[0];
 $paragraphText->properties()[PropKey::Text->value] === 'Hello docs you' || $fail('A paragraph is one rich text.');
 $paragraphText->properties()[PropKey::TextColor->value] === MarkdownTheme::dark()->text || $fail('The theme colours the text.');
 $paragraphText->events()[EventKind::SpanPress->value]('0');
-$opened === ['https://pam.dev'] || $fail('A pressed link reaches onLink: '.json_encode($opened));
+$opened === ['https://example.com'] || $fail('A pressed link reaches onLink: '.json_encode($opened));
 
 Markdown::register();
 $template = Pam\Desktop\Internal\TemplateCompiler::compile('<Markdown source="# Hi" theme="dark" />', 'md.pam');

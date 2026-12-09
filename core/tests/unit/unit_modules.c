@@ -746,7 +746,7 @@ static void atomic_writes_replace_the_file(void) {
 /* ---- system.rs ------------------------------------------------------------------- */
 
 static void only_safe_schemes_open(void) {
-    CHECK(pd_can_open_url(pd_str_c("https://pam.dev/docs")));
+    CHECK(pd_can_open_url(pd_str_c("https://example.com/docs")));
     CHECK(pd_can_open_url(pd_str_c("mailto:hi@example.com")));
     CHECK(!pd_can_open_url(pd_str_c("file:///etc/passwd")));
     CHECK(!pd_can_open_url(pd_str_c("javascript:alert(1)")));

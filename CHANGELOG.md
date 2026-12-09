@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- **Nothing names `pam.dev` any more**, a domain the project does not own
+  and anyone could register. The `$id` of `pam-desktop.schema.json` and
+  `pam-desktop.plugin.schema.json`, shipped in the package, moves to
+  `https://pamphp.com/schemas/`, and the tests use `example.com`.
+  `make test` starts with `scripts/check-domains.sh`, which fails when a
+  tracked file outside the changelogs names the domain again. The one file
+  it leaves out, `core/tests/modules/gen_cases.py`, feeds parity fixtures
+  recorded from the former Rust host, and its strings are never resolved.
+
 ## 2.4.1 - 2026-12-09
 
 ### Fixed

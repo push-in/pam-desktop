@@ -82,6 +82,7 @@ windows:
 	cp $(ABS_BUILD)/windows/pam-desktop.exe $(BUILD)/pam-desktop.exe
 
 test:
+	scripts/check-domains.sh
 	$(SUBMAKE) -C core BUILD=$(ABS_BUILD)/test/core test
 	$(SUBMAKE) -C host BUILD=$(ABS_BUILD)/test/host test
 	$(SUBMAKE) -C host BUILD=$(ABS_BUILD)/test/host core-test

@@ -1,6 +1,6 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$id": "https://pam.dev/schemas/pam-desktop.v2.schema.json",
+    "$id": "https://pamphp.com/schemas/pam-desktop.v2.schema.json",
     "title": "PAM Desktop application manifest",
     "description": "pam-desktop.json: identity, first window, links and distribution of a PAM Desktop application. Every field is optional when running; pam-desktop build validates them.",
     "type": "object",
