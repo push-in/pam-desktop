@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- **A paste into `<Terminal>` stays a paste.** When the shell asks for
+  bracketed paste, it keeps pasted text on the command line until the user
+  presses Enter. The element removed the paste's end marker from the text
+  in one pass, which a crafted clipboard text survives: the shell then took
+  the rest as typed, and a line break in it ran a command without Enter.
+  A bracketed paste now drops every ESC and ETX (^C) character from the
+  text, as Alacritty does, so only the element writes the end marker.
+  Without bracketed paste nothing changes. Affects 2.3.0 to 2.4.1.
+
 ## 2.4.1 - 2026-12-09
 
 ### Fixed

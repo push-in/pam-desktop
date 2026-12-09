@@ -58,8 +58,24 @@ static void pastes_are_bracketed_and_bounded(void) {
     uint8_t *bytes = pd_vt_paste_bytes("a\nb\r\nc", 6, false, &n);
     CHECK(n == 5 && memcmp(bytes, "a\rb\rc", 5) == 0);
     free(bytes);
+    /* A bracketed paste carries no ESC and no ETX (alacritty's `paste`), so
+     * the only end marker is the closing one. */
     bytes = pd_vt_paste_bytes("x\x1b[201~y", 8, true, &n);
-    CHECK(n == 14 && memcmp(bytes, "\x1b[200~xy\x1b[201~", 14) == 0);
+    CHECK(n == 19 && memcmp(bytes, "\x1b[200~x[201~y\x1b[201~", 19) == 0);
+    free(bytes);
+    /* Removing the marker once rebuilt it here: "\x1b[20" + marker + "1~".
+     * The shell then ran the rest as typed, with the Enter from "\n". */
+    static const char nested[] = "echo a\x1b[20\x1b[201~1~\nid\n";
+    bytes = pd_vt_paste_bytes(nested, sizeof nested - 1, true, &n);
+    CHECK(n == 32 && memcmp(bytes, "\x1b[200~echo a[20[201~1~\rid\r\x1b[201~", 32) == 0);
+    CHECK(memchr(bytes + 6, 0x1b, n - 12) == NULL);
+    free(bytes);
+    bytes = pd_vt_paste_bytes("a\x03" "b", 3, true, &n);
+    CHECK(n == 14 && memcmp(bytes, "\x1b[200~ab\x1b[201~", 14) == 0);
+    free(bytes);
+    /* Not bracketed, the shell cannot tell a paste from typing: the bytes stay. */
+    bytes = pd_vt_paste_bytes("a\x1b[201~\x03", 8, false, &n);
+    CHECK(n == 8 && memcmp(bytes, "a\x1b[201~\x03", 8) == 0);
     free(bytes);
     size_t long_len = PD_VT_MAX_PASTE + 10;
     char *text = malloc(long_len);

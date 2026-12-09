@@ -664,14 +664,15 @@ uint8_t *pd_vt_paste_bytes(const char *text, size_t len, bool bracketed, size_t 
         }
     }
     if (bracketed) {
-        /* .replace("\x1b[201~", "") */
+        /* No ESC and no ETX inside the paste (alacritty's `paste`): the text
+         * cannot write the end marker, so the shell keeps all of it in the
+         * paste. Removing only "\x1b[201~" rebuilt the marker from
+         * "\x1b[20\x1b[201~1~", and what followed ran as typed, Enter
+         * included. ETX: some shells end the paste on ^C. */
         size_t w = body;
-        for (size_t i = body; i < n;) {
-            if (i + 6 <= n && memcmp(out + i, "\x1b[201~", 6) == 0) {
-                i += 6;
-                continue;
-            }
-            out[w++] = out[i++];
+        for (size_t i = body; i < n; i++) {
+            if (out[i] != 0x1b && out[i] != 0x03)
+                out[w++] = out[i];
         }
         n = w;
         memcpy(out + n, "\x1b[201~", 6);
