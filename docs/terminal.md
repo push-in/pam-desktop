@@ -103,6 +103,11 @@ The first two are reachable in pam-desktop: `grid_size` allows a
 one-column terminal when the element is narrower than two cells. Repros:
 `tests/terminal/deviations/alacritty_panics.case`.
 
+`paste_bytes` differs from the Rust core on purpose: a bracketed paste drops
+every ESC and ETX from the text, as alacritty's own `paste` does, where the
+Rust core removed `ESC [201~` in one pass and `ESC [20` + `ESC [201~` + `1~`
+rebuilt it (the nested `paste` line of `tests/terminal/cases/crate_tests.case`).
+
 ## Controller
 
 `pd_terminals.h` is the controller the runtime drives (`terminal_controller.c`,

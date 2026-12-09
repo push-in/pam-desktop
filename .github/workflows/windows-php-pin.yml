@@ -1,0 +1,28 @@
+name: Windows PHP pin
+
+# The host installs only the PHP builds it pins (host/src/windows_php.c), and
+# PHP releases carry security fixes: fail when windows.php.net lists a newer
+# PHP 8.5 build than the pinned one, or another SHA-256 for it.
+on:
+  schedule:
+    - cron: "23 7 * * 1"
+  pull_request:
+    paths:
+      - host/src/windows_php.c
+      - scripts/check-windows-php-pin.py
+      - .github/workflows/windows-php-pin.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pin:
+    name: The pinned PHP is the newest of windows.php.net
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/check-windows-php-pin.py

@@ -32,9 +32,14 @@ const char *const pam_php_default_extensions[PAM_PHP_DEFAULT_EXTENSION_COUNT] = 
     "curl", "exif", "fileinfo", "gd", "intl", "mbstring", "openssl", "pdo_sqlite", "sodium", "sqlite3", "zip",
 };
 
+/* The pins only decide what may be downloaded. A runtime installed from an
+ * older pin stays usable (it is found by its folder and its verified
+ * marker), and pam_php_update() offers the newest pin in its place. PHP
+ * 8.5.12-1 left the list with 8.5.13, the release of 2026-11-19 that
+ * carries PHP's security fixes. */
 const pam_php_pinned pam_php_pinned_archives[] = {
-    {"8.5.12-1", "php-8.5.12-1-nts-Win32-vs17-x64.zip",
-     "2a36a2edcb7a5b9252f638fd5e4cf84d7f6e066092654220dc0b63e5cf4e9723"},
+    {"8.5.13", "php-8.5.13-nts-Win32-vs17-x64.zip",
+     "4ae6c72bc0ca4f6b8f3e9b107874bae0135699f3aabe6c26a1f6103d040eea97"},
 };
 const size_t pam_php_pinned_count = sizeof pam_php_pinned_archives / sizeof *pam_php_pinned_archives;
 
@@ -275,14 +280,44 @@ static size_t version_order(const char *name, uint32_t **order) {
     return parts;
 }
 
+/* Vec<u32>'s Ord */
+static int version_compare(const uint32_t *left, size_t left_parts, const uint32_t *right, size_t right_parts) {
+    size_t common = left_parts < right_parts ? left_parts : right_parts;
+    for (size_t index = 0; index < common; index++) {
+        if (left[index] != right[index]) return left[index] < right[index] ? -1 : 1;
+    }
+    if (left_parts != right_parts) return left_parts < right_parts ? -1 : 1;
+    return 0;
+}
+
 /* (Vec<u32>, PathBuf)'s Ord */
 static int candidate_order(const runtime_candidate *a, const runtime_candidate *b) {
-    size_t common = a->parts < b->parts ? a->parts : b->parts;
-    for (size_t index = 0; index < common; index++) {
-        if (a->order[index] != b->order[index]) return a->order[index] < b->order[index] ? -1 : 1;
+    int order = version_compare(a->order, a->parts, b->order, b->parts);
+    return order ? order : strcmp(a->php, b->php);
+}
+
+bool pam_php_version_older(const char *version, const char *than) {
+    uint32_t *left = NULL, *right = NULL;
+    size_t left_parts = version_order(version, &left), right_parts = version_order(than, &right);
+    bool older = version_compare(left, left_parts, right, right_parts) < 0;
+    free(left);
+    free(right);
+    return older;
+}
+
+char *pam_php_outdated(const char *php) {
+    if (pam_php_pinned_count == 0) return NULL;
+    char *directory = pam_path_parent(php);
+    size_t length = 0;
+    const char *name = directory ? pam_path_file_name(directory, &length) : NULL;
+    char *version = name ? pam_strndup(name, length) : NULL;
+    free(directory);
+    if (!version || !pam_php_valid_version(version, PAM_PHP_BRANCH) ||
+        !pam_php_version_older(version, pam_php_pinned_archives[0].version)) {
+        free(version);
+        return NULL;
     }
-    if (a->parts != b->parts) return a->parts < b->parts ? -1 : 1;
-    return strcmp(a->php, b->php);
+    return version;
 }
 
 char *pam_php_installed_in(const char *root) {
@@ -395,8 +430,9 @@ char **pam_php_extension_arguments(const char *php, const char *const *listed, s
     return arguments;
 }
 
-char *pam_php_runtime_ini(const char *directory) {
+char *pam_php_runtime_ini(const char *directory, const char *staged) {
     char *ext = pam_path_join(directory, "ext");
+    char *staged_ext = pam_path_join(staged, "ext");
     pam_buf ini = {0};
     pam_buf_printf(&ini,
                    "; Written by PAM Desktop. Applications in a bundle use the bundle's php.ini.\n"
@@ -408,11 +444,12 @@ char *pam_php_runtime_ini(const char *directory) {
                    ext);
     for (int index = 0; index < PAM_PHP_DEFAULT_EXTENSION_COUNT; index++) {
         char *file = pam_format("php_%s.dll", pam_php_default_extensions[index]);
-        char *path = pam_path_join(ext, file);
+        char *path = pam_path_join(staged_ext, file);
         if (pam_is_file(path)) pam_buf_printf(&ini, "extension=%s\n", pam_php_default_extensions[index]);
         free(path);
         free(file);
     }
+    free(staged_ext);
     free(ext);
     return pam_buf_take_string(&ini);
 }

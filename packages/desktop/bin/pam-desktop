@@ -25,7 +25,7 @@ declare(strict_types=1);
  * PAM_DESKTOP_HOST_CACHE_DIR names another absolute directory for the cache.
  */
 
-const HOST_VERSION = '2.4.1';
+const HOST_VERSION = '2.4.2';
 const REPOSITORY = 'push-in/pam-desktop';
 const MAX_ARCHIVE_BYTES = 536_870_912;
 const MAX_EXTRACTED_BYTES = 1_073_741_824;
@@ -311,6 +311,9 @@ spl_autoload_register(static function (string $class): void {
         }
     }
 });
+// Before the tooling starts a PHP (build) or the host starts one (dev, run):
+// a PHP outside the PAM installation must not read PAM's php.ini.
+\Pam\Desktop\Tooling\Support\ForeignPhp::isolate();
 if (\Pam\Desktop\Tooling\Cli::handles($arguments)) {
     exit(\Pam\Desktop\Tooling\Cli::run($arguments, HOST_VERSION, hostBinary(...)));
 }

@@ -1,5 +1,83 @@
 # Changelog
 
+## 2.4.2 - 2026-12-09
+
+### Security
+
+- **Windows: PHP 8.5.13.** PAM Desktop installed PHP 8.5.12-1 on Windows,
+  older than PHP's security release of 2026-11-19. It now pins the official
+  `php-8.5.13-nts-Win32-vs17-x64.zip`, with SHA-256
+  `4ae6c72bc0ca4f6b8f3e9b107874bae0135699f3aabe6c26a1f6103d040eea97` (the
+  digest windows.php.net publishes, also computed from the downloaded
+  archive). For the CLI runtime with its default extensions, 8.5.13 fixes
+  use-after-frees in the engine and the time zone cache that can lead to
+  remote code execution (CVE-2026-129474, CVE-2026-129496), a use-after-free
+  of the last fatal error's backtrace after shutdown (CVE-2026-129182), a
+  double free in DOM serialization (CVE-2026-129501), a PHAR OpenSSL
+  signature bypass (CVE-2026-128090), three session bugs (CVE-2026-126714,
+  CVE-2026-115560, CVE-2026-129481), HTTPS and FTPS URLs in mixed case sent
+  in plaintext (CVE-2026-128064), a denial of service through folded HTTP
+  response headers (CVE-2026-127960) and two URI parsing bugs
+  (CVE-2026-48841, CVE-2026-129438). Its SOAP fixes (CVE-2026-15353,
+  CVE-2026-129506) apply to applications that turn on `soap`; its CGI and
+  FPM fixes do not apply.
+- **Windows: a PHP installed before is updated.** `run` and `dev` used the
+  newest PHP PAM Desktop had installed, whatever its version, so a machine
+  that installed 8.5.12-1 kept running it after updating PAM Desktop, and
+  `pam desktop build` kept bundling it. When that PHP is older than the
+  newest pinned build, the host now asks first (`--yes` or
+  `PAM_DESKTOP_AUTO_INSTALL=1` answer for you), downloads nothing before
+  that, installs the pinned build with the same checks and uses it.
+  Declined, without a terminal or offline, it keeps the old one and says so.
+- **A paste into `<Terminal>` stays a paste.** When the shell asks for
+  bracketed paste, it keeps pasted text on the command line until the user
+  presses Enter. The element removed the paste's end marker from the text
+  in one pass, which a crafted clipboard text survives: the shell then took
+  the rest as typed, and a line break in it ran a command without Enter.
+  A bracketed paste now drops every ESC and ETX (^C) character from the
+  text, as Alacritty does, so only the element writes the end marker.
+  Without bracketed paste nothing changes. Affects 2.3.0 to 2.4.1.
+
+### Fixed
+
+- **Windows: the PHP PAM Desktop installs turns on its default
+  extensions.** The `php.ini` written next to it turns on `curl`, `exif`,
+  `fileinfo`, `gd`, `intl`, `mbstring`, `openssl`, `pdo_sqlite`, `sodium`,
+  `sqlite3` and `zip` when the archive has their DLLs, but the installer
+  looked for the DLLs in the folder the runtime was about to move into,
+  before the move. Since 2.0.0 a fresh install therefore turned none of them
+  on, and `run`, `dev` and `build` ran without them, also when the
+  application listed them in `extensions`. It now looks where the archive
+  was extracted. Runtimes installed before (8.5.12-1 and older) are older
+  than the pin, so the update replaces them with a `php.ini` that turns the
+  extensions on.
+- **`pam desktop build` with PAM on a machine that also has the
+  distribution's PHP.** A PAM runtime reports the `extension_dir` its PHP was
+  compiled with (`/usr/lib/php/<api>` in the Debian layout), which is where
+  Ubuntu's and Debian's `php8.5-*` packages put their builds. The build took
+  shared extensions from there before PAM's own `lib/php/extensions`: with
+  `php8.5-intl` installed it stopped on a library of the system
+  (`GLIBCXX_3.4.32 not found ... intl.so`), and otherwise it could ship the
+  distribution's `.so` files next to PAM's PHP. For a PAM runtime the build
+  now ships only the extensions of the installation (none for PAM 2.2.29,
+  where every extension is built in), also when `PAM_DESKTOP_PHP` names
+  PAM's own `bin/php` or a link to it; any other PHP still ships the ones of
+  its `extension_dir`.
+- **`PAM_DESKTOP_PHP` naming a PHP outside the PAM installation.** `pam`
+  runs `pam-desktop` through `pam-run`, which exports `PHPRC` and
+  `PHP_INI_SCAN_DIR` for PAM's PHP. That PHP inherited them, read PAM's
+  configuration instead of its own and came up with only its built-in
+  extensions, so the build shipped an application without `tokenizer` that
+  failed at boot, and `dev` and `run` failed the same way. The launcher now
+  drops those two variables when `PAM_DESKTOP_PHP` is outside the
+  installation they point into; a `PHPRC` set for that PHP stays.
+
+### Added
+
+- `scripts/check-windows-php-pin.py` fails when windows.php.net lists a PHP
+  8.5 build newer than the pinned one, or another SHA-256 for the pinned
+  archive, and prints the entry to pin.
+
 ## 2.4.1 - 2026-12-09
 
 ### Fixed

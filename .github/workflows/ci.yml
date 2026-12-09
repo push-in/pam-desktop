@@ -241,3 +241,8 @@ jobs:
           host=build/pam-desktop
           [ -x "$host" ] || host=build/pam-desktop.exe
           PAM_DESKTOP_HOST=$host scripts/e2e.sh
+      # On a machine without PHP the host installs the pinned official PHP,
+      # and it replaces one it installed before that is older (8.5.12-1).
+      - name: PHP installed by the host (Windows)
+        if: runner.os == 'Windows'
+        run: PAM_DESKTOP_HOST=build/pam-desktop.exe scripts/e2e-windows-php.sh
