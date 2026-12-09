@@ -318,7 +318,15 @@ jobs:
             echo bench=true >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          changed=$(git diff --name-only "$BASE"...HEAD)
+          if git rev-parse -q --verify 'HEAD^2' >/dev/null; then
+            # HEAD is the merge of the pull request into the current base
+            # (refs/pull/N/merge): diff against that base, its first parent.
+            # pull_request.base.sha can be an older base, and the diff would
+            # then also list what the base gained since (a merged release).
+            changed=$(git diff --name-only 'HEAD^1' HEAD)
+          else
+            changed=$(git diff --name-only "$BASE"...HEAD)
+          fi
           measured=$(printf '%s\n' "$changed" | grep -v -E '^(docs/|\.github/|scripts/|packages/desktop/src/Tooling/|packages/desktop/bin/|packages/[^/]+/tests/|LICENSE|NOTICE$|[^/]+\.md$)' || true)
           bench_scripts=$(printf '%s\n' "$changed" | grep -E '^scripts/bench/' || true)
           printf 'Changed files that the bench measures:\n%s\n%s\n' "$measured" "$bench_scripts"
