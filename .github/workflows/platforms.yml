@@ -73,13 +73,13 @@ jobs:
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) scripts/package-host.sh build/pam-desktop dist "${version}" "${{ matrix.target }}"
           tar -tzvf dist/*.tar.gz
           cd dist && { sha256sum -c ./*.sha256 2>/dev/null || shasum -a 256 -c ./*.sha256; }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: host-${{ matrix.target }}
           path: dist/pam-desktop-*
           if-no-files-found: error
       # The same host before stripping, for the bench's profile (Linux).
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: runner.os == 'Linux'
         with:
           name: host-symbols-${{ matrix.target }}
@@ -116,7 +116,7 @@ jobs:
           scripts/bench/record-corpus.sh build/pam-desktop corpus
       - name: The driver writes every live trace again, byte for byte
         run: DRIVER=build/corpus/trace_driver scripts/bench/drive-corpus.sh corpus corpus/driven corpus
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: corpus
           path: corpus
@@ -145,7 +145,7 @@ jobs:
         with:
           ref: ${{ env.RUST_SOURCES }}
           path: rust-reference
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: corpus
           path: corpus
@@ -186,7 +186,7 @@ jobs:
             "$RUNNER_TEMP/traces" "$RUNNER_TEMP/proof" | tee "$RUNNER_TEMP/proof.txt"
           total=$(ls "$RUNNER_TEMP"/traces/*.pdt | wc -l | tr -d ' ')
           grep -q "^PNG $total/$total, events [0-9]*/$total, events masked $total/$total$" "$RUNNER_TEMP/proof.txt"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: corpus-${{ matrix.runner }}
@@ -244,7 +244,7 @@ jobs:
           fi
       - name: The same under ASan and UBSan
         run: make asan
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: asan-fixture-outputs-${{ matrix.runner }}
@@ -309,7 +309,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential libx11-dev libgtk-4-1 libwebkitgtk-6.0-4 libgstreamer1.0-0 \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good xvfb dbus openssh-server
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: host-${{ matrix.target }}
           path: c
@@ -416,7 +416,7 @@ jobs:
               done
             done
           done
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: runner.os == 'Linux'
         with:
           name: host-symbols-${{ matrix.target }}
@@ -615,7 +615,7 @@ jobs:
           done
           rm -f "$out/script.json"
           cp -R "$out" "$RUNNER_TEMP/dtrace/objc" 2>/dev/null || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: runner.os == 'macOS' && always()
         with:
           name: dtrace-${{ matrix.target }}
@@ -688,7 +688,7 @@ jobs:
       - name: Stop the SSH server
         if: always()
         run: scripts/bench/sshd.sh stop "$RUNNER_TEMP/sshd" || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: bench-${{ matrix.target }}
