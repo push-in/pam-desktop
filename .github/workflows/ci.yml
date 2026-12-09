@@ -102,6 +102,56 @@ jobs:
           scripts/package-host.sh build/pam-desktop "${RUNNER_TEMP}/two" "${version}" x86_64-unknown-linux-gnu
           cmp "${RUNNER_TEMP}"/one/*.tar.gz "${RUNNER_TEMP}"/two/*.tar.gz
 
+  bundle:
+    # A desktop application is built with the developer's PAM as its PHP and
+    # must open where neither PAM nor PHP is installed. v2.2.28 is the last
+    # runtime with one bin/pam; since 2.2.29 bin/pam is a launcher for the
+    # engine and pam exec reads share/pam/runtime, and "latest" is what a
+    # developer installs today. scripts/e2e-pam-bundle.sh opens the directory
+    # bundle, the portable archive and the .deb with an empty HOME and no PAM.
+    name: Bundle built with PAM ${{ matrix.pam }} opens on a clean machine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        pam: ["v2.2.28", "latest"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the C toolchain, GTK 4, GStreamer and a virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config python3 zlib1g-dev \
+            libgtk-4-dev libpng-dev libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libwebkitgtk-6.0-4 gstreamer1.0-plugins-good xvfb xdotool dbus
+      - name: Build the host
+        run: make
+      - name: Unpack the PAM release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAM_RELEASE: ${{ matrix.pam }}
+        run: |
+          set -euo pipefail
+          # Resolved with the job token: the anonymous API rate-limits hosted runners.
+          tag=$PAM_RELEASE
+          if [ "$tag" = latest ]; then tag=$(gh release view --repo push-in/pam --json tagName --jq .tagName); fi
+          archive="pam-${tag}-linux-x86_64.tar.gz"
+          mkdir -p "$RUNNER_TEMP/pam-release" "$RUNNER_TEMP/pam-root"
+          gh release download "$tag" --repo push-in/pam \
+            --pattern "$archive" --pattern "$archive.sha256" --dir "$RUNNER_TEMP/pam-release"
+          (cd "$RUNNER_TEMP/pam-release" && sha256sum --check "$archive.sha256")
+          tar -xzf "$RUNNER_TEMP/pam-release/$archive" -C "$RUNNER_TEMP/pam-root"
+          root=$(find "$RUNNER_TEMP/pam-root" -mindepth 2 -maxdepth 2 -path '*/bin' -printf '%h\n' | head -n 1)
+          test -x "$root/bin/pam-run"
+          echo "PAM_ROOT=$root" >> "$GITHUB_ENV"
+      - name: The directory bundle, the portable archive and the .deb open without PAM or PHP
+        env:
+          PAM_DESKTOP_HOST: ${{ github.workspace }}/build/pam-desktop
+        run: scripts/e2e-pam-bundle.sh --isolate "$PAM_ROOT"
+
   linux-baseline:
     name: Linux (GTK 4.6, glibc 2.35)
     runs-on: ubuntu-22.04
