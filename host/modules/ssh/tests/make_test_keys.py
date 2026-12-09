@@ -185,6 +185,11 @@ def main():
         "-in", j("ecdsa256_pkcs8"), "-out", j("ecdsa256_pkcs8_enc"))
     entry("ecdsa256_pkcs8_enc", PASS, "ok")
     entry("ecdsa256_pkcs8_enc", None, "invalid-key: wrong passphrase or unsupported format")
+    # One PBKDF2 iteration more than Mbed TLS accepts (MBEDTLS_PK_DECRYPT_MAX_ITERATIONS,
+    # 10,000,000): refused before deriving anything. OpenSSL takes a few seconds to write it.
+    run("openssl", "pkcs8", "-topk8", "-v2", "aes-256-cbc", "-iter", "10000001", "-passout",
+        "pass:" + PASS, "-in", j("ecdsa256_pkcs8"), "-out", j("ecdsa256_pkcs8_over_cap"))
+    entry("ecdsa256_pkcs8_over_cap", PASS, "invalid-key: wrong passphrase or unsupported format")
 
     keygen(j("rsa"), "-t", "rsa", "-b", "3072")
     pub(j("rsa"))

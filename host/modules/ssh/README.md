@@ -7,7 +7,7 @@ limits and failure messages to PHP. It is always linked into
 
 - `src/`: the module. `ssh_platform.[ch]` holds what differs between POSIX and
   Windows (sockets, poll, the wake channel, local files).
-- `vendor/`: libssh2 1.11.1, mbedTLS 3.6.2, Monocypher 4.0.2. The local patches
+- `vendor/`: libssh2 1.11.1, mbedTLS 3.6.8, Monocypher 4.0.2. The local patches
   are listed in `vendor/PATCHES`.
 - `assumed/`: the interfaces taken from other stages (WireMap, module reply,
   terminal hub). `standin/` implements them for the tests.
