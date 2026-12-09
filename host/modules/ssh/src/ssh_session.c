@@ -137,6 +137,13 @@ int ssh_options_parse(const pam_wiremap *data, ssh_options *o, ssh_err *err)
             goto fail;
         }
     }
+    /* A protection the caller asked for: a value that is not a boolean fails
+       instead of being read as false. */
+    if (pam_wiremap_has(data, "requireKnownHostKey") &&
+        !pam_wiremap_boolean(data, "requireKnownHostKey", &o->require_known_host_key)) {
+        snprintf(err->text, sizeof(err->text), "ssh: requireKnownHostKey must be true or false");
+        goto fail;
+    }
     if (ssh_input_integer(data, "timeoutMs", 15000, 1000, 120000, &timeout, err) < 0)
         goto fail;
     if (ssh_input_integer(data, "keepaliveSeconds", 30, 0, 3600, &keepalive, err) < 0)
@@ -920,6 +927,16 @@ static int establish(ssh_conn *conn, host_key *seen, ssh_err *err)
     }
     if (conn->options.expected && strcmp(conn->options.expected, seen->fingerprint) != 0) {
         snprintf(err->text, sizeof(err->text), "host-key-rejected");
+        return -1;
+    }
+    /* requireKnownHostKey without an expected key: the application has not
+       confirmed this server yet, so nothing is sent after the key exchange (no
+       userauth service request, no credential). It gets the key to show. */
+    if (conn->options.require_known_host_key && !conn->options.expected) {
+        if (seen->seen)
+            snprintf(err->text, sizeof(err->text), "host-key-unknown:%s", seen->fingerprint);
+        else
+            snprintf(err->text, sizeof(err->text), "handshake-failed");
         return -1;
     }
     if (authenticate(conn, deadline, err) < 0)

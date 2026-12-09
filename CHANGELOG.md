@@ -4,6 +4,21 @@
 
 ### Security
 
+- **SSH: `requireKnownHostKey` keeps the password and the key from a server
+  the user has not confirmed.** Since 2.3.0, `connect` without
+  `expectedFingerprint` accepted any host key and authenticated at once, so
+  the credentials reached a server nobody had confirmed: someone on the
+  network path at the first connection, or at every connection of an
+  application that never stores the key (as `examples/terminal` did),
+  received them. With `SshOptions::$requireKnownHostKey` (the module's
+  `requireKnownHostKey`) and no `expectedFingerprint`, the connection stops
+  after the key exchange and fails with `HostKeyUnknown`
+  (`host-key-unknown:<fingerprint>`), before any authentication request. The
+  application shows the fingerprint, the user checks it on the server, and
+  the next `connect` passes it as `expectedFingerprint`. The default stays
+  `false` in 2.x, so set it in every application. `Ssh::connect` ends the
+  session and fails if a host older than the option logs in anyway.
+  `examples/terminal` now connects only to the key in `PAM_SSH_FINGERPRINT`.
 - **SSH: Mbed TLS 3.6.8 (LTS) instead of 3.6.2.** The ssh module's crypto library gains the six
   security releases since October 2024. Nothing remote was in its path: the module does not
   build TLS or X.509, and does not offer ECDH over NIST curves. What applied to it:

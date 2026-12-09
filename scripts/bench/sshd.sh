@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # A throwaway SSH server on 127.0.0.1:2222 for examples/terminal: its own
 # host key, one ed25519 client key for the current user, /bin/sh -i as the
-# shell. Prints the PAM_SSH_* variables the example reads.
+# shell. Prints the PAM_SSH_* variables the example reads, the host key's
+# fingerprint included.
 #
 #   scripts/bench/sshd.sh start <dir>    (>> "$GITHUB_ENV" in CI)
 #   scripts/bench/sshd.sh stop <dir>
@@ -37,6 +38,8 @@ CONFIG
     echo "PAM_SSH_PORT=2222"
     echo "PAM_SSH_USER=$(id -un)"
     echo "PAM_SSH_KEY=$dir/client_key"
+    # examples/terminal logs in only to the host key it is given
+    echo "PAM_SSH_FINGERPRINT=$(ssh-keygen -lf "$dir/host_key.pub" | awk '{print $2}')"
     ;;
 stop)
     [ ! -s "$dir/sshd.pid" ] || sudo kill "$(cat "$dir/sshd.pid")"

@@ -257,6 +257,8 @@ typedef struct ssh_options {
     uint16_t port;
     char *username;
     char *password, *private_key, *passphrase, *expected;
+    /* requireKnownHostKey: without `expected`, stop after the key exchange */
+    bool require_known_host_key;
     int64_t timeout_ms;
     int64_t keepalive_s; /* 0 = off */
 } ssh_options;
