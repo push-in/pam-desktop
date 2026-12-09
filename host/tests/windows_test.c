@@ -269,10 +269,25 @@ static void finds_the_newest_verified_runtime_and_the_listed_extensions(void) {
     CHECK(arguments[1] && arguments[2] == NULL);
     pam_string_list_free(arguments);
     char *directory = pam_path_join(root, "8.5.12-1");
-    char *ini = pam_php_runtime_ini(directory);
+    char *ini = pam_php_runtime_ini(directory, directory);
     CHECK(strstr(ini, "extension=intl\n") && strstr(ini, "extension=mbstring\n"));
     CHECK(!strstr(ini, "extension=curl"));
     free(ini);
+    /* While installing, the files are in the staging folder and the target
+     * does not exist yet: the extensions come from the staged DLLs, and
+     * extension_dir names the target's ext folder. */
+    char *target = pam_path_join(root, "8.5.14");
+    CHECK(!pam_is_dir(target));
+    ini = pam_php_runtime_ini(target, directory);
+    CHECK(strstr(ini, "extension=intl\n") && strstr(ini, "extension=mbstring\n"));
+    CHECK(!strstr(ini, "extension=curl"));
+    char *target_ext = pam_path_join(target, "ext");
+    char *line = pam_format("extension_dir=\"%s\"\n", target_ext);
+    CHECK(strstr(ini, line) != NULL);
+    free(line);
+    free(target_ext);
+    free(ini);
+    free(target);
     free(directory);
     free(ext);
     free(php);

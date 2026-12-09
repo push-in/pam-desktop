@@ -61,8 +61,11 @@ bool pam_php_is_managed(const char *php);
 /* `-d extension=NAME` pairs (NULL-terminated) for the listed extensions the
  * runtime's php.ini does not turn on and that exist in its ext folder. */
 char **pam_php_extension_arguments(const char *php, const char *const *listed, size_t count);
-/* The php.ini of a runtime installed in `directory`. */
-char *pam_php_runtime_ini(const char *directory);
+/* The php.ini of a runtime that is installed in `directory`: its
+ * extension_dir is `directory`'s ext folder, and it turns on the default
+ * extensions whose DLL is in `staged`'s ext folder, where the files are
+ * before they move into `directory` (the same folder once installed). */
+char *pam_php_runtime_ini(const char *directory, const char *staged);
 /* NULL when `archive`'s SHA-256 is `expected` (any case), else the error. */
 char *pam_php_verify(const char *archive, const char *expected);
 /* `-d curl.cainfo=… -d openssl.cafile=…` (NULL-terminated). */

@@ -50,7 +50,8 @@ static char *install_staged(pam_http_client *client, const pam_php_source *sourc
     if (!error && !pam_is_file(candidate)) error = pam_strdup("the PHP archive has no php.exe");
     free(candidate);
     if (!error) {
-        char *ini = pam_php_runtime_ini(target);
+        /* The DLLs are still in `extracted`: `target` may not exist yet. */
+        char *ini = pam_php_runtime_ini(target, extracted);
         char *path = pam_path_join(extracted, "php.ini");
         int code = pam_write_file(path, ini, strlen(ini));
         free(path);

@@ -430,8 +430,9 @@ char **pam_php_extension_arguments(const char *php, const char *const *listed, s
     return arguments;
 }
 
-char *pam_php_runtime_ini(const char *directory) {
+char *pam_php_runtime_ini(const char *directory, const char *staged) {
     char *ext = pam_path_join(directory, "ext");
+    char *staged_ext = pam_path_join(staged, "ext");
     pam_buf ini = {0};
     pam_buf_printf(&ini,
                    "; Written by PAM Desktop. Applications in a bundle use the bundle's php.ini.\n"
@@ -443,11 +444,12 @@ char *pam_php_runtime_ini(const char *directory) {
                    ext);
     for (int index = 0; index < PAM_PHP_DEFAULT_EXTENSION_COUNT; index++) {
         char *file = pam_format("php_%s.dll", pam_php_default_extensions[index]);
-        char *path = pam_path_join(ext, file);
+        char *path = pam_path_join(staged_ext, file);
         if (pam_is_file(path)) pam_buf_printf(&ini, "extension=%s\n", pam_php_default_extensions[index]);
         free(path);
         free(file);
     }
+    free(staged_ext);
     free(ext);
     return pam_buf_take_string(&ini);
 }

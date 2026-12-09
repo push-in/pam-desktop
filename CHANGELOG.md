@@ -40,6 +40,17 @@
 
 ### Fixed
 
+- **Windows: the PHP PAM Desktop installs turns on its default
+  extensions.** The `php.ini` written next to it turns on `curl`, `exif`,
+  `fileinfo`, `gd`, `intl`, `mbstring`, `openssl`, `pdo_sqlite`, `sodium`,
+  `sqlite3` and `zip` when the archive has their DLLs, but the installer
+  looked for the DLLs in the folder the runtime was about to move into,
+  before the move. Since 2.0.0 a fresh install therefore turned none of them
+  on, and `run`, `dev` and `build` ran without them, also when the
+  application listed them in `extensions`. It now looks where the archive
+  was extracted. Runtimes installed before (8.5.12-1 and older) are older
+  than the pin, so the update replaces them with a `php.ini` that turns the
+  extensions on.
 - **`pam desktop build` with PAM on a machine that also has the
   distribution's PHP.** A PAM runtime reports the `extension_dir` its PHP was
   compiled with (`/usr/lib/php/<api>` in the Debian layout), which is where
