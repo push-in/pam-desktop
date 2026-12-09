@@ -198,7 +198,7 @@ is extracted or run (with the `tar.exe` of `System32`, or its PowerShell
 before 1803); a build newer than the pinned ones is replaced by the newest
 pinned build unless `PAM_DESKTOP_PHP_ALLOW_UNPINNED=1`. A PHP installed earlier
 that is older than the newest pinned build (PHP 8.5.13 since PAM Desktop
-2.4.3) is replaced the same way, after the same question, the next time `run`
+2.4.2) is replaced the same way, after the same question, the next time `run`
 or `dev` starts, so `build` stops bundling it. Its `php.ini` turns on the common shared
 extensions the archive has (`curl`, `exif`, `fileinfo`, `gd`, `intl`,
 `mbstring`, `openssl`, `pdo_sqlite`, `sodium`, `sqlite3`, `zip`); the other

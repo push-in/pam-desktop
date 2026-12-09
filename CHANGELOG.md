@@ -11,14 +11,16 @@
   digest windows.php.net publishes, also computed from the downloaded
   archive). For the CLI runtime with its default extensions, 8.5.13 fixes
   use-after-frees in the engine and the time zone cache that can lead to
-  remote code execution
-  (CVE-2026-129474, CVE-2026-129182, CVE-2026-129496), a double free in DOM
-  serialization (CVE-2026-129501), a PHAR OpenSSL signature bypass
-  (CVE-2026-128090), three session bugs (CVE-2026-126714, CVE-2026-115560,
-  CVE-2026-129481), HTTPS and FTPS URLs in mixed case sent in plaintext
-  (CVE-2026-128064), a denial of service through folded HTTP response
-  headers (CVE-2026-127960) and two URI parsing bugs (CVE-2026-48841,
-  CVE-2026-129438). Its CGI, FPM and SOAP fixes do not apply.
+  remote code execution (CVE-2026-129474, CVE-2026-129496), a use-after-free
+  of the last fatal error's backtrace after shutdown (CVE-2026-129182), a
+  double free in DOM serialization (CVE-2026-129501), a PHAR OpenSSL
+  signature bypass (CVE-2026-128090), three session bugs (CVE-2026-126714,
+  CVE-2026-115560, CVE-2026-129481), HTTPS and FTPS URLs in mixed case sent
+  in plaintext (CVE-2026-128064), a denial of service through folded HTTP
+  response headers (CVE-2026-127960) and two URI parsing bugs
+  (CVE-2026-48841, CVE-2026-129438). Its SOAP fixes (CVE-2026-15353,
+  CVE-2026-129506) apply to applications that turn on `soap`; its CGI and
+  FPM fixes do not apply.
 - **Windows: a PHP installed before is updated.** `run` and `dev` used the
   newest PHP PAM Desktop had installed, whatever its version, so a machine
   that installed 8.5.12-1 kept running it after updating PAM Desktop, and
