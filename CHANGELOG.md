@@ -13,7 +13,8 @@
   (`GLIBCXX_3.4.32 not found ... intl.so`), and otherwise it could ship the
   distribution's `.so` files next to PAM's PHP. For a PAM runtime the build
   now ships only the extensions of the installation (none for PAM 2.2.29,
-  where every extension is built in); any other PHP still ships the ones of
+  where every extension is built in), also when `PAM_DESKTOP_PHP` names
+  PAM's own `bin/php` or a link to it; any other PHP still ships the ones of
   its `extension_dir`.
 - **`PAM_DESKTOP_PHP` naming a PHP outside the PAM installation.** `pam`
   runs `pam-desktop` through `pam-run`, which exports `PHPRC` and

@@ -138,12 +138,18 @@ final class PhpRuntime
         // `lib/php/extensions` and loads each one by its full path. The
         // extension_dir it reports is the default its PHP was compiled with
         // (/usr/lib/php/<api> in the Debian layout), where a distribution's
-        // PHP keeps its own builds: never take an extension from there.
-        $pamRuntime = $arguments !== [];
-        $shared = static function (string $name) use ($platform, $directory, $binary, $pamRuntime): ?string {
-            $file = $platform->windows() ? "php_{$name}.dll" : "{$name}.so";
+        // PHP keeps its own builds: never take an extension from there. PAM's
+        // own `bin/php`, named by PAM_DESKTOP_PHP, takes no `exec` but is a
+        // PAM runtime all the same: its installation decides.
+        $installation = self::pamInstallation($binary);
+        $pamRuntime = $arguments !== [] || $installation !== null;
+        $root = $installation;
+        if ($root === null) {
             $root = Path::parent($binary);
             $root = $root === null ? null : Path::parent($root);
+        }
+        $shared = static function (string $name) use ($platform, $directory, $root, $pamRuntime): ?string {
+            $file = $platform->windows() ? "php_{$name}.dll" : "{$name}.so";
             $pam = $root === null ? null : Path::join($root, 'lib/php/extensions', $file);
             $candidate = Path::join($directory, $file);
             if (!$pamRuntime && $directory !== '' && is_file($candidate)) {
@@ -168,6 +174,24 @@ final class PhpRuntime
             }
         }
         return $runtime;
+    }
+
+    /**
+     * The root of the PAM installation `binary` is in: `<root>/bin/<binary>`
+     * next to `<root>/share/pam`, as named or with its links resolved
+     * (`/usr/local/bin/php` linked to `<root>/bin/php`).
+     */
+    private static function pamInstallation(string $binary): ?string
+    {
+        $real = realpath($binary);
+        foreach ($real === false || $real === $binary ? [$binary] : [$binary, $real] as $path) {
+            $directory = Path::parent($path);
+            $root = $directory === null ? null : Path::parent($directory);
+            if ($root !== null && is_dir(Path::join($root, 'share/pam'))) {
+                return $root;
+            }
+        }
+        return null;
     }
 
     /** `std::env::temp_dir()`. */

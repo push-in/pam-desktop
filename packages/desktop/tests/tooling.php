@@ -337,6 +337,20 @@ if (DIRECTORY_SEPARATOR === '/') {
     $assert($pamRuntime->extensions === [['ctype', "{$probeRoot}/pam/lib/php/extensions/ctype.so"]], "a PAM runtime ships its own extensions, never the distribution's: ".json_encode($pamRuntime->extensions));
     $systemRuntime = PhpRuntime::probe($linux, "{$probeRoot}/php/bin/php", $probeLauncher, 'php', [], $listed);
     $assert($systemRuntime->extensions === [['ctype', "{$probeRoot}/distro/ctype.so"], ['intl', "{$probeRoot}/distro/intl.so"]], 'any other PHP ships the extensions of its extension_dir: '.json_encode($systemRuntime->extensions));
+    // PAM's own bin/php named by PAM_DESKTOP_PHP takes no `exec`: the
+    // installation it is in (share/pam next to bin/) makes it a PAM runtime.
+    foreach (['pamhome/bin', 'pamhome/share/pam', 'pamhome/lib/php/extensions', 'links/bin'] as $directory) {
+        @mkdir("{$probeRoot}/{$directory}", 0o700, true);
+    }
+    foreach (['pamhome/bin/php', 'pamhome/lib/php/extensions/ctype.so'] as $file) {
+        file_put_contents("{$probeRoot}/{$file}", '');
+    }
+    $pamPhp = PhpRuntime::probe($linux, "{$probeRoot}/pamhome/bin/php", $probeLauncher, 'php', [], $listed);
+    $assert($pamPhp->extensions === [['ctype', "{$probeRoot}/pamhome/lib/php/extensions/ctype.so"]], "PAM's own bin/php ships PAM's extensions, never the distribution's: ".json_encode($pamPhp->extensions));
+    @symlink("{$probeRoot}/pamhome/bin/php", "{$probeRoot}/links/bin/php");
+    $linkedPhp = PhpRuntime::probe($linux, "{$probeRoot}/links/bin/php", $probeLauncher, 'php', [], $listed);
+    $realPamHome = realpath("{$probeRoot}/pamhome");
+    $assert($linkedPhp->extensions === [['ctype', "{$realPamHome}/lib/php/extensions/ctype.so"]], "a link to PAM's bin/php is PAM's PHP: ".json_encode($linkedPhp->extensions));
 }
 
 $toolingRemove($toolingDirectory);
