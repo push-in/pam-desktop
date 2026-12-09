@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.4.1 - 2026-12-09
+
+### Fixed
+
+- **`pam-desktop build` with PAM 2.2.29 builds applications that start.**
+  PAM 2.2.29 is the first runtime written in C: `pam exec` loads its
+  runtime prelude from `share/pam/runtime`, and on Linux x86_64 `bin/pam` is
+  a small front that runs `libexec/pam-engine`, with the ICU data in
+  `share/pam/icu`. PAM Desktop 2.4.0 shipped only `bin/pam`, so the bundle,
+  its portable archive and its packages did not start on the user's machine
+  (`PAM-E007 cannot run .../runtime/php/libexec/pam-engine`), and the build
+  reported no error. The bundle now keeps, at the same paths under
+  `runtime/php`, what `pam exec` reads: the prelude (`*.php`) on every
+  system and, for the static build, the engine with the libraries `ldd`
+  lists for it and the ICU data (without it `intl` is loaded but cannot
+  format). The tooling, the PAM Native SDK and the Android runtimes of the
+  installation stay out. Bundles made with PAM 2.2.28 and earlier, or with
+  another PHP, are unchanged. Rebuild applications built with PAM 2.2.29 and
+  PAM Desktop 2.4.0.
+- **`run` exits with status 1 when PHP never started the application.** A
+  PHP worker that ended before it booted (a runtime that cannot start, a
+  fatal error while booting) closed the window and the host exited with 0,
+  so scripts, service managers and the `PAM_DESKTOP_SCRIPT` driver took the
+  run for a success. The host now says so on its error output, after what
+  PHP printed, and exits with 1. `dev` keeps the window open as before.
+- Files in a `libexec` directory of the bundle are executable (0755), like
+  those in `bin`. `--sign` on macOS signs only the code under `runtime/php`
+  (`bin`, `lib`, `ext`, `libexec`), not the PHP sources and data a PAM
+  runtime adds there.
+
 ## 2.4.0 - 2026-12-06
 
 PAM Desktop is C and PHP only: no Rust. The PHP API, the wire protocol, the
