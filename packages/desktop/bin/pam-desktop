@@ -311,6 +311,9 @@ spl_autoload_register(static function (string $class): void {
         }
     }
 });
+// Before the tooling starts a PHP (build) or the host starts one (dev, run):
+// a PHP outside the PAM installation must not read PAM's php.ini.
+\Pam\Desktop\Tooling\Support\ForeignPhp::isolate();
 if (\Pam\Desktop\Tooling\Cli::handles($arguments)) {
     exit(\Pam\Desktop\Tooling\Cli::run($arguments, HOST_VERSION, hostBinary(...)));
 }

@@ -134,14 +134,19 @@ final class PhpRuntime
                 $loaded[] = strtolower($name);
             }
         }
-        $shared = static function (string $name) use ($platform, $directory, $binary): ?string {
+        // A PAM runtime (`pam exec`) keeps its shared extensions in
+        // `lib/php/extensions` and loads each one by its full path. The
+        // extension_dir it reports is the default its PHP was compiled with
+        // (/usr/lib/php/<api> in the Debian layout), where a distribution's
+        // PHP keeps its own builds: never take an extension from there.
+        $pamRuntime = $arguments !== [];
+        $shared = static function (string $name) use ($platform, $directory, $binary, $pamRuntime): ?string {
             $file = $platform->windows() ? "php_{$name}.dll" : "{$name}.so";
-            // A PAM runtime keeps its shared extensions in `lib/php/extensions`.
             $root = Path::parent($binary);
             $root = $root === null ? null : Path::parent($root);
             $pam = $root === null ? null : Path::join($root, 'lib/php/extensions', $file);
             $candidate = Path::join($directory, $file);
-            if ($directory !== '' && is_file($candidate)) {
+            if (!$pamRuntime && $directory !== '' && is_file($candidate)) {
                 return $candidate;
             }
             return ($pam !== null && is_file($pam)) ? $pam : null;
