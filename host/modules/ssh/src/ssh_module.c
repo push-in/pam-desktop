@@ -256,6 +256,20 @@ static void next(ssh_shared *shared, const pam_wiremap *data, pam_reply *reply)
     pthread_mutex_unlock(&shared->lock);
 }
 
+/* What this host's module supports, answered without any network I/O. The
+   PHP layer asks before a connect that relies on an option: a host older than
+   this method fails it with "unknown method" before a credential is sent. */
+static void features(pam_reply *reply)
+{
+    pam_wiremap *map = pam_wiremap_new();
+    if (map && pam_wiremap_insert_boolean(map, "requireKnownHostKey", true))
+        pam_reply_map(reply, map);
+    else
+        pam_reply_failure(reply, "ssh: out of memory");
+    if (map)
+        pam_wiremap_free(map);
+}
+
 static void module_call(void *self, const char *method, const uint8_t *payload, size_t length,
                         pam_reply *reply)
 {
@@ -266,7 +280,9 @@ static void module_call(void *self, const char *method, const uint8_t *payload, 
         pam_reply_failure(reply, error ? error : "ssh: invalid request");
         return;
     }
-    if (strcmp(method, "connect") == 0)
+    if (strcmp(method, "features") == 0)
+        features(reply);
+    else if (strcmp(method, "connect") == 0)
         ssh_session_connect(shared, data, reply);
     else if (strcmp(method, "disconnect") == 0)
         disconnect(shared, data, reply);

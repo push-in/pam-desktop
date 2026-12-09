@@ -39,6 +39,47 @@ final class Ssh
         $session = SshSession::pending();
         $owner?->__pamOwn($session);
         $unconfirmed = $options->requireKnownHostKey && ($options->expectedFingerprint ?? '') === '';
+        if (!$unconfirmed) {
+            self::open($session, $options, $connected, $failed, false);
+
+            return $session;
+        }
+        // A host older than requireKnownHostKey would ignore it and send the
+        // credential to an unconfirmed server. Ask first, with no network I/O:
+        // such a host has no `features` method either.
+        Native::call('features', [], static function (array $values) use ($session, $options, $connected, $failed): void {
+            if ($session->disposed()) {
+                return;
+            }
+            if (!Native::bool($values, 'requireKnownHostKey')) {
+                $session->dispose();
+                $failed(self::unsupported());
+
+                return;
+            }
+            self::open($session, $options, $connected, $failed, true);
+        }, static function (SshException $error) use ($session, $failed): void {
+            if ($session->disposed()) {
+                return;
+            }
+            $session->dispose();
+            $failed(str_contains($error->getMessage(), 'unknown method') ? self::unsupported() : $error);
+        });
+
+        return $session;
+    }
+
+    private static function unsupported(): SshException
+    {
+        return new SshException('ssh: this PAM Desktop host does not support requireKnownHostKey; update PAM Desktop (nothing was sent to the server)');
+    }
+
+    /**
+     * @param Closure(SshSession): void $connected
+     * @param Closure(SshException): void $failed
+     */
+    private static function open(SshSession $session, SshOptions $options, Closure $connected, Closure $failed, bool $unconfirmed): void
+    {
         Native::call('connect', $options->payload(), static function (array $values) use ($session, $connected, $failed, $unconfirmed): void {
             $id = Native::string($values, 'id');
             if ($id === '') {
@@ -47,11 +88,12 @@ final class Ssh
                 return;
             }
             if ($unconfirmed && !$session->disposed()) {
-                // A host older than requireKnownHostKey ignores it and logs in:
-                // end that session and say so instead of using it.
+                // The host reported requireKnownHostKey and logged in anyway
+                // without a confirmed key, so it did not honour the option: the
+                // credential has gone. End the session instead of using it.
                 $session->dispose();
                 $session->opened($id, '', '');
-                $failed(new SshException('ssh: this PAM Desktop host does not support requireKnownHostKey; update PAM Desktop'));
+                $failed(new SshException('ssh: the PAM Desktop host logged in without a confirmed host key despite requireKnownHostKey; the credential was sent'));
 
                 return;
             }
@@ -66,7 +108,5 @@ final class Ssh
             $session->dispose();
             $failed($error);
         });
-
-        return $session;
     }
 }

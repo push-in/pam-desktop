@@ -129,6 +129,7 @@ Ssh::connect($options, static fn () => throw new LogicException('connected'), st
 $transport->fail('connect', 'host-key-mismatch:NEWprint');
 sshCheck($error instanceof HostKeyMismatch && $error->fingerprint === 'NEWprint', 'Host key mismatch carries the new fingerprint.');
 Ssh::connect($unknownHost, static fn () => throw new LogicException('connected'), static function (SshException $e) use (&$error): void { $error = $e; });
+sshCheck(!$transport->pending('connect') && $transport->succeed('features', ['requireKnownHostKey' => true]) === [], 'Without a confirmed key, the host is asked for its features before connecting.');
 $transport->fail('connect', 'host-key-unknown:SEENprint');
 sshCheck($error instanceof HostKeyUnknown && $error->fingerprint === 'SEENprint' && $error->getMessage() === 'host-key-unknown:SEENprint', 'An unconfirmed host key carries its fingerprint.');
 Ssh::connect($options, static fn () => throw new LogicException('connected'), static function (SshException $e) use (&$error): void { $error = $e; });
@@ -139,15 +140,40 @@ $transport->fail('connect', 'connect-failed: refused');
 sshCheck($error::class === SshException::class && $error->getMessage() === 'connect-failed: refused', 'Other failures keep the code.');
 sshCheck($transport->calls === [], 'A failed connect leaves no call behind.');
 
-// A host that ignores requireKnownHostKey (older than the option) and logs in:
-// the session is ended, never handed over, and the failure says why.
+// A host older than requireKnownHostKey has no `features` method: the connect
+// is never sent, so no credential leaves, and the failure says why.
 $error = null;
 Ssh::connect($unknownHost, static fn () => throw new LogicException('connected without a confirmed key'), static function (SshException $e) use (&$error): void { $error = $e; });
+$transport->fail('features', 'ssh: unknown method');
+sshCheck($error !== null && $error::class === SshException::class && str_contains($error->getMessage(), 'does not support requireKnownHostKey') && str_contains($error->getMessage(), 'nothing was sent'), 'An old host is refused before connecting.');
+sshCheck($transport->calls === [], 'No connect was sent to the old host.');
+// A host whose features lack the option is refused the same way.
+$error = null;
+Ssh::connect($unknownHost, static fn () => throw new LogicException('connected'), static function (SshException $e) use (&$error): void { $error = $e; });
+$transport->succeed('features', ['somethingElse' => true]);
+sshCheck($error !== null && str_contains($error->getMessage(), 'does not support requireKnownHostKey') && $transport->calls === [], 'Features without the option: no connect.');
+// Another failure of the features call reaches the caller as it is.
+$error = null;
+Ssh::connect($unknownHost, static fn () => throw new LogicException('connected'), static function (SshException $e) use (&$error): void { $error = $e; });
+$transport->fail('features', 'ssh: out of memory');
+sshCheck($error !== null && $error->getMessage() === 'ssh: out of memory' && $transport->calls === [], 'Other features failures are passed on.');
+// A component that unmounts while the host is asked: nothing is connected.
+$error = null;
+$early = Ssh::connect($unknownHost, static fn () => throw new LogicException('connected'), static function (SshException $e) use (&$error): void { $error = $e; });
+$early->disconnect();
+$transport->succeed('features', ['requireKnownHostKey' => true]);
+sshCheck($error === null && $transport->calls === [], 'Disposed while asking: no connect.');
+// A host that reports the option and still logs in without a confirmed key
+// did not honour it: the session is ended, never handed over.
+$error = null;
+Ssh::connect($unknownHost, static fn () => throw new LogicException('connected without a confirmed key'), static function (SshException $e) use (&$error): void { $error = $e; });
+$transport->succeed('features', ['requireKnownHostKey' => true]);
 $transport->succeed('connect', ['id' => 'S0', 'fingerprint' => 'FP', 'algorithm' => 'ssh-ed25519']);
-sshCheck($error !== null && $error::class === SshException::class && str_contains($error->getMessage(), 'does not support requireKnownHostKey'), 'An old host that logs in anyway is refused.');
+sshCheck($error !== null && $error::class === SshException::class && str_contains($error->getMessage(), 'the credential was sent'), 'A host that logs in anyway is refused, and says the credential went.');
 sshCheck($transport->succeed('disconnect') === ['id' => 'S0'] && $transport->calls === [], 'Its session is released, and no event is read from it.');
 $pinned = null;
 Ssh::connect(SshOptions::key('h', 'u', 'KEY', expectedFingerprint: 'FP', requireKnownHostKey: true), static function (SshSession $s) use (&$pinned): void { $pinned = $s; }, static fn (SshException $e) => throw $e);
+sshCheck(!$transport->pending('features'), 'With a confirmed key, no features call: an old host checks the pin too.');
 $transport->succeed('connect', ['id' => 'S9', 'fingerprint' => 'FP', 'algorithm' => 'ssh-ed25519']);
 sshCheck($pinned instanceof SshSession && $pinned->isOpen(), 'With the confirmed key, requireKnownHostKey connects.');
 $pinned->disconnect();

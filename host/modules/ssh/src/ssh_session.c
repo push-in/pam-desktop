@@ -123,6 +123,14 @@ int ssh_options_parse(const pam_wiremap *data, ssh_options *o, ssh_err *err)
         snprintf(err->text, sizeof(err->text), "ssh: password or privateKey required");
         goto fail;
     }
+    /* A pin that is not text (bytes, a number, a boolean) fails: read as
+       absent, it would let any host key through. Empty text stays absent,
+       because the PHP layer omits ''. */
+    if (pam_wiremap_has(data, "expectedFingerprint") &&
+        !pam_wiremap_text(data, "expectedFingerprint", &text, &n)) {
+        snprintf(err->text, sizeof(err->text), "ssh: expectedFingerprint is invalid");
+        goto fail;
+    }
     if (ssh_input_text(data, "expectedFingerprint", 128, &text, &n, err) < 0)
         goto fail;
     if (text) {
@@ -930,8 +938,9 @@ static int establish(ssh_conn *conn, host_key *seen, ssh_err *err)
         return -1;
     }
     /* requireKnownHostKey without an expected key: the application has not
-       confirmed this server yet, so nothing is sent after the key exchange (no
-       userauth service request, no credential). It gets the key to show. */
+       confirmed this server yet, so no authentication request follows the
+       key exchange (the handshake already asked for the ssh-userauth service,
+       which carries no user name or credential). It gets the key to show. */
     if (conn->options.require_known_host_key && !conn->options.expected) {
         if (seen->seen)
             snprintf(err->text, sizeof(err->text), "host-key-unknown:%s", seen->fingerprint);

@@ -203,7 +203,7 @@ static void requests(void) {
     request("connect", NULL);
     static const char *methods[] = {"next",        "disconnect", "exec",       "shellOpen",  "shellWrite",
                                     "shellResize", "shellClose", "sftpList",   "sftpCancel", "forwardLocal",
-                                    "forwardStop", "sftpRead",   "sftpUpload", "nope"};
+                                    "forwardStop", "sftpRead",   "sftpUpload", "features",  "nope"};
     const char *ids[] = {NULL, "", "unknown", "an-id-that-is-longer-than-sixty-four-bytes-and-so-matches-nothing-at-all"};
     for (size_t m = 0; m < sizeof methods / sizeof *methods; m++) {
         for (size_t i = 0; i < sizeof ids / sizeof *ids; i++) {

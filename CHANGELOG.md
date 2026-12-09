@@ -16,8 +16,13 @@
   (`host-key-unknown:<fingerprint>`), before any authentication request. The
   application shows the fingerprint, the user checks it on the server, and
   the next `connect` passes it as `expectedFingerprint`. The default stays
-  `false` in 2.x, so set it in every application. `Ssh::connect` ends the
-  session and fails if a host older than the option logs in anyway.
+  `false` in 2.x, so set it in every application. Before such a connect,
+  `Ssh::connect` asks the host's new `features` method, which does no network
+  I/O: a host older than the option has no such method either, and the
+  connect fails there, before anything is sent to the server. A pin that is
+  not text (bytes, a number, a boolean, through `NativeModules::call`) now
+  fails with `ssh: expectedFingerprint is invalid` instead of being read as no
+  pin.
   `examples/terminal` now connects only to the key in `PAM_SSH_FINGERPRINT`.
 - **SSH: Mbed TLS 3.6.8 (LTS) instead of 3.6.2.** The ssh module's crypto library gains the six
   security releases since October 2024. Nothing remote was in its path: the module does not
