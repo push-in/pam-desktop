@@ -136,6 +136,8 @@ struct pam_desktop_runtime {
     bool has_armed_wake;
     uint64_t armed_wake;
     bool finished;
+    /* The worker said it booted (ready) or sent a frame: PHP runs the application. */
+    bool worker_started;
     bool has_window_memory;
     pd_window_memory window_memory;
     pd_driver *driver;

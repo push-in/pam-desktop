@@ -168,6 +168,10 @@ void pd_runtime_drop(pd_runtime *runtime);
 void pd_runtime_drain(pd_runtime *runtime);
 pd_inbox *pd_runtime_inbox(pd_runtime *runtime);
 bool pd_runtime_is_finished(const pd_runtime *runtime);
+/* True once a worker outside development ended before it booted or sent a
+ * frame: the application never started (a PHP runtime that cannot start, a
+ * fatal error while booting). The host then exits with an error. */
+bool pd_runtime_worker_failed(void);
 pam_desktop_window_metrics pd_runtime_metrics(const pd_runtime *runtime);
 const struct pd_scene *pd_runtime_scene(const pd_runtime *runtime);
 uint64_t pd_runtime_uptime_ms(const pd_runtime *runtime);

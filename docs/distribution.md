@@ -147,9 +147,12 @@ built, so a missing or failing tool never leaves an incomplete artifact.
   bin/pam-desktop          the native host
   bin/<name>               the launcher
   bin/pam-desktop-php      starts the bundled PHP (Linux, macOS)
-  runtime/php/bin/php      the PHP runtime
+  runtime/php/bin/php      the PHP runtime (bin/pam with the PAM runtime)
   runtime/php/lib/         the shared libraries PHP and its extensions need
   runtime/php/ext/         the shared PHP extensions
+  runtime/php/libexec/     PAM 2.2.29 and later: the engine of a static build
+  runtime/php/share/pam/   PAM 2.2.29 and later: the runtime prelude and the
+                           ICU data
   etc/php.ini              expose_php=Off, display_errors=Off, log_errors=On,
                            memory_limit=512M and the shipped extensions
   lib/                     libraries of the host the system does not provide
@@ -171,6 +174,20 @@ for CI): its archive must match the size and SHA-256 of the PAM release
 manifest, whose Ed25519 signature is checked against the pinned PAM release
 key, and it is unpacked by the host itself (see
 [How the host finds PHP](getting-started.md#how-the-host-finds-php-and-the-package)).
+With the PAM runtime the bundle keeps the parts of the installation that
+`pam exec` reads, at the same paths under `runtime/php`, where `bin/pam` finds
+them from its own location. From PAM 2.2.29 (the runtime written in C) these
+are the runtime prelude (`share/pam/runtime/*.php`) on every system; on Linux
+x86_64, whose `bin/pam` is a small front for a static build, also the engine
+(`libexec/pam-engine`) with the libraries `ldd` lists for it, and the ICU data
+(`share/pam/icu`, about 29 MB): without it `intl` is loaded but cannot format,
+and PAM Desktop itself reads the system time zone through `IntlTimeZone`. The
+CLI tooling, the PAM Native SDK and the Android runtimes of the installation
+stay out. An application built this way is about 108 MB unpacked and 37 MB as
+a portable archive on Linux x86_64 (PAM 2.2.28: 93 MB and 34 MB). PAM Desktop
+2.4.0 and earlier do not know this layout: with PAM 2.2.29 they build bundles
+that do not start.
+
 PAM has no Windows release, so on Windows the order is `PAM_DESKTOP_PHP`, the
 PHP that PAM Desktop installed, `php.exe` on `PATH`, and, when there is none
 and the user agrees, the newest official PHP 8.5 build of windows.php.net (non
@@ -323,8 +340,8 @@ The updater verifies the signed hash of the archive first and every extracted
 file before and after swapping bundles. Bundles of PAM Desktop 1.x (schema 1)
 are not accepted.
 
-File modes are normalized (directories, launchers, binaries and `.sh` files
-0755, everything else 0644). Linux portable archives also fix the order of
+File modes are normalized (directories, what sits in a `bin` or `libexec`
+directory and `.sh` files 0755, everything else 0644). Linux portable archives also fix the order of
 entries, ownership, timestamps (`SOURCE_DATE_EPOCH`, zero by default) and the
 gzip header: the same inputs give the same bytes. Build Linux artifacts on the
 oldest distribution you support, since the bundled PHP libraries and the host

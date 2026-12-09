@@ -9,7 +9,7 @@
 #include "backend_assumed.h"
 #include "manifest.h"
 
-#define PAM_DESKTOP_VERSION "2.4.0"
+#define PAM_DESKTOP_VERSION "2.4.1"
 
 /* `pam-desktop [command] ...`: the process exit code. */
 int pam_host_main(int argc, char **argv);

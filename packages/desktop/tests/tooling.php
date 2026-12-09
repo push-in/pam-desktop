@@ -10,6 +10,7 @@ declare(strict_types=1);
 use Pam\Desktop\Tooling\Build\BundleManifest;
 use Pam\Desktop\Tooling\Build\Installers;
 use Pam\Desktop\Tooling\Build\Packager;
+use Pam\Desktop\Tooling\Build\PamInstallation;
 use Pam\Desktop\Tooling\Cli;
 use Pam\Desktop\Tooling\Json\Json;
 use Pam\Desktop\Tooling\Json\JsonException;
@@ -142,6 +143,72 @@ Packager::validatePngIcon($png(128));
 $throws(static fn () => Packager::validatePngIcon($png(128, 64)), 'the application PNG icon must be square and between 64px and 1024px');
 $throws(static fn () => Packager::validateSvgIcon('<svg><script/></svg>'), 'the application SVG icon must be self-contained and cannot include scripts or remote resources');
 $assert(BundleManifest::SCHEMA_VERSION === 2, 'the bundle manifest schema is the host\'s');
+
+// ---- PAM runtimes: what `pam exec` reads besides bin/pam ----------------------------------------
+/** A PAM installation laid out as a release archive of `$layout`: 2.2.29 static (x86_64), 2.2.29 shared, 2.2.28. */
+$pamInstallation = static function (string $layout) use ($toolingDirectory): string {
+    $root = "{$toolingDirectory}/pam-{$layout}";
+    $files = ['bin/pam' => 'ELF pam', 'bin/pam-run' => "#!/bin/sh\nexec \"\$PAM_INSTALL_ROOT/bin/pam\" \"\$@\"\n", 'etc/php.ini' => "expose_php=Off\n",
+        'share/pam/runtime/catalog.json' => '{}', 'share/pam/runtime/android/runtime.aar' => 'aar', 'share/pam/native/README.md' => 'sdk'];
+    if ($layout !== '2.2.28') {
+        $files += ['share/pam/runtime/bootstrap.php' => '<?php // prelude', 'share/pam/runtime/async.php' => '<?php // async',
+            'share/pam/runtime/.hidden.php' => '<?php', 'share/pam/cli/bin/pam-cli.php' => '<?php // tooling'];
+    }
+    if ($layout === 'static') {
+        $files += ['libexec/pam-engine' => 'ELF engine', 'lib/libgcc_s.so.1' => 'ELF gcc', 'share/pam/icu/icudt70l.dat' => 'icu data'];
+    }
+    foreach ($files as $relative => $contents) {
+        @mkdir(dirname("{$root}/{$relative}"), 0o755, true);
+        file_put_contents("{$root}/{$relative}", $contents);
+        chmod("{$root}/{$relative}", str_starts_with($relative, 'share/') ? 0o644 : 0o755);
+    }
+    return $root;
+};
+/** `$path` with forward slashes: Windows builds paths with backslashes. */
+$slashes = static fn (?string $path): ?string => $path === null ? null : str_replace('\\', '/', $path);
+/** Every regular file under `$directory`, relative and sorted. */
+$treeOf = static function (string $directory) use ($slashes): array {
+    $files = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS)) as $file) {
+        $files[] = (string) $slashes(substr((string) $file, strlen($directory) + 1));
+    }
+    sort($files);
+    return $files;
+};
+$staticPam = $pamInstallation('static');
+$pam = PamInstallation::of("{$staticPam}/bin/pam");
+$assert($pam !== null && $slashes($pam->root) === $slashes($staticPam) && $slashes($pam->engine) === $slashes("{$staticPam}/libexec/pam-engine"), 'PAM 2.2.29 is found from bin/pam, with the engine of its static build');
+$pam->copyInto("{$toolingDirectory}/bundle-static/runtime/php");
+$assert($treeOf("{$toolingDirectory}/bundle-static/runtime/php") === ['libexec/pam-engine', 'share/pam/icu/icudt70l.dat', 'share/pam/runtime/async.php', 'share/pam/runtime/bootstrap.php'], 'the engine, the prelude and the ICU data keep their paths; tooling, SDKs and Android runtimes stay out');
+$assert(PHP_OS_FAMILY === 'Windows' || (fileperms("{$toolingDirectory}/bundle-static/runtime/php/libexec/pam-engine") & 0o111) !== 0, 'the engine is executable');
+$assert(file_get_contents("{$toolingDirectory}/bundle-static/runtime/php/share/pam/runtime/bootstrap.php") === '<?php // prelude', 'the prelude is copied, not linked');
+$sharedPam = $pamInstallation('shared');
+$pam = PamInstallation::of("{$sharedPam}/bin/pam");
+$assert($pam !== null && $pam->engine === null, 'a shared build (aarch64, macOS) has no engine apart');
+$pam->copyInto("{$toolingDirectory}/bundle-shared/runtime/php");
+$assert($treeOf("{$toolingDirectory}/bundle-shared/runtime/php") === ['share/pam/runtime/async.php', 'share/pam/runtime/bootstrap.php'], 'a shared build ships its prelude');
+$assert(PamInstallation::of($pamInstallation('2.2.28').'/bin/pam') === null, 'PAM 2.2.28 and earlier: bin/pam is the whole runtime');
+$assert(PamInstallation::of("{$toolingDirectory}/php/bin/php") === null && PamInstallation::of('php') === null, 'another PHP is no PAM installation');
+
+// ---- bundle modes and signing -------------------------------------------------------------------
+$staged = "{$toolingDirectory}/staged";
+foreach (['bin/app', 'bin/pam-desktop', 'lib/libhost.so', 'runtime/php/bin/pam', 'runtime/php/lib/libgcc_s.so.1', 'runtime/php/ext/intl.so',
+    'runtime/php/libexec/pam-engine', 'runtime/php/share/pam/runtime/bootstrap.php', 'runtime/php/share/pam/icu/icudt70l.dat', 'app/index.php', 'etc/php.ini', 'install.sh'] as $relative) {
+    @mkdir(dirname("{$staged}/{$relative}"), 0o755, true);
+    file_put_contents("{$staged}/{$relative}", $relative);
+    chmod("{$staged}/{$relative}", 0o600);
+}
+Installers::normalizePermissions($staged);
+if (PHP_OS_FAMILY !== 'Windows') {
+    $modes = [];
+    foreach ($treeOf($staged) as $relative) {
+        $modes[$relative] = fileperms("{$staged}/{$relative}") & 0o777;
+    }
+    $assert($modes['runtime/php/libexec/pam-engine'] === 0o755 && $modes['runtime/php/bin/pam'] === 0o755 && $modes['bin/app'] === 0o755 && $modes['install.sh'] === 0o755, 'programs are 0755: bin, libexec and scripts');
+    $assert($modes['runtime/php/share/pam/runtime/bootstrap.php'] === 0o644 && $modes['runtime/php/lib/libgcc_s.so.1'] === 0o644 && $modes['app/index.php'] === 0o644, 'everything else is 0644');
+}
+$signed = array_map(static fn (string $path): string => (string) $slashes(substr($path, strlen($staged) + 1)), Installers::signableFiles($staged));
+$assert($signed === ['bin/app', 'bin/pam-desktop', 'lib/libhost.so', 'runtime/php/bin/pam', 'runtime/php/ext/intl.so', 'runtime/php/lib/libgcc_s.so.1', 'runtime/php/libexec/pam-engine'], 'only code is signed, not the PHP sources and data of a PAM runtime: '.implode(', ', $signed));
 $assert(Cli::handles(['build']) && Cli::handles([]) && !Cli::handles(['dev']) && !Cli::handles(['run']) && !Cli::handles(['apply-update']), 'only dev, run and apply-update reach the host');
 $assert(str_starts_with(Cli::usage('2.3.1'), "PAM Desktop 2.3.1\n\nusage:\n"), 'the usage names the version');
 

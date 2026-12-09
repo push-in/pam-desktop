@@ -1,0 +1,119 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Pam\Desktop\Tooling\Build;
+
+use Closure;
+use Pam\Desktop\Tooling\Support\Fs;
+use Pam\Desktop\Tooling\Support\Path;
+use Pam\Desktop\Tooling\Support\ToolingError;
+
+/**
+ * What `pam exec` reads from a PAM installation besides `bin/pam`, from
+ * PAM 2.2.29 on (the runtime written in C). A bundle keeps each file at its
+ * path under `runtime/php`, where `bin/pam` finds it from its own location,
+ * as in the installation:
+ *
+ *     libexec/pam-engine     PHP itself: the `bin/pam` of the static build
+ *                            (Linux x86_64) is a small front that runs it
+ *     share/pam/runtime/     the runtime prelude every `pam exec` loads
+ *                            (its `*.php` files only)
+ *     share/pam/icu/         the ICU data of the static engine; without it
+ *                            `intl` is loaded but formats nothing
+ *
+ * The rest of the installation (the CLI tooling, the PAM Native SDK, the
+ * Android runtimes in `share/pam/runtime/android`) stays out. A PAM before
+ * 2.2.29 has no runtime prelude: its `bin/pam` holds everything, and
+ * nothing is added.
+ */
+final class PamInstallation
+{
+    public const ENGINE = 'libexec/pam-engine';
+    public const RUNTIME = 'share/pam/runtime';
+    public const ICU = 'share/pam/icu';
+
+    private function __construct(
+        /** The directory that holds `bin`, `lib` and `share`. */
+        public readonly string $root,
+        /** `libexec/pam-engine`, or `null` when `bin/pam` holds PHP. */
+        public readonly ?string $engine,
+    ) {
+    }
+
+    /** The installation of `binary` (`<root>/bin/pam`), or `null` for another PHP. */
+    public static function of(string $binary): ?self
+    {
+        $bin = Path::parent($binary);
+        $root = $bin === null ? null : Path::parent($bin);
+        if ($root === null || !is_file(Path::join($root, self::RUNTIME, 'bootstrap.php'))) {
+            return null;
+        }
+        $engine = Path::join($root, self::ENGINE);
+        return new self($root, is_file($engine) ? $engine : null);
+    }
+
+    /**
+     * Copies what `pam exec` reads into `destination`, the bundle's
+     * `runtime/php`, at the same relative paths.
+     *
+     * @throws ToolingError
+     */
+    public function copyInto(string $destination): void
+    {
+        if ($this->engine !== null) {
+            $engine = Path::join($destination, self::ENGINE);
+            self::createParent($engine);
+            Packager::copyBinary($this->engine, $engine);
+        }
+        $this->copyFiles(self::RUNTIME, $destination, static fn (string $name): bool => Path::extension($name) === 'php');
+        $this->copyFiles(self::ICU, $destination, static fn (string $name): bool => true);
+    }
+
+    /**
+     * The regular files directly in `relative` that `wanted` accepts.
+     *
+     * @param Closure(string): bool $wanted
+     * @throws ToolingError
+     */
+    private function copyFiles(string $relative, string $destination, Closure $wanted): void
+    {
+        $source = Path::join($this->root, $relative);
+        if (!is_dir($source)) {
+            return;
+        }
+        try {
+            $names = Fs::readDir($source);
+        } catch (ToolingError $error) {
+            throw new ToolingError("cannot read the PAM runtime directory {$source}: {$error->getMessage()}");
+        }
+        sort($names, SORT_STRING);
+        $target = Path::join($destination, $relative);
+        foreach ($names as $name) {
+            $path = Path::join($source, $name);
+            if (str_starts_with($name, '.') || !is_file($path) || !$wanted($name)) {
+                continue;
+            }
+            try {
+                Fs::createDirAll($target);
+                Fs::copy($path, Path::join($target, $name));
+            } catch (ToolingError $error) {
+                throw new ToolingError("cannot bundle {$path}: {$error->getMessage()}");
+            }
+        }
+    }
+
+    /** @throws ToolingError */
+    private static function createParent(string $path): void
+    {
+        $parent = Path::parent($path);
+        if ($parent === null) {
+            return;
+        }
+        try {
+            Fs::createDirAll($parent);
+        } catch (ToolingError $error) {
+            throw new ToolingError("cannot create {$parent}: {$error->getMessage()}");
+        }
+    }
+}

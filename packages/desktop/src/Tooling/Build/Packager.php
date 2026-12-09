@@ -694,6 +694,9 @@ final class Packager
         $exe = $this->platform->exeSuffix();
         self::copyBinary($host, Path::join($bin, "pam-desktop{$exe}"));
         self::copyBinary($runtime->binary, Path::join($phpBin, $runtime->fileName));
+        // PAM 2.2.29 and later: the engine, the runtime prelude and the ICU data.
+        $pam = PamInstallation::of($runtime->binary);
+        $pam?->copyInto(Path::join($bundle, BundleManifest::PHP_ROOT));
         $extensionSources = array_map(static fn (array $extension): string => $extension[1], $runtime->extensions);
         if ($extensionSources !== []) {
             $extensions = Path::join($bundle, BundleManifest::PHP_EXTENSIONS);
@@ -716,7 +719,9 @@ final class Packager
             $root = $root === null ? null : Path::parent($root);
             $runtimeLib = $root === null ? null : Path::join($root, 'lib');
             $runtimeLib = ($runtimeLib !== null && is_dir($runtimeLib)) ? $runtimeLib : null;
-            self::copyLibraries(self::linuxLibraries([$runtime->binary, ...$extensionSources], $runtimeLib), Path::join($bundle, BundleManifest::PHP_LIB));
+            // A static `bin/pam` links nothing: the engine it runs does.
+            $engine = $pam?->engine === null ? [] : [$pam->engine];
+            self::copyLibraries(self::linuxLibraries([$runtime->binary, ...$engine, ...$extensionSources], $runtimeLib), Path::join($bundle, BundleManifest::PHP_LIB));
             $hostLibraries = self::linuxLibraries([$host], null);
             $platform = self::platformLibraries($hostLibraries);
             $system = self::systemDependencies(array_keys($hostLibraries), self::usesWebView($bundledProject));

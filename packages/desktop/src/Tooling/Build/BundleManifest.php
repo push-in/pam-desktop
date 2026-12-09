@@ -20,6 +20,8 @@ use Pam\Desktop\Tooling\Updates\UpdateFeed;
  *       bin/<name>[.exe]         launcher (a script; on Windows a copy of the host)
  *       bin/pam-desktop-php      starts the bundled PHP (Unix)
  *       runtime/php/bin|lib|ext  the PHP runtime, its libraries and extensions
+ *       runtime/php/libexec|share  what a PAM runtime reads besides bin/pam
+ *                                (PamInstallation)
  *       lib/                     libraries of the host the system does not provide
  *       etc/php.ini
  *       app/                     the application
@@ -32,6 +34,8 @@ final class BundleManifest
     /** Bundles of PAM Desktop 1.x are schema 1 and are neither produced nor accepted. */
     public const SCHEMA_VERSION = 2;
     public const MANIFEST = 'manifest.json';
+    /** The PHP runtime, laid out as its installation (`bin`, `lib`, `libexec`, `share`). */
+    public const PHP_ROOT = 'runtime/php';
     public const PHP_BIN = 'runtime/php/bin';
     public const PHP_LIB = 'runtime/php/lib';
     public const PHP_EXTENSIONS = 'runtime/php/ext';

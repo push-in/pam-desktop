@@ -1104,6 +1104,11 @@ const struct pd_scene *pd_runtime_scene(const pd_runtime *runtime) { return &run
 uint64_t pd_runtime_uptime_ms(const pd_runtime *runtime) { return pd_runtime_now_ms(runtime); }
 const char *pd_runtime_platform(const pd_runtime *runtime) { return runtime->platform; }
 
+/* Set by the worker of any runtime of the process (handle_inbound). */
+static atomic_bool WORKER_FAILED = false;
+
+bool pd_runtime_worker_failed(void) { return atomic_load(&WORKER_FAILED); }
+
 /* ---- core services of pam_desktop_backend.h --------------------------------------------------- */
 
 pam_desktop_runtime *pam_desktop_runtime_start(pam_desktop_backend backend, pam_desktop_event_queue *events,
@@ -1346,6 +1351,7 @@ static void handle_inbound(pd_runtime *runtime, pd_inbound *item) {
         pd_worker_message *m = &item->message;
         switch (m->kind) {
         case PD_MESSAGE_COMMIT:
+            runtime->worker_started = true;
             commit(runtime, m->payload, m->payload_len);
             return;
         case PD_MESSAGE_CALL:
@@ -1369,6 +1375,8 @@ static void handle_inbound(pd_runtime *runtime, pd_inbound *item) {
             return;
         }
         case PD_MESSAGE_READY:
+            runtime->worker_started = true;
+            return;
         case PD_MESSAGE_IDLE:
             return;
         case PD_MESSAGE_EXITED:
@@ -1380,6 +1388,13 @@ static void handle_inbound(pd_runtime *runtime, pd_inbound *item) {
                 pd_error_overlay_worker_stopped(runtime->error_overlay);
                 pd_runtime_refresh_error_overlay(runtime);
             } else {
+                if (!runtime->worker_started) {
+                    /* Nothing to show and nobody to tell but the caller: a
+                     * script, a service manager or the user's terminal. */
+                    fprintf(stderr, "pam-desktop: the PHP worker exited before the application started; "
+                                    "the error it printed, if any, is above\n");
+                    atomic_store(&WORKER_FAILED, true);
+                }
                 runtime->finished = true;
             }
             return;
