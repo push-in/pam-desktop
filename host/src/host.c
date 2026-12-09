@@ -162,7 +162,7 @@ char *pam_php_command(char ***arguments) {
 #ifdef _WIN32
     /* PAM has no Windows release: the official PHP of windows.php.net. */
     char *managed = pam_php_installed();
-    if (managed) return checked_php(managed, arguments);
+    if (managed) return checked_php(pam_php_update(managed), arguments);
     char *listed = on_path("php.exe");
     if (listed) return checked_php(listed, arguments);
     char *installed_php = NULL;
