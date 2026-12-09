@@ -40,8 +40,10 @@ $this->session = Ssh::connect(
 
 1. Connect with `requireKnownHostKey: true` and the fingerprint the user confirmed earlier, if any.
 2. The first time there is none, and `$failed` receives `HostKeyUnknown` with the server's fingerprint (SHA-256, unpadded base64, without `SHA256:`). The connection stopped after the key exchange: the server got no credential.
-3. Show it to the user, who compares it with the server's own: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server prints `SHA256:` and the same text.
+3. Show it to the user, who compares it with the server's own: `ssh-keygen -lf` on the server's public host key of the same type (`/etc/ssh/ssh_host_ed25519_key.pub` for `ssh-ed25519`, `ssh_host_ecdsa_key.pub`, `ssh_host_rsa_key.pub`) prints `SHA256:` and the same text.
 4. Once the user has confirmed it, store it and connect again with it as `expectedFingerprint`. From then on, another key fails with `HostKeyMismatch` (the key was rotated, or someone is in the middle), again before anything is sent.
+
+`requireKnownHostKey` needs a PAM Desktop host that has it (2.4.3 and later). `Ssh::connect` asks the host first, without touching the network: an older host fails with `SshException` ("does not support requireKnownHostKey; update PAM Desktop (nothing was sent to the server)") instead of logging in.
 
 Without `requireKnownHostKey` and without `expectedFingerprint`, any key is accepted and the session reports it (`$session->fingerprint()`). That was the only way before `requireKnownHostKey`, and it is still the default in 2.x. It sends the password or the key to a server nobody has confirmed, so whoever is on the network path at that moment receives it. Use it only on a network you trust.
 

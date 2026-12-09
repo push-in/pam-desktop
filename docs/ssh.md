@@ -17,6 +17,7 @@ Every payload is a WireMap. Byte values (`bytes`, `stdout`, `stderr`) use the op
 | Method | Payload | Reply |
 | --- | --- | --- |
 | `connect` | `host`, `port` (22), `username`, `password`?, `privateKey`? (OpenSSH, PEM or PuTTY text), `passphrase`?, `expectedFingerprint`?, `requireKnownHostKey` (false), `timeoutMs` (15000; 1000–120000), `keepaliveSeconds` (30; 0 off, max 3600) | `id`, `fingerprint`, `algorithm` |
+| `features` | empty | `requireKnownHostKey` (true). No network I/O; a host older than the option fails it with `ssh: unknown method` |
 | `disconnect` | `id` | empty |
 | `next` | `id` | one event (below) |
 | `exec` | `id`, `command` (≤ 64 KiB), `timeoutMs` (30000; 100–600000), `maxBytes` (983040; stdout and stderr together) | `exitCode` (-1 when the server sent none), `stdout`, `stderr`, `truncated` |
@@ -40,7 +41,9 @@ Every payload is a WireMap. Byte values (`bytes`, `stdout`, `stderr`) use the op
 
 - **Host keys.** `fingerprint` is the SHA-256 of the server's key in unpadded base64, without `SHA256:` (what `ssh-keygen -lf` prints after it). The key is checked after the key exchange and before any authentication request:
   - With `expectedFingerprint` (the prefix and padding are accepted), another key fails with `host-key-mismatch:<new fingerprint>`.
-  - With `requireKnownHostKey` and no `expectedFingerprint`, the connection fails with `host-key-unknown:<fingerprint>` and the server gets no credential. The application shows the fingerprint, the user compares it with the server's (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`), and once confirmed the application stores it and connects with it as `expectedFingerprint`.
+  - With `requireKnownHostKey` and no `expectedFingerprint`, the connection fails with `host-key-unknown:<fingerprint>` and the server gets no credential. The application shows the fingerprint, the user compares it with the server's (`ssh-keygen -lf` on its public host key of that type, such as `/etc/ssh/ssh_host_ed25519_key.pub`), and once confirmed the application stores it and connects with it as `expectedFingerprint`.
+  - A host older than `requireKnownHostKey` ignores it and authenticates. Callers that use the option ask `features` first, as `Ssh::connect` does; a direct `connect` to such a host sends the credential.
+  - `expectedFingerprint` must be text: any other type fails with `ssh: expectedFingerprint is invalid`. Empty text counts as absent.
   - With neither, any key is accepted and returned. That was the only way before `requireKnownHostKey` and is still the default in 2.x, but the password or the key goes to a server nobody has confirmed: whoever is on the network path at that moment receives it.
   - `requireKnownHostKey` must be a boolean (an integer counts as `!= 0`); any other value fails with `ssh: requireKnownHostKey must be true or false`.
 - **Authentication.** A key is tried first, then the password, then keyboard-interactive answered with the password. Failures start with `auth-failed`; a key that cannot be read is `invalid-key: …`. Connection failures are `connect-failed: refused|timeout|host not found|unreachable`, `handshake-failed`, `timeout`.

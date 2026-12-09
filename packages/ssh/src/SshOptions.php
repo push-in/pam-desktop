@@ -16,7 +16,9 @@ use DomainException;
  *
  * Without it, set `requireKnownHostKey`: the connection stops after the key
  * exchange and fails with HostKeyUnknown, which carries the server's
- * fingerprint and is thrown before any credential is sent. Once the user has
+ * fingerprint and is thrown before any credential is sent. A PAM Desktop host
+ * older than the option fails the connect with an SshException before it
+ * reaches the server (Ssh::connect asks the host first). Once the user has
  * confirmed that fingerprint, connect again with it as `expectedFingerprint`
  * and store it. Without either option, any key is accepted and returned
  * (`SshSession::fingerprint()`), but the password or key has already gone to

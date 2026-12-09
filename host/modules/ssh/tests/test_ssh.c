@@ -284,6 +284,29 @@ static void test_fingerprints(void)
     CHECK(o.expected && strcmp(o.expected, "AAAA") == 0);
     ssh_options_clear(&o);
     pam_wiremap_free(map);
+
+    /* A pin of another type fails instead of being read as no pin, which
+       would accept any host key. */
+    for (int kind = 0; kind < 3; kind++) {
+        map = map_of("host", "example.test", "username", "root", "password", "x", NULL);
+        if (kind == 0)
+            CHECK(pam_wiremap_insert_bytes(map, "expectedFingerprint", (const uint8_t *)"AAAA", 4));
+        else if (kind == 1)
+            set_int(map, "expectedFingerprint", 1234);
+        else
+            set_bool(map, "expectedFingerprint", true);
+        err.text[0] = 0;
+        CHECK(ssh_options_parse(map, &o, &err) < 0, "kind %d", kind);
+        CHECK(strcmp(err.text, "ssh: expectedFingerprint is invalid") == 0, "kind %d: %s", kind, err.text);
+        pam_wiremap_free(map);
+    }
+    /* Empty text is still no pin (the PHP layer omits ''). */
+    map = map_of("host", "example.test", "username", "root", "password", "x", NULL);
+    set_text(map, "expectedFingerprint", "");
+    CHECK(ssh_options_parse(map, &o, &err) == 0, "%s", err.text);
+    CHECK(!o.expected);
+    ssh_options_clear(&o);
+    pam_wiremap_free(map);
 }
 
 /* requireKnownHostKey is off unless asked for. A value the WireMap cannot read
@@ -640,6 +663,11 @@ static void test_without_session(void)
     char *message = call_failure(&m, "nope", empty);
     CHECK(strstr(message, "unknown method"), "%s", message);
     free(message);
+    /* features answers without a session or any network I/O. */
+    pam_wiremap *features = call_ok(&m, "features", empty);
+    bool require_known = false;
+    CHECK(features && pam_wiremap_boolean(features, "requireKnownHostKey", &require_known) && require_known);
+    pam_wiremap_free(features);
     pam_wiremap *map = map_of("transfer", "x", NULL);
     message = call_failure(&m, "sftpCancel", map);
     CHECK(strstr(message, "unknown"), "%s", message);
