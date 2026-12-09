@@ -8,6 +8,18 @@ name: macOS and arm64
 
 on:
   pull_request:
+    # Every source, script and example change runs it; documentation,
+    # licences, README assets and the other workflows cannot change what these
+    # macOS and arm64 jobs build or measure, and macOS runners are shared by
+    # every CI of the organisation.
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!LICENSE*'
+      - '!NOTICE'
+      - '!.github/**'
+      - .github/workflows/platforms.yml
+      - '!**/*.md'
   workflow_dispatch:
     inputs:
       rounds:
