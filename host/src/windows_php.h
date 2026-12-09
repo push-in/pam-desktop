@@ -44,6 +44,13 @@ char *pam_php_parse_releases(const uint8_t *json, size_t length, const char *bra
 char *pam_php_choose_source(pam_php_release *listed, bool allow_unpinned, pam_php_source *source);
 bool pam_php_valid_version(const char *version, const char *branch);
 
+/* Whether `version` orders before `than`, part by part ("8.5.12-1" < "8.5.13"),
+ * as installed runtimes are ordered. */
+bool pam_php_version_older(const char *version, const char *than);
+/* The version of the runtime whose php.exe is `php` (its folder's name) when
+ * it is older than the newest pinned build, else NULL. */
+char *pam_php_outdated(const char *php);
+
 /* %LOCALAPPDATA%\PAM Desktop\php, NULL when LOCALAPPDATA is unset or empty. */
 char *pam_php_runtimes_root(void);
 /* The newest verified runtime of the branch in `root` (its php.exe). */
@@ -83,5 +90,11 @@ char *pam_php_extract(const char *archive, const char *destination);
 /* Downloads, verifies and installs the newest PHP of the branch: NULL and
  * *php, or the error. Windows only. */
 char *pam_php_install(char **php);
+/* Takes `current`, the php.exe of the newest installed runtime. When it is
+ * older than the newest pinned build, asks (pam_consent) before any download
+ * and installs that build; returns the php.exe to run: the new one, or
+ * `current` when it is up to date, declined or the install failed (said on
+ * stderr). Windows only. */
+char *pam_php_update(char *current);
 
 #endif

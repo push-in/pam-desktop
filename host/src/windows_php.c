@@ -32,9 +32,14 @@ const char *const pam_php_default_extensions[PAM_PHP_DEFAULT_EXTENSION_COUNT] = 
     "curl", "exif", "fileinfo", "gd", "intl", "mbstring", "openssl", "pdo_sqlite", "sodium", "sqlite3", "zip",
 };
 
+/* The pins only decide what may be downloaded. A runtime installed from an
+ * older pin stays usable (it is found by its folder and its verified
+ * marker), and pam_php_update() offers the newest pin in its place. PHP
+ * 8.5.12-1 left the list with 8.5.13, the release of 2026-11-19 that
+ * carries PHP's security fixes. */
 const pam_php_pinned pam_php_pinned_archives[] = {
-    {"8.5.12-1", "php-8.5.12-1-nts-Win32-vs17-x64.zip",
-     "2a36a2edcb7a5b9252f638fd5e4cf84d7f6e066092654220dc0b63e5cf4e9723"},
+    {"8.5.13", "php-8.5.13-nts-Win32-vs17-x64.zip",
+     "4ae6c72bc0ca4f6b8f3e9b107874bae0135699f3aabe6c26a1f6103d040eea97"},
 };
 const size_t pam_php_pinned_count = sizeof pam_php_pinned_archives / sizeof *pam_php_pinned_archives;
 
@@ -283,6 +288,31 @@ static int candidate_order(const runtime_candidate *a, const runtime_candidate *
     }
     if (a->parts != b->parts) return a->parts < b->parts ? -1 : 1;
     return strcmp(a->php, b->php);
+}
+
+bool pam_php_version_older(const char *version, const char *than) {
+    runtime_candidate left = {NULL, 0, (char *)""}, right = {NULL, 0, (char *)""};
+    left.parts = version_order(version, &left.order);
+    right.parts = version_order(than, &right.order);
+    bool older = candidate_order(&left, &right) < 0;
+    free(left.order);
+    free(right.order);
+    return older;
+}
+
+char *pam_php_outdated(const char *php) {
+    if (pam_php_pinned_count == 0) return NULL;
+    char *directory = pam_path_parent(php);
+    size_t length = 0;
+    const char *name = directory ? pam_path_file_name(directory, &length) : NULL;
+    char *version = name ? pam_strndup(name, length) : NULL;
+    free(directory);
+    if (!version || !pam_php_valid_version(version, PAM_PHP_BRANCH) ||
+        !pam_php_version_older(version, pam_php_pinned_archives[0].version)) {
+        free(version);
+        return NULL;
+    }
+    return version;
 }
 
 char *pam_php_installed_in(const char *root) {

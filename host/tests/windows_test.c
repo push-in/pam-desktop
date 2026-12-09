@@ -146,6 +146,69 @@ static void archives_must_match_the_pinned_digest_or_fall_back_to_a_pinned_build
     }
 }
 
+/* The release of 2026-11-19 (PHP's security fixes), as windows.php.net's
+ * releases.json lists it; the archive was downloaded and hashed too. */
+static const char RELEASES_8_5_13[] =
+    "{\"8.5\": {\"version\": \"8.5.13\", \"nts-vs17-x64\": {\"mtime\": \"2026-11-19T14:21:43+00:00\", \"zip\": "
+    "{\"path\": \"php-8.5.13-nts-Win32-vs17-x64.zip\", \"size\": \"34.71MB\", \"sha256\": "
+    "\"4ae6c72bc0ca4f6b8f3e9b107874bae0135699f3aabe6c26a1f6103d040eea97\"}}}}";
+
+static void installs_php_8_5_13_and_refuses_another_digest_for_it(void) {
+    CHECK_STR(pam_php_pinned_archives[0].version, "8.5.13");
+    CHECK_STR(pam_php_pinned_archives[0].file, "php-8.5.13-nts-Win32-vs17-x64.zip");
+    CHECK_STR(pam_php_pinned_archives[0].sha256, "4ae6c72bc0ca4f6b8f3e9b107874bae0135699f3aabe6c26a1f6103d040eea97");
+    for (size_t index = 0; index < pam_php_pinned_count; index++)
+        CHECK(!pam_php_version_older(pam_php_pinned_archives[index].version, "8.5.13"));
+    pam_php_release release;
+    CHECK(pam_php_parse_releases((const uint8_t *)RELEASES_8_5_13, strlen(RELEASES_8_5_13), "8.5", &release) == NULL);
+    pam_php_source source;
+    CHECK(pam_php_choose_source(&release, false, &source) == NULL);
+    CHECK(source.pinned);
+    CHECK_STR(source.release.version, "8.5.13");
+    CHECK_STR(source.url, DOWNLOADS "php-8.5.13-nts-Win32-vs17-x64.zip");
+    pam_php_source_free(&source);
+    /* The same file with another digest is refused, even when unpinned
+     * builds are accepted. */
+    for (int allow = 0; allow < 2; allow++) {
+        release = listed("php-8.5.13-nts-Win32-vs17-x64.zip",
+                         "2a36a2edcb7a5b9252f638fd5e4cf84d7f6e066092654220dc0b63e5cf4e9723");
+        char *error = pam_php_choose_source(&release, allow, &source);
+        CHECK(error != NULL && strstr(error, "nothing was installed"));
+        free(error);
+    }
+    /* A listed build that is not pinned, as 8.5.12-1 is now, falls back to
+     * the newest pinned one. */
+    release = listed("php-8.5.12-1-nts-Win32-vs17-x64.zip",
+                     "2a36a2edcb7a5b9252f638fd5e4cf84d7f6e066092654220dc0b63e5cf4e9723");
+    CHECK(pam_php_choose_source(&release, false, &source) == NULL);
+    CHECK_STR(source.release.version, "8.5.13");
+    CHECK_STR(source.url, DOWNLOADS "archives/php-8.5.13-nts-Win32-vs17-x64.zip");
+    pam_php_source_free(&source);
+}
+
+static void runtimes_older_than_the_pin_are_outdated(void) {
+    CHECK(pam_php_version_older("8.5.12-1", "8.5.13"));
+    CHECK(pam_php_version_older("8.5.9", "8.5.13"));
+    CHECK(pam_php_version_older("8.5.13", "8.5.13-1"));
+    CHECK(!pam_php_version_older("8.5.13", "8.5.13"));
+    CHECK(!pam_php_version_older("8.5.14", "8.5.13"));
+    CHECK(!pam_php_version_older("8.5.13-1", "8.5.13"));
+    char *root = temp_directory("pam-windows-php-pin-\xc3\xa7");
+    static const struct {
+        const char *folder, *outdated;
+    } cases[] = {{"8.5.12-1", "8.5.12-1"}, {"8.5.9", "8.5.9"}, {"8.5.13", NULL}, {"8.5.14", NULL},
+                 {"8.4.30", NULL}, {"latest", NULL}};
+    for (size_t index = 0; index < sizeof cases / sizeof *cases; index++) {
+        char *php = pam_path_join3(root, cases[index].folder, "php.exe");
+        char *outdated = pam_php_outdated(php);
+        if (cases[index].outdated) CHECK_STR(outdated, cases[index].outdated);
+        else CHECK(outdated == NULL);
+        free(outdated);
+        free(php);
+    }
+    free(root);
+}
+
 static void verifies_the_archive_digest(void) {
     char *directory = temp_directory("pam-windows-php-\xe6\x97\xa5\xe6\x9c\xac");
     CHECK(pam_mkdir_all(directory, 0777) == 0);
@@ -552,6 +615,8 @@ int main(void) {
     RUN(picks_the_non_thread_safe_x64_archive_and_its_published_digest);
     RUN(refuses_unexpected_names_versions_and_digests);
     RUN(archives_must_match_the_pinned_digest_or_fall_back_to_a_pinned_build);
+    RUN(installs_php_8_5_13_and_refuses_another_digest_for_it);
+    RUN(runtimes_older_than_the_pin_are_outdated);
     RUN(verifies_the_archive_digest);
     RUN(finds_the_newest_verified_runtime_and_the_listed_extensions);
     RUN(ca_bundles_are_pem_without_repeats);

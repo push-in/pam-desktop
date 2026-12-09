@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- **Windows: PHP 8.5.13.** PAM Desktop installed PHP 8.5.12-1 on Windows,
+  older than PHP's security release of 2026-11-19. It now pins the official
+  `php-8.5.13-nts-Win32-vs17-x64.zip`, with SHA-256
+  `4ae6c72bc0ca4f6b8f3e9b107874bae0135699f3aabe6c26a1f6103d040eea97` (the
+  digest windows.php.net publishes, also computed from the downloaded
+  archive). For the CLI runtime with its default extensions, 8.5.13 fixes
+  use-after-frees in the engine and the time zone cache that can lead to
+  remote code execution
+  (CVE-2026-129474, CVE-2026-129182, CVE-2026-129496), a double free in DOM
+  serialization (CVE-2026-129501), a PHAR OpenSSL signature bypass
+  (CVE-2026-128090), three session bugs (CVE-2026-126714, CVE-2026-115560,
+  CVE-2026-129481), HTTPS and FTPS URLs in mixed case sent in plaintext
+  (CVE-2026-128064), a denial of service through folded HTTP response
+  headers (CVE-2026-127960) and two URI parsing bugs (CVE-2026-48841,
+  CVE-2026-129438). Its CGI, FPM and SOAP fixes do not apply.
+- **Windows: a PHP installed before is updated.** `run` and `dev` used the
+  newest PHP PAM Desktop had installed, whatever its version, so a machine
+  that installed 8.5.12-1 kept running it after updating PAM Desktop, and
+  `pam desktop build` kept bundling it. When that PHP is older than the
+  newest pinned build, the host now asks first (`--yes` or
+  `PAM_DESKTOP_AUTO_INSTALL=1` answer for you), downloads nothing before
+  that, installs the pinned build with the same checks and uses it.
+  Declined, without a terminal or offline, it keeps the old one and says so.
+
+### Added
+
+- `scripts/check-windows-php-pin.py` fails when windows.php.net lists a PHP
+  8.5 build newer than the pinned one, or another SHA-256 for the pinned
+  archive, and prints the entry to pin.
+
 ## 2.4.1 - 2026-12-09
 
 ### Fixed
