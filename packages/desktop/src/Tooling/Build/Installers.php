@@ -20,8 +20,11 @@ final class Installers
 {
     /** The parts of the bundle a system package installs below `/opt`. */
     private const INSTALLED_BUNDLE_ENTRIES = ['app', 'bin', 'lib', 'etc', 'runtime', BundleManifest::MANIFEST];
-    /** The directories of a bundle that hold code the system must trust. */
-    private const SIGNED_DIRECTORIES = ['bin', 'lib', 'runtime'];
+    /**
+     * The directories of a bundle that hold code the system must trust. The
+     * `share` of a PAM runtime (PHP sources and ICU data) is not code.
+     */
+    private const SIGNED_DIRECTORIES = ['bin', 'lib', BundleManifest::PHP_BIN, BundleManifest::PHP_LIB, BundleManifest::PHP_EXTENSIONS, BundleManifest::PHP_ROOT.'/libexec'];
     /** The images of a launcher's icon, in pixels. */
     public const LAUNCHER_ICON_SIZES = [['16.png', 16], ['32.png', 32], ['48.png', 48], ['256.png', 256]];
 
@@ -644,13 +647,12 @@ final class Installers
     }
 
     /**
-
+     * The files of `bundle` that are signed, in the order of the manifest.
+     *
      * @return list<string>
-
      * @throws ToolingError
-
      */
-    private static function signableFiles(string $bundle): array
+    public static function signableFiles(string $bundle): array
     {
         $files = [];
         foreach (BundleManifest::files($bundle) as [$relative, $path]) {
@@ -818,9 +820,9 @@ final class Installers
     }
 
     /**
-     * Directories and what sits in a `bin` directory (or ends in `.sh`) are
-     * 0755, every other file 0644: the modes of the build machine do not
-     * leak into archives.
+     * Directories and what sits in a `bin` or `libexec` directory (or ends
+     * in `.sh`) are 0755, every other file 0644: the modes of the build
+     * machine do not leak into archives.
      *
      * @throws ToolingError
      */
@@ -854,8 +856,9 @@ final class Installers
         } else {
             $relative = (string) Path::stripPrefix($path, $root);
             $parent = Path::parent($relative);
-            $inBin = $parent !== null && in_array('bin', Path::components($parent), true);
-            $mode = ($inBin || Path::extension($path) === 'sh') ? 0755 : 0644;
+            // `libexec`: the engine a PAM runtime's `bin/pam` runs.
+            $program = $parent !== null && array_intersect(['bin', 'libexec'], Path::components($parent)) !== [];
+            $mode = ($program || Path::extension($path) === 'sh') ? 0755 : 0644;
         }
         try {
             Fs::setMode($path, $mode);
