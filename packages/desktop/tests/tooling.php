@@ -338,11 +338,12 @@ if (DIRECTORY_SEPARATOR === '/') {
     $systemRuntime = PhpRuntime::probe($linux, "{$probeRoot}/php/bin/php", $probeLauncher, 'php', [], $listed);
     $assert($systemRuntime->extensions === [['ctype', "{$probeRoot}/distro/ctype.so"], ['intl', "{$probeRoot}/distro/intl.so"]], 'any other PHP ships the extensions of its extension_dir: '.json_encode($systemRuntime->extensions));
     // PAM's own bin/php named by PAM_DESKTOP_PHP takes no `exec`: the
-    // installation it is in (share/pam next to bin/) makes it a PAM runtime.
-    foreach (['pamhome/bin', 'pamhome/share/pam', 'pamhome/lib/php/extensions', 'links/bin'] as $directory) {
+    // installation it is in (share/pam/runtime/catalog.json next to bin/)
+    // makes it a PAM runtime.
+    foreach (['pamhome/bin', 'pamhome/share/pam/runtime', 'pamhome/lib/php/extensions', 'links/bin'] as $directory) {
         @mkdir("{$probeRoot}/{$directory}", 0o700, true);
     }
-    foreach (['pamhome/bin/php', 'pamhome/lib/php/extensions/ctype.so'] as $file) {
+    foreach (['pamhome/bin/php', 'pamhome/share/pam/runtime/catalog.json', 'pamhome/lib/php/extensions/ctype.so'] as $file) {
         file_put_contents("{$probeRoot}/{$file}", '');
     }
     $pamPhp = PhpRuntime::probe($linux, "{$probeRoot}/pamhome/bin/php", $probeLauncher, 'php', [], $listed);
@@ -351,6 +352,21 @@ if (DIRECTORY_SEPARATOR === '/') {
     $linkedPhp = PhpRuntime::probe($linux, "{$probeRoot}/links/bin/php", $probeLauncher, 'php', [], $listed);
     $realPamHome = realpath("{$probeRoot}/pamhome");
     $assert($linkedPhp->extensions === [['ctype', "{$realPamHome}/lib/php/extensions/ctype.so"]], "a link to PAM's bin/php is PAM's PHP: ".json_encode($linkedPhp->extensions));
+    // Debian and Ubuntu: /usr/share/pam is Linux-PAM's (common-auth, ...),
+    // next to the distribution's /usr/bin/php8.5 and its extension_dir
+    // /usr/lib/php/<api>. That PHP is not a PAM runtime.
+    foreach (['debian/bin', 'debian/share/pam', 'debian/lib/php/20250925'] as $directory) {
+        @mkdir("{$probeRoot}/{$directory}", 0o700, true);
+    }
+    foreach (['debian/bin/php8.5', 'debian/share/pam/common-auth', 'debian/lib/php/20250925/ctype.so', 'debian/lib/php/20250925/intl.so'] as $file) {
+        file_put_contents("{$probeRoot}/{$file}", '');
+    }
+    $debianAnswer = json_encode(['version' => '8.5.13', 'extensionDir' => "{$probeRoot}/debian/lib/php/20250925", 'extensions' => ['Core', 'ctype', 'intl']]);
+    $debianLauncher = "{$probeRoot}/debian-launcher";
+    file_put_contents($debianLauncher, "#!/bin/sh\ncat <<'JSON'\n{$debianAnswer}\nJSON\n");
+    chmod($debianLauncher, 0o700);
+    $debianPhp = PhpRuntime::probe($linux, "{$probeRoot}/debian/bin/php8.5", $debianLauncher, 'php', [], $listed);
+    $assert($debianPhp->extensions === [['ctype', "{$probeRoot}/debian/lib/php/20250925/ctype.so"], ['intl', "{$probeRoot}/debian/lib/php/20250925/intl.so"]], "Linux-PAM's /usr/share/pam does not make the distribution's PHP a PAM runtime: ".json_encode($debianPhp->extensions));
 }
 
 $toolingRemove($toolingDirectory);

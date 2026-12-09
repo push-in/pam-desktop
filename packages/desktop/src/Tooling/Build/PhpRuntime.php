@@ -178,8 +178,11 @@ final class PhpRuntime
 
     /**
      * The root of the PAM installation `binary` is in: `<root>/bin/<binary>`
-     * next to `<root>/share/pam`, as named or with its links resolved
-     * (`/usr/local/bin/php` linked to `<root>/bin/php`).
+     * next to `<root>/share/pam/runtime/catalog.json`, as named or with its
+     * links resolved (`/usr/local/bin/php` linked to `<root>/bin/php`). The
+     * runtime catalog marks the installation (PAM 2.2.28 and 2.2.29 ship
+     * it); a bare `share/pam` does not: on Debian and Ubuntu `/usr/share/pam`
+     * is Linux-PAM's, next to the distribution's `/usr/bin/php8.5`.
      */
     private static function pamInstallation(string $binary): ?string
     {
@@ -187,7 +190,7 @@ final class PhpRuntime
         foreach ($real === false || $real === $binary ? [$binary] : [$binary, $real] as $path) {
             $directory = Path::parent($path);
             $root = $directory === null ? null : Path::parent($directory);
-            if ($root !== null && is_dir(Path::join($root, 'share/pam'))) {
+            if ($root !== null && is_file(Path::join($root, 'share/pam/runtime/catalog.json'))) {
                 return $root;
             }
         }
