@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.4.2 - 2026-12-09
+
+### Fixed
+
+- **`pam desktop build` with PAM on a machine that also has the
+  distribution's PHP.** A PAM runtime reports the `extension_dir` its PHP was
+  compiled with (`/usr/lib/php/<api>` in the Debian layout), which is where
+  Ubuntu's and Debian's `php8.5-*` packages put their builds. The build took
+  shared extensions from there before PAM's own `lib/php/extensions`: with
+  `php8.5-intl` installed it stopped on a library of the system
+  (`GLIBCXX_3.4.32 not found ... intl.so`), and otherwise it could ship the
+  distribution's `.so` files next to PAM's PHP. For a PAM runtime the build
+  now ships only the extensions of the installation (none for PAM 2.2.29,
+  where every extension is built in); any other PHP still ships the ones of
+  its `extension_dir`.
+- **`PAM_DESKTOP_PHP` naming a PHP outside the PAM installation.** `pam`
+  runs `pam-desktop` through `pam-run`, which exports `PHPRC` and
+  `PHP_INI_SCAN_DIR` for PAM's PHP. That PHP inherited them, read PAM's
+  configuration instead of its own and came up with only its built-in
+  extensions, so the build shipped an application without `tokenizer` that
+  failed at boot, and `dev` and `run` failed the same way. The launcher now
+  drops those two variables when `PAM_DESKTOP_PHP` is outside the
+  installation they point into; a `PHPRC` set for that PHP stays.
+
 ## 2.4.1 - 2026-12-09
 
 ### Fixed
