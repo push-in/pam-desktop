@@ -280,23 +280,28 @@ static size_t version_order(const char *name, uint32_t **order) {
     return parts;
 }
 
+/* Vec<u32>'s Ord */
+static int version_compare(const uint32_t *left, size_t left_parts, const uint32_t *right, size_t right_parts) {
+    size_t common = left_parts < right_parts ? left_parts : right_parts;
+    for (size_t index = 0; index < common; index++) {
+        if (left[index] != right[index]) return left[index] < right[index] ? -1 : 1;
+    }
+    if (left_parts != right_parts) return left_parts < right_parts ? -1 : 1;
+    return 0;
+}
+
 /* (Vec<u32>, PathBuf)'s Ord */
 static int candidate_order(const runtime_candidate *a, const runtime_candidate *b) {
-    size_t common = a->parts < b->parts ? a->parts : b->parts;
-    for (size_t index = 0; index < common; index++) {
-        if (a->order[index] != b->order[index]) return a->order[index] < b->order[index] ? -1 : 1;
-    }
-    if (a->parts != b->parts) return a->parts < b->parts ? -1 : 1;
-    return strcmp(a->php, b->php);
+    int order = version_compare(a->order, a->parts, b->order, b->parts);
+    return order ? order : strcmp(a->php, b->php);
 }
 
 bool pam_php_version_older(const char *version, const char *than) {
-    runtime_candidate left = {NULL, 0, (char *)""}, right = {NULL, 0, (char *)""};
-    left.parts = version_order(version, &left.order);
-    right.parts = version_order(than, &right.order);
-    bool older = candidate_order(&left, &right) < 0;
-    free(left.order);
-    free(right.order);
+    uint32_t *left = NULL, *right = NULL;
+    size_t left_parts = version_order(version, &left), right_parts = version_order(than, &right);
+    bool older = version_compare(left, left_parts, right, right_parts) < 0;
+    free(left);
+    free(right);
     return older;
 }
 
