@@ -1,0 +1,23 @@
+# Third-party code vendored in this repository and the license file of each
+# that ships with the host archive (scripts/package-host.sh). One line per
+# license file:
+#
+#   <vendored directory>  <license file in it>  <name under licenses/ in the archive>
+#
+# "-" "-" marks code whose license needs no file (public domain, cited in
+# NOTICE). Every directory under core/vendor/, host/vendor/ and
+# host/modules/*/vendor/ must be listed: package-host.sh refuses to pack
+# otherwise, so a new vendored library cannot ship without its license.
+# Two lines may share an archive name only with identical files.
+
+core/vendor/libvterm                LICENSE           libvterm-LICENSE
+host/vendor/bearssl                 LICENSE.txt       bearssl-LICENSE.txt
+host/vendor/monocypher              LICENCE.md        monocypher-LICENCE.md
+host/vendor/ryu                     LICENSE-Apache2   ryu-LICENSE-Apache2
+host/vendor/ryu                     LICENSE-Boost     ryu-LICENSE-Boost
+host/vendor/sqlite                  -                 -
+host/vendor/webpki-root-certs       LICENSE           webpki-root-certs-LICENSE
+host/vendor/zlib                    LICENSE           zlib-LICENSE
+host/modules/ssh/vendor/libssh2     COPYING           libssh2-COPYING
+host/modules/ssh/vendor/mbedtls     LICENSE           mbedtls-LICENSE
+host/modules/ssh/vendor/monocypher  LICENCE.md        monocypher-LICENCE.md

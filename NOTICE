@@ -21,7 +21,8 @@ written for PAM Desktop is MIT (see LICENSE). Fixes are ported between the two
 projects by hand; neither depends on the other.
 
 Third-party C code vendored in this repository, each under its own license
-(the license file sits next to the code):
+(the license file sits next to the code; the host archive carries each one in
+licenses/, listed in scripts/third-party-licenses.txt):
 
   core/vendor/libvterm              libvterm                      MIT
   host/vendor/bearssl               BearSSL (AES-GCM parts)       MIT
