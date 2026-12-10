@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.4.3 - 2026-12-10
+
 ### Security
 
 - **SSH: concurrent sessions shared libssh2's unsynchronised random
