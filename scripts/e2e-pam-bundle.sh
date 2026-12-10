@@ -82,13 +82,10 @@ launcher=$(sed -n 's/^ *"launcher": "\(.*\)",$/\1/p' "$bundle/manifest.json")
 du -sh "$bundle" "$work"/out/*.tar.gz "$work"/out/*.deb
 
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
-    number=$(mktemp)
-    Xvfb -displayfd 3 -screen 0 1280x1024x24 -nolisten tcp 3>"$number" >/dev/null 2>&1 &
-    xvfb=$!
-    for _ in $(seq 1 50); do [ -s "$number" ] && break; sleep 0.1; done
-    DISPLAY=:$(head -n 1 "$number")
-    export DISPLAY
-    rm -f "$number"
+    # shellcheck source=scripts/lib/virtual-display.sh
+    . "$root/scripts/lib/virtual-display.sh"
+    start_virtual_display 1280x1024x24 || exit 1
+    xvfb=$VIRTUAL_DISPLAY_PID
 fi
 
 # The portable archive, installed into the empty HOME by its own script;
