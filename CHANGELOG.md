@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- **SSH: ECDSA keys used by sessions at the same time.** Every SSH session
+  runs on a thread of its own, and the bundled libssh2 draws all its random
+  numbers from one Mbed TLS random generator, which was built without Mbed
+  TLS's thread safety. Two sessions authenticating at the same moment could
+  read the same random bytes, so two ECDSA signatures could share a nonce,
+  which exposes the private key to the server that receives them; concurrent
+  connections could also crash the host. Mbed TLS is now built with
+  `MBEDTLS_THREADING_C` (`host/modules/ssh/mbedtls-config/`), which locks the
+  generator, and a test signs from several sessions at once and checks that
+  no nonce repeats. Ed25519 and RSA keys were not affected. Affects 2.4.0 to
+  2.4.2; users of ECDSA keys with PAM Desktop's SSH should update, and may
+  consider rotating ECDSA keys that were used with servers they do not
+  trust.
+
 ## 2.4.2 - 2026-12-09
 
 ### Security

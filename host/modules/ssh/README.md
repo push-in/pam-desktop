@@ -9,6 +9,11 @@ limits and failure messages to PHP. It is always linked into
   Windows (sockets, poll, the wake channel, local files).
 - `vendor/`: libssh2 1.11.1, mbedTLS 3.6.2, Monocypher 4.0.2. The local patches
   are listed in `vendor/PATCHES`.
+- `mbedtls-config/`: the module's Mbed TLS settings over the vendored
+  default configuration (`MBEDTLS_USER_CONFIG_FILE`): thread safety, since
+  every session runs on a thread of its own and libssh2 shares one random
+  generator between them. Every unit that includes an Mbed TLS header is
+  built with it (this Makefile and `SSH_CFLAGS` in `host/Makefile`).
 - `assumed/`: the interfaces taken from other stages (WireMap, module reply,
   terminal hub). `standin/` implements them for the tests.
 - `tests/`:

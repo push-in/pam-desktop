@@ -29,13 +29,17 @@ else
   OPT := -O3 -g
 endif
 
+# Mbed TLS with thread safety (mbedtls-config/pam_mbedtls_config.h): in every
+# unit that includes one of its headers, since it changes their layout.
+MBED_USER := -I$(ROOT)mbedtls-config -DMBEDTLS_USER_CONFIG_FILE=\"pam_mbedtls_config.h\"
+
 ifeq ($(WINDOWS),1)
   # libssh2's hand-crafted Windows configuration (libssh2_setup.h)
-  COMMON := $(OPT) -D_GNU_SOURCE -D_WIN32_WINNT=0x0601
+  COMMON := $(OPT) -D_GNU_SOURCE -D_WIN32_WINNT=0x0601 $(MBED_USER)
   SSH2_CONFIG :=
   SYSLIBS := -static -lws2_32 -lbcrypt -lpthread
 else
-  COMMON := $(OPT) $(SANFLAGS) -fPIC -D_GNU_SOURCE
+  COMMON := $(OPT) $(SANFLAGS) -fPIC -D_GNU_SOURCE $(MBED_USER)
   SSH2_CONFIG := -DHAVE_CONFIG_H -I$(ROOT)config
   SYSLIBS := -lpthread
 endif

@@ -165,7 +165,8 @@ SSH_SOURCES = $(sort $(wildcard $(SSH_DIR)/src/*.c))
 SSH_OBJECTS = $(SSH_SOURCES:$(SSH_DIR)/src/%.c=$(SSH_BUILD)/obj/%.o)
 SSH_CFLAGS = -std=c11 -D_GNU_SOURCE -Wall -Wextra -Wshadow -Wno-unused-parameter -fPIC \
 	-I$(SSH_DIR)/include -I$(SSH_DIR)/assumed -I$(SSH_DIR)/src -I$(SSH_DIR)/vendor/libssh2/include \
-	-I$(SSH_DIR)/vendor/mbedtls/include -I$(SSH_DIR)/vendor/monocypher $(OPT) $(SANITIZE) $(CFLAGS)
+	-I$(SSH_DIR)/vendor/mbedtls/include -I$(SSH_DIR)/vendor/monocypher \
+	-I$(SSH_DIR)/mbedtls-config -DMBEDTLS_USER_CONFIG_FILE=\"pam_mbedtls_config.h\" $(OPT) $(SANITIZE) $(CFLAGS)
 SSH_RENAME = -include adapters/ssh/ssh_names.h
 SSH_HEADERS = adapters/ssh/ssh_names.h $(wildcard $(SSH_DIR)/src/*.h $(SSH_DIR)/include/*.h $(SSH_DIR)/assumed/*.h)
 SSH_VENDOR = $(SSH_BUILD)/libssh_vendor.a
