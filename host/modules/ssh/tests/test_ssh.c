@@ -9,6 +9,7 @@
  * them it is skipped. */
 #include <errno.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +22,11 @@
 #include "ssh_internal.h"
 #include "ssh_keys.h"
 #include "ssh_platform.h"
+
+#include <libssh2.h>
+#include <mbedtls/build_info.h>
+#include <mbedtls/ecdsa.h>
+#include <mbedtls/version.h>
 
 #ifdef _WIN32
 #include <direct.h>
@@ -1434,6 +1440,155 @@ static void test_platform(void)
     rmdir(dir);
 }
 
+/* Every session runs on a thread of its own, and libssh2's mbedTLS backend
+ * draws every random number (key exchange keys, kexinit cookies, padding)
+ * from one CTR_DRBG. Mbed TLS locks it only with MBEDTLS_THREADING_C: without
+ * it two sessions could read the same bytes, or corrupt the generator. */
+int _libssh2_mbedtls_random(unsigned char *buf, size_t len);
+#define RANDOM_THREADS 4
+#define RANDOM_DRAWS 20000
+static unsigned char random_draws[RANDOM_THREADS * RANDOM_DRAWS][32];
+static atomic_int random_go;
+
+static void *draw_random(void *argument)
+{
+    unsigned char(*out)[32] = argument;
+    while (!atomic_load(&random_go)) {
+    }
+    for (int i = 0; i < RANDOM_DRAWS; i++) {
+        if (_libssh2_mbedtls_random(out[i], 32) != 0)
+            memset(out[i], 0, 32); /* a failed draw counts as repeated */
+    }
+    return NULL;
+}
+
+static int compare_draws(const void *a, const void *b) { return memcmp(a, b, 32); }
+
+static void test_random_threads(void)
+{
+    /* asked of the library linked in, not of this file's flags: a stale
+     * object from an incremental build would pass an #if */
+    CHECK(mbedtls_version_check_feature("MBEDTLS_THREADING_C") == 0,
+          "Mbed TLS is built without MBEDTLS_THREADING_C");
+    CHECK(libssh2_init(0) == 0, "libssh2_init");
+    pthread_t threads[RANDOM_THREADS];
+    for (int i = 0; i < RANDOM_THREADS; i++)
+        CHECK(pthread_create(&threads[i], NULL, draw_random, random_draws[i * RANDOM_DRAWS]) == 0, "thread %d", i);
+    atomic_store(&random_go, 1);
+    for (int i = 0; i < RANDOM_THREADS; i++)
+        pthread_join(threads[i], NULL);
+    qsort(random_draws, RANDOM_THREADS * RANDOM_DRAWS, 32, compare_draws);
+    size_t repeated = 0;
+    for (size_t i = 1; i < RANDOM_THREADS * RANDOM_DRAWS; i++)
+        repeated += memcmp(random_draws[i - 1], random_draws[i], 32) == 0;
+    CHECK(repeated == 0, "%zu of %d random draws repeated across %d session threads", repeated,
+          RANDOM_THREADS * RANDOM_DRAWS, RANDOM_THREADS);
+    libssh2_exit();
+}
+
+/* The same with what the shared DRBG feeds, through raw libssh2: ECDSA
+ * signatures from libssh2's own signing function, one key and one session per
+ * thread, the threads released together before every signature (a tight loop
+ * alone rarely lines them up). A repeated r is a repeated nonce. The module
+ * itself signs with its own locked generator and deterministic ECDSA
+ * (ssh_keys.c); what it shares with libssh2 is the key exchange's randomness,
+ * which the test above covers. This one fails sooner without the lock. */
+int _libssh2_mbedtls_ecdsa_sign(LIBSSH2_SESSION *session, mbedtls_ecdsa_context *ctx,
+                                const unsigned char *hash, size_t hash_len, unsigned char **sign,
+                                size_t *sign_len);
+#define ECDSA_THREADS 2
+#define ECDSA_SIGNS 3000
+static unsigned char ecdsa_r[ECDSA_THREADS * ECDSA_SIGNS][32];
+static atomic_int ecdsa_arrived, ecdsa_round;
+
+/* A spinning barrier (pthread_barrier_t is missing on macOS), tighter than a
+ * sleeping one */
+static void ecdsa_barrier(void)
+{
+    int round = atomic_load(&ecdsa_round);
+    if (atomic_fetch_add(&ecdsa_arrived, 1) == ECDSA_THREADS - 1) {
+        atomic_store(&ecdsa_arrived, 0);
+        atomic_fetch_add(&ecdsa_round, 1);
+        return;
+    }
+    while (atomic_load(&ecdsa_round) == round) {
+    }
+}
+
+struct ecdsa_signer {
+    unsigned char (*r)[32];
+    int failed; /* sessions, keys or signatures that could not be made */
+};
+
+static int libssh2_rng(void *unused, unsigned char *out, size_t len)
+{
+    (void)unused;
+    return _libssh2_mbedtls_random(out, len);
+}
+
+static void *sign_ecdsa(void *argument)
+{
+    struct ecdsa_signer *signer = argument;
+    LIBSSH2_SESSION *session = libssh2_session_init();
+    mbedtls_ecdsa_context key;
+    mbedtls_ecdsa_init(&key);
+    if (!session || mbedtls_ecdsa_genkey(&key, MBEDTLS_ECP_DP_SECP256R1, libssh2_rng, NULL) != 0)
+        signer->failed++;
+    unsigned char hash[32];
+    memset(hash, 0x5a, sizeof hash);
+    for (int i = 0; i < ECDSA_SIGNS; i++) {
+        unsigned char *sign = NULL;
+        size_t sign_len = 0;
+        memset(signer->r[i], 0, 32);
+        ecdsa_barrier(); /* every thread reaches it every round, even after a failure */
+        if (signer->failed || _libssh2_mbedtls_ecdsa_sign(session, &key, hash, sizeof hash, &sign, &sign_len) != 0) {
+            signer->failed++;
+            continue;
+        }
+        /* string mpint r, mpint s: a 4-byte length, then r with an optional
+         * leading zero byte */
+        size_t r_len = sign_len >= 4
+            ? ((size_t)sign[0] << 24 | (size_t)sign[1] << 16 | (size_t)sign[2] << 8 | sign[3])
+            : 0;
+        const unsigned char *r = sign + 4;
+        while (r_len > 32 && *r == 0) {
+            r++;
+            r_len--;
+        }
+        if (r_len == 0 || r_len > 32 || 4 + r_len > sign_len)
+            signer->failed++;
+        else
+            memcpy(signer->r[i] + 32 - r_len, r, r_len);
+        libssh2_free(session, sign);
+    }
+    mbedtls_ecdsa_free(&key);
+    if (session)
+        libssh2_session_free(session);
+    return NULL;
+}
+
+static void test_ecdsa_threads(void)
+{
+    CHECK(libssh2_init(0) == 0, "libssh2_init");
+    pthread_t threads[ECDSA_THREADS];
+    struct ecdsa_signer signers[ECDSA_THREADS];
+    for (int i = 0; i < ECDSA_THREADS; i++) {
+        signers[i] = (struct ecdsa_signer){.r = &ecdsa_r[i * ECDSA_SIGNS], .failed = 0};
+        CHECK(pthread_create(&threads[i], NULL, sign_ecdsa, &signers[i]) == 0, "thread %d", i);
+    }
+    for (int i = 0; i < ECDSA_THREADS; i++) {
+        pthread_join(threads[i], NULL);
+        CHECK(signers[i].failed == 0, "thread %d: %d failures", i, signers[i].failed);
+    }
+    qsort(ecdsa_r, ECDSA_THREADS * ECDSA_SIGNS, 32, compare_draws);
+    size_t repeated = 0;
+    for (size_t i = 1; i < ECDSA_THREADS * ECDSA_SIGNS; i++)
+        repeated += memcmp(ecdsa_r[i - 1], ecdsa_r[i], 32) == 0;
+    CHECK(repeated == 0, "%zu of %d ECDSA signatures repeated r (the nonce) across %d session threads",
+          repeated, ECDSA_THREADS * ECDSA_SIGNS, ECDSA_THREADS);
+    libssh2_exit();
+}
+
 int main(int argc, char **argv)
 {
     ssh_net_start(); /* the raw sockets of the tests themselves (Windows) */
@@ -1453,6 +1608,8 @@ int main(int argc, char **argv)
         {"permits_bound_their_counter", test_permits},
         {"sftp_helpers", test_sftp_helpers},
         {"key_errors", test_keys_errors},
+        {"random_bytes_stay_distinct_across_session_threads", test_random_threads},
+        {"ecdsa_nonces_stay_distinct_across_session_threads", test_ecdsa_threads},
         {"platform_layer", test_platform},
         {"calls_without_a_session_fail_and_nothing_starts", test_without_session},
         {"a_refused_connection_fails_and_the_runtime_stops_again", test_refused},

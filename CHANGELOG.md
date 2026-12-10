@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+## 2.4.3 - 2026-12-10
+
+### Security
+
+- **SSH: concurrent sessions shared libssh2's unsynchronised random
+  generator.** Every SSH session runs on a thread of its own, and the bundled
+  libssh2 draws its random numbers (key exchange keys, kexinit cookies,
+  packet padding) from one Mbed TLS CTR_DRBG, which was built without Mbed
+  TLS's thread safety. Sessions connecting at the same moment could read the
+  same random bytes, or corrupt the generator and crash the host. User
+  authentication was not affected: the module signs with its own locked
+  generator and deterministic ECDSA. Mbed TLS is now built with
+  `MBEDTLS_THREADING_C` (`host/modules/ssh/mbedtls-config/`), the user config
+  is a prerequisite of every object built against Mbed TLS (an incremental
+  build no longer keeps objects from before), and the module refuses to
+  connect (`handshake-failed: Mbed TLS built without MBEDTLS_THREADING_C`) if
+  the library linked in lacks it. Tests draw from several session threads at
+  once and check that nothing repeats. Affects 2.4.0 to 2.4.2.
+
 ## 2.4.2 - 2026-12-09
 
 ### Security

@@ -29,13 +29,21 @@ else
   OPT := -O3 -g
 endif
 
+# Mbed TLS with thread safety (mbedtls-config/pam_mbedtls_config.h): in every
+# unit that includes one of its headers, since it changes their layout.
+MBED_USER := -I$(ROOT)mbedtls-config -DMBEDTLS_USER_CONFIG_FILE=\"pam_mbedtls_config.h\"
+# What every such object is built from besides its source: an incremental
+# build that kept objects from before a change here would mix layouts.
+MBED_DEPS := $(ROOT)mbedtls-config/pam_mbedtls_config.h $(ROOT)Makefile \
+  $(wildcard $(V)/mbedtls/include/mbedtls/*.h $(V)/mbedtls/include/psa/*.h)
+
 ifeq ($(WINDOWS),1)
   # libssh2's hand-crafted Windows configuration (libssh2_setup.h)
-  COMMON := $(OPT) -D_GNU_SOURCE -D_WIN32_WINNT=0x0601
+  COMMON := $(OPT) -D_GNU_SOURCE -D_WIN32_WINNT=0x0601 $(MBED_USER)
   SSH2_CONFIG :=
   SYSLIBS := -static -lws2_32 -lbcrypt -lpthread
 else
-  COMMON := $(OPT) $(SANFLAGS) -fPIC -D_GNU_SOURCE
+  COMMON := $(OPT) $(SANFLAGS) -fPIC -D_GNU_SOURCE $(MBED_USER)
   SSH2_CONFIG := -DHAVE_CONFIG_H -I$(ROOT)config
   SYSLIBS := -lpthread
 endif
@@ -70,19 +78,19 @@ STANDIN_LIB := $(BUILD)/libpam_ssh_standin.a
 all: $(LIB) $(VENDOR_LIB)
 vendor: $(VENDOR_LIB)
 
-$(OBJ)/mbedtls/%.o: $(V)/mbedtls/library/%.c
+$(OBJ)/mbedtls/%.o: $(V)/mbedtls/library/%.c $(MBED_DEPS)
 	@mkdir -p $(dir $@)
 	$(CC) $(MBED_CFLAGS) -c $< -o $@
-$(OBJ)/libssh2/%.o: $(V)/libssh2/src/%.c
+$(OBJ)/libssh2/%.o: $(V)/libssh2/src/%.c $(MBED_DEPS)
 	@mkdir -p $(dir $@)
 	$(CC) $(SSH2_CFLAGS) -c $< -o $@
 $(OBJ)/monocypher/%.o: $(V)/monocypher/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(MONO_CFLAGS) -c $< -o $@
-$(OBJ)/pam/%.o: $(ROOT)src/%.c $(wildcard $(ROOT)src/*.h $(ROOT)include/*.h $(ROOT)assumed/*.h)
+$(OBJ)/pam/%.o: $(ROOT)src/%.c $(wildcard $(ROOT)src/*.h $(ROOT)include/*.h $(ROOT)assumed/*.h) $(MBED_DEPS)
 	@mkdir -p $(dir $@)
 	$(CC) $(PAM_CFLAGS) -c $< -o $@
-$(OBJ)/standin/%.o: $(ROOT)standin/%.c $(wildcard $(ROOT)assumed/*.h)
+$(OBJ)/standin/%.o: $(ROOT)standin/%.c $(wildcard $(ROOT)assumed/*.h) $(MBED_DEPS)
 	@mkdir -p $(dir $@)
 	$(CC) $(PAM_CFLAGS) -c $< -o $@
 
@@ -95,9 +103,9 @@ $(STANDIN_LIB): $(STANDIN_OBJ)
 
 LINK := $(LIB) $(STANDIN_LIB) $(VENDOR_LIB) $(SYSLIBS)
 
-$(BUILD)/test_ssh$(EXE): $(ROOT)tests/test_ssh.c $(LIB) $(STANDIN_LIB) $(VENDOR_LIB)
+$(BUILD)/test_ssh$(EXE): $(ROOT)tests/test_ssh.c $(LIB) $(STANDIN_LIB) $(VENDOR_LIB) $(MBED_DEPS)
 	$(CC) $(PAM_CFLAGS) -I$(ROOT)standin $< -o $@ $(LINK)
-$(BUILD)/ssh_parity_driver$(EXE): $(ROOT)tests/ssh_parity_driver.c $(LIB) $(STANDIN_LIB) $(VENDOR_LIB)
+$(BUILD)/ssh_parity_driver$(EXE): $(ROOT)tests/ssh_parity_driver.c $(LIB) $(STANDIN_LIB) $(VENDOR_LIB) $(MBED_DEPS)
 	$(CC) $(PAM_CFLAGS) -I$(ROOT)standin $< -o $@ $(LINK)
 
 $(BUILD)/argon2_helper$(EXE): $(ROOT)tests/argon2_helper.c $(V)/monocypher/monocypher.c
