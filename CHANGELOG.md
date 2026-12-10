@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Fixed
+
+- **The host archive carries the licenses of the code it contains.** The
+  `pam-desktop-<version>-<target>.tar.gz` of every 2.x release held only
+  `LICENSE`, `NOTICE` and the binary, while `NOTICE` points to a
+  `LICENSE-APACHE` that was not there and the host links code under
+  Apache-2.0 (Mbed TLS, Ryu, the code copied from PAM Native) and BSD
+  (libssh2, Monocypher) licenses, which ask for a copy with the binary. The
+  archive now also holds `LICENSE-APACHE` and `licenses/`, one file per
+  vendored library (`licenses/libssh2-COPYING`, `licenses/mbedtls-LICENSE`…).
+  The list lives in `scripts/third-party-licenses.txt`, and
+  `scripts/package-host.sh` refuses to pack when a directory under
+  `core/vendor/`, `host/vendor/` or `host/modules/*/vendor/` is not listed or
+  a listed license file is missing. `scripts/test-package-host.sh` checks it.
+
 ## 2.4.3 - 2026-12-10
 
 ### Security
