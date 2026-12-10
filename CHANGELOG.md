@@ -37,6 +37,19 @@
     key with 10,000,001 iterations held the session thread for about 12 s, and one with the
     largest count (2³¹ − 1) for about 45 minutes. `ssh-keygen` and OpenSSL write 2,048.
 
+### Tooling
+
+- `scripts/e2e-pam-bundle.sh` and `scripts/e2e.sh` wait up to 30 s
+  (`PAM_XVFB_TIMEOUT`) for their private Xvfb, not 5 s, and check that the
+  display answers. When Xvfb exits or reports nothing, they now stop with
+  Xvfb's output instead of exporting an empty `DISPLAY=:`. That empty
+  `DISPLAY` made every artifact fail later with `Failed to open display` and
+  held the 2.4.2 release three times. Both scripts use
+  `scripts/lib/virtual-display.sh`, which `scripts/test-virtual-display.sh`
+  tests with stand-ins: an Xvfb that starts 8 s late, one that exits, one
+  that never reports a display and one that reports a display it does not
+  serve.
+
 ## 2.4.3 - 2026-12-10
 
 ### Security
