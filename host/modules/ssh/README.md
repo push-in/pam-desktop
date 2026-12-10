@@ -13,7 +13,9 @@ limits and failure messages to PHP. It is always linked into
   default configuration (`MBEDTLS_USER_CONFIG_FILE`): thread safety, since
   every session runs on a thread of its own and libssh2 shares one random
   generator between them. Every unit that includes an Mbed TLS header is
-  built with it (this Makefile and `SSH_CFLAGS` in `host/Makefile`).
+  built with it (this Makefile and `SSH_CFLAGS` in `host/Makefile`), and has
+  it as a prerequisite. The module checks the linked library at the first
+  connection and refuses to connect without `MBEDTLS_THREADING_C`.
 - `assumed/`: the interfaces taken from other stages (WireMap, module reply,
   terminal hub). `standin/` implements them for the tests.
 - `tests/`:

@@ -11,6 +11,7 @@
 
 #include <mbedtls/base64.h>
 #include <mbedtls/sha256.h>
+#include <mbedtls/version.h>
 
 /* libssh2 internal: reads and handles one packet (transport.h). */
 int _libssh2_transport_read(LIBSSH2_SESSION *session);
@@ -851,12 +852,31 @@ static bool no_common_algorithm(LIBSSH2_SESSION *session)
 
 static pthread_once_t libssh2_once = PTHREAD_ONCE_INIT;
 static int libssh2_ready = -1;
-static void libssh2_start(void) { libssh2_ready = libssh2_init(0); }
+static bool mbedtls_unlocked;
+
+/* Every session runs on a thread of its own and libssh2 draws its random
+ * numbers from one Mbed TLS generator, which is locked only when the library
+ * was built with MBEDTLS_THREADING_C (mbedtls-config/). A library built
+ * without it (a stale object in an incremental build, a build that lost the
+ * user config) is refused instead of shared between threads. */
+static void libssh2_start(void)
+{
+    if (mbedtls_version_check_feature("MBEDTLS_THREADING_C") != 0) {
+        mbedtls_unlocked = true;
+        return;
+    }
+    libssh2_ready = libssh2_init(0);
+}
 
 static int establish(ssh_conn *conn, host_key *seen, ssh_err *err)
 {
     int64_t deadline = ssh_now_ms() + conn->options.timeout_ms;
     pthread_once(&libssh2_once, libssh2_start);
+    if (mbedtls_unlocked) {
+        snprintf(err->text, sizeof(err->text),
+                 "handshake-failed: Mbed TLS built without MBEDTLS_THREADING_C");
+        return -1;
+    }
     if (libssh2_ready != 0) {
         snprintf(err->text, sizeof(err->text), "handshake-failed");
         return -1;

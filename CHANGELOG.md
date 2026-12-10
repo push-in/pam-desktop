@@ -4,19 +4,20 @@
 
 ### Security
 
-- **SSH: ECDSA keys used by sessions at the same time.** Every SSH session
-  runs on a thread of its own, and the bundled libssh2 draws all its random
-  numbers from one Mbed TLS random generator, which was built without Mbed
-  TLS's thread safety. Two sessions authenticating at the same moment could
-  read the same random bytes, so two ECDSA signatures could share a nonce,
-  which exposes the private key to the server that receives them; concurrent
-  connections could also crash the host. Mbed TLS is now built with
-  `MBEDTLS_THREADING_C` (`host/modules/ssh/mbedtls-config/`), which locks the
-  generator, and a test signs from several sessions at once and checks that
-  no nonce repeats. Ed25519 and RSA keys were not affected. Affects 2.4.0 to
-  2.4.2; users of ECDSA keys with PAM Desktop's SSH should update, and may
-  consider rotating ECDSA keys that were used with servers they do not
-  trust.
+- **SSH: concurrent sessions shared libssh2's unsynchronised random
+  generator.** Every SSH session runs on a thread of its own, and the bundled
+  libssh2 draws its random numbers (key exchange keys, kexinit cookies,
+  packet padding) from one Mbed TLS CTR_DRBG, which was built without Mbed
+  TLS's thread safety. Sessions connecting at the same moment could read the
+  same random bytes, or corrupt the generator and crash the host. User
+  authentication was not affected: the module signs with its own locked
+  generator and deterministic ECDSA. Mbed TLS is now built with
+  `MBEDTLS_THREADING_C` (`host/modules/ssh/mbedtls-config/`), the user config
+  is a prerequisite of every object built against Mbed TLS (an incremental
+  build no longer keeps objects from before), and the module refuses to
+  connect (`handshake-failed: Mbed TLS built without MBEDTLS_THREADING_C`) if
+  the library linked in lacks it. Tests draw from several session threads at
+  once and check that nothing repeats. Affects 2.4.0 to 2.4.2.
 
 ## 2.4.2 - 2026-12-09
 

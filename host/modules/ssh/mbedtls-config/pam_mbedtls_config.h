@@ -4,7 +4,7 @@
  * released).
  *
  * Every SSH session runs on a thread of its own, and libssh2's mbedTLS
- * backend draws every random number (ECDSA nonces, Diffie-Hellman exponents,
+ * backend draws every random number (key exchange keys, kexinit cookies,
  * padding) from one global CTR_DRBG. Without MBEDTLS_THREADING_C,
  * mbedtls_ctr_drbg_random() does not lock it, and two sessions could read
  * the same output.

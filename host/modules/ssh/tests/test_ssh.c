@@ -26,6 +26,7 @@
 #include <libssh2.h>
 #include <mbedtls/build_info.h>
 #include <mbedtls/ecdsa.h>
+#include <mbedtls/version.h>
 
 #ifdef _WIN32
 #include <direct.h>
@@ -1440,10 +1441,9 @@ static void test_platform(void)
 }
 
 /* Every session runs on a thread of its own, and libssh2's mbedTLS backend
- * draws every random number (ECDSA nonces among them) from one CTR_DRBG.
- * Mbed TLS locks it only with MBEDTLS_THREADING_C: without it two threads
- * could read the same bytes, and two ECDSA logins at the same moment then
- * sign with the same nonce, which gives the private key away. */
+ * draws every random number (key exchange keys, kexinit cookies, padding)
+ * from one CTR_DRBG. Mbed TLS locks it only with MBEDTLS_THREADING_C: without
+ * it two sessions could read the same bytes, or corrupt the generator. */
 int _libssh2_mbedtls_random(unsigned char *buf, size_t len);
 #define RANDOM_THREADS 4
 #define RANDOM_DRAWS 20000
@@ -1466,9 +1466,10 @@ static int compare_draws(const void *a, const void *b) { return memcmp(a, b, 32)
 
 static void test_random_threads(void)
 {
-#if !defined(MBEDTLS_THREADING_C)
-    CHECK(0, "Mbed TLS is built without MBEDTLS_THREADING_C");
-#endif
+    /* asked of the library linked in, not of this file's flags: a stale
+     * object from an incremental build would pass an #if */
+    CHECK(mbedtls_version_check_feature("MBEDTLS_THREADING_C") == 0,
+          "Mbed TLS is built without MBEDTLS_THREADING_C");
     CHECK(libssh2_init(0) == 0, "libssh2_init");
     pthread_t threads[RANDOM_THREADS];
     for (int i = 0; i < RANDOM_THREADS; i++)
@@ -1485,11 +1486,13 @@ static void test_random_threads(void)
     libssh2_exit();
 }
 
-/* The same with what the shared DRBG feeds: ECDSA signatures through
- * libssh2's own signing function, one key and one session per thread, the
- * threads released together before every signature, as two logins answered
- * at the same moment (a tight loop alone rarely lines them up). A repeated r
- * is a repeated nonce. */
+/* The same with what the shared DRBG feeds, through raw libssh2: ECDSA
+ * signatures from libssh2's own signing function, one key and one session per
+ * thread, the threads released together before every signature (a tight loop
+ * alone rarely lines them up). A repeated r is a repeated nonce. The module
+ * itself signs with its own locked generator and deterministic ECDSA
+ * (ssh_keys.c); what it shares with libssh2 is the key exchange's randomness,
+ * which the test above covers. This one fails sooner without the lock. */
 int _libssh2_mbedtls_ecdsa_sign(LIBSSH2_SESSION *session, mbedtls_ecdsa_context *ctx,
                                 const unsigned char *hash, size_t hash_len, unsigned char **sign,
                                 size_t *sign_len);

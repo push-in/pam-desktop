@@ -168,10 +168,15 @@ SSH_CFLAGS = -std=c11 -D_GNU_SOURCE -Wall -Wextra -Wshadow -Wno-unused-parameter
 	-I$(SSH_DIR)/vendor/mbedtls/include -I$(SSH_DIR)/vendor/monocypher \
 	-I$(SSH_DIR)/mbedtls-config -DMBEDTLS_USER_CONFIG_FILE=\"pam_mbedtls_config.h\" $(OPT) $(SANITIZE) $(CFLAGS)
 SSH_RENAME = -include adapters/ssh/ssh_names.h
-SSH_HEADERS = adapters/ssh/ssh_names.h $(wildcard $(SSH_DIR)/src/*.h $(SSH_DIR)/include/*.h $(SSH_DIR)/assumed/*.h)
+# The Mbed TLS user config changes the layout of Mbed TLS structures, so it
+# (and the flags in these Makefiles) is a prerequisite of every object built
+# against Mbed TLS headers: an incremental build must not mix layouts.
+SSH_MBED_DEPS = $(SSH_DIR)/mbedtls-config/pam_mbedtls_config.h $(SSH_DIR)/Makefile Makefile
+SSH_HEADERS = adapters/ssh/ssh_names.h $(wildcard $(SSH_DIR)/src/*.h $(SSH_DIR)/include/*.h $(SSH_DIR)/assumed/*.h) \
+	$(SSH_MBED_DEPS)
 SSH_VENDOR = $(SSH_BUILD)/libssh_vendor.a
 
-$(SSH_UPSTREAM)/libpam_ssh_standin.a:
+$(SSH_UPSTREAM)/libpam_ssh_standin.a: $(SSH_MBED_DEPS)
 	$(MAKE) -C $(SSH_DIR) BUILD=$(SSH_UPSTREAM) SAN=$(if $(SANITIZE),1,) all $(SSH_UPSTREAM)/libpam_ssh_standin.a
 
 # libssh2 + mbedTLS without Monocypher (the host's ed25519.o holds it whole).
