@@ -162,6 +162,11 @@ mv "$CASE/artifacts/pam-desktop-${LINUX}/$HOST" "$CASE/elsewhere.tar.gz"
 ln -s "$CASE/elsewhere.tar.gz" "$CASE/artifacts/pam-desktop-${LINUX}/$HOST"
 refuses 'a symbolic link' 'is not a regular file'
 
+fixture symlinked-directory
+mv "$CASE/artifacts/pam-desktop-${LINUX}" "$CASE/elsewhere"
+ln -s "$CASE/elsewhere" "$CASE/artifacts/pam-desktop-${LINUX}"
+refuses 'a symbolic link in place of an artifact directory' 'is not a directory'
+
 fixture output-not-empty
 mkdir -p "$CASE/release" && printf 'x\n' >"$CASE/release/pam-desktop-old.tar.gz"
 refuses 'an output directory with files' 'is not empty'
