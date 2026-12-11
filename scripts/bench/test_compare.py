@@ -169,7 +169,8 @@ class NeedsBenchTest(unittest.TestCase):
             "host/adapters/ssh/ssh_core_driver.c", "packages/ssh/src/SshSession.php",
             "packages/desktop/src/App.php", "packages/desktop/bin/pam-desktop", "packages/desktop-ui/src/Button.php",
             "composer.json", "examples/vscode/index.php", "examples/slack/tests/e2e.json", "examples/terminal/index.php",
-            "scripts/bench/compare.py", "scripts/e2e-setup.sh", ".github/workflows/platforms.yml",
+            "scripts/bench/compare.py", "scripts/e2e-setup.sh", "scripts/package-host.sh",
+            ".github/workflows/platforms.yml",
             "something/new.c",
         ):
             with self.subTest(path=path):
@@ -183,7 +184,7 @@ class NeedsBenchTest(unittest.TestCase):
             "backends/gtk/tests/run.sh", "packages/ssh/phpunit.xml.dist",
             "backends/win32/src/window.c", "host/windows/pam-desktop.rc",
             "examples/chat/index.php", "examples/showcase/index.php",
-            ".github/workflows/ci.yml", ".github/workflows/release.yml", "scripts/package-host.sh",
+            ".github/workflows/ci.yml", ".github/workflows/release.yml", "scripts/check-glibc.sh",
         ):
             with self.subTest(path=path):
                 self.assertFalse(needs_bench(path))
@@ -198,6 +199,42 @@ class NeedsBenchTest(unittest.TestCase):
         self.assertIn("core/src/a.c", code.stderr)
         empty = subprocess.run([sys.executable, script], input="", capture_output=True, text=True)
         self.assertEqual(empty.stdout, "false\n")
+
+    def test_the_workflow_diff_lists_both_sides_of_a_rename(self):
+        """platforms.yml's own `git diff`, run on a repository where a measured
+        file moved to docs/: without --no-renames it lists docs/ only."""
+        import re
+        import shutil
+        import subprocess
+        import tempfile
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        with open(os.path.join(root, ".github", "workflows", "platforms.yml")) as f:
+            commands = re.findall(r'git diff [^)\n]*"\$\{BASE\}\.\.\.HEAD"', f.read())
+        self.assertEqual(len(commands), 1, commands)
+        if shutil.which("git") is None:
+            self.skipTest("git is not installed")
+        with tempfile.TemporaryDirectory() as repo:
+            def git(*args):
+                return subprocess.run(
+                    ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                    cwd=repo, check=True, capture_output=True, text=True,
+                ).stdout
+            git("init", "-q")
+            os.makedirs(os.path.join(repo, "host", "src"))
+            os.makedirs(os.path.join(repo, "docs"))
+            with open(os.path.join(repo, "host", "src", "host.c"), "w") as f:
+                f.write("int main(void) { return 0; }\n" * 20)
+            git("add", "-A")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD").strip()
+            git("mv", "host/src/host.c", "docs/host.c")
+            git("commit", "-qm", "move")
+            paths = subprocess.run(
+                ["bash", "-c", commands[0]], cwd=repo, env={**os.environ, "BASE": base},
+                check=True, capture_output=True, text=True,
+            ).stdout.split()
+        self.assertIn("host/src/host.c", paths)
+        self.assertTrue(any(needs_bench(path) for path in paths))
 
 
 if __name__ == "__main__":
