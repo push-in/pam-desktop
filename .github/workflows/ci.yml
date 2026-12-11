@@ -71,6 +71,7 @@ jobs:
           sh -n scripts/package-host.sh scripts/test-host-cache.sh scripts/check-glibc.sh
           php -l packages/desktop/bin/pam-desktop
           scripts/test-host-cache.sh
+          python3 -m unittest discover -s scripts/bench -p 'test_*.py'
       - name: The counter example opens a window
         run: |
           composer install --no-interaction --prefer-dist
