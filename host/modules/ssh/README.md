@@ -7,7 +7,7 @@ limits and failure messages to PHP. It is always linked into
 
 - `src/`: the module. `ssh_platform.[ch]` holds what differs between POSIX and
   Windows (sockets, poll, the wake channel, local files).
-- `vendor/`: libssh2 1.11.1, mbedTLS 3.6.2, Monocypher 4.0.2. The local patches
+- `vendor/`: libssh2 1.11.1, mbedTLS 3.6.8, Monocypher 4.0.2. The local patches
   are listed in `vendor/PATCHES`.
 - `mbedtls-config/`: the module's Mbed TLS settings over the vendored
   default configuration (`MBEDTLS_USER_CONFIG_FILE`): thread safety, since
@@ -22,6 +22,8 @@ limits and failure messages to PHP. It is always linked into
   - `test_ssh.c`: the Rust unit tests and `tests.rs`, ported.
   - `sshd_container.sh`, `make_test_keys.py`: a throwaway OpenSSH server and
     user keys in every supported format.
+  - `sshd_local.sh`: OpenSSH run as the current user (no root, no container,
+    key authentication only), with its log, for the host key test.
   - `parity.py`, `ssh_parity_driver.c`: the same scenario run through C and
     the pinned Rust reference driver ([Parity](../../../docs/parity.md)).
   - `wine.sh`: the Windows build and its unit tests under Wine.
@@ -36,6 +38,14 @@ PAM_SSH_TEST_PORT=22922 PAM_SSH_TEST_PASSWORD=pam-test-pass \
   PAM_SSH_TEST_KEY=/tmp/sshd/keys/id_ed25519 PAM_SSH_TEST_KEYS=/tmp/sshd/keys /tmp/b/test_ssh
 sh tests/sshd_container.sh stop /tmp/sshd
 sh tests/wine.sh /tmp/bw                    # MinGW-w64 build + Wine, in Docker
+```
+
+The host key test (`requireKnownHostKey`) also runs without a container:
+
+```
+sh tests/sshd_local.sh start /tmp/sshd-local 22923 > /tmp/sshd-local.env
+(set -a; . /tmp/sshd-local.env; /tmp/b/test_ssh require_known_host_key)
+sh tests/sshd_local.sh stop /tmp/sshd-local
 ```
 
 ## Where it differs from the Rust module

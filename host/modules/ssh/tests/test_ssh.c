@@ -6,7 +6,12 @@
  * PAM_SSH_TEST_KEY (a private key file), optional PAM_SSH_TEST_HOST and
  * PAM_SSH_TEST_USER, and PAM_SSH_TEST_KEYS (a directory with a keys.txt
  * manifest: `<file> <passphrase|-> <ok|expected failure>` per line). Without
- * them it is skipped. */
+ * them it is skipped.
+ *
+ * The host key confirmation test needs PAM_SSH_TEST_PORT and a key or a
+ * password; with PAM_SSH_TEST_SSHD_LOG, the server's log at LogLevel DEBUG
+ * (tests/sshd_local.sh), it also checks that no authentication request
+ * reached the server. */
 #include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -24,8 +29,10 @@
 #include "ssh_platform.h"
 
 #include <libssh2.h>
+#include <mbedtls/asn1.h>
 #include <mbedtls/build_info.h>
 #include <mbedtls/ecdsa.h>
+#include <mbedtls/pkcs5.h>
 #include <mbedtls/version.h>
 
 #ifdef _WIN32
@@ -88,6 +95,11 @@ static void set_text(pam_wiremap *map, const char *key, const char *value)
 static void set_int(pam_wiremap *map, const char *key, int64_t value)
 {
     pam_wiremap_insert_integer(map, key, value);
+}
+
+static void set_bool(pam_wiremap *map, const char *key, bool value)
+{
+    pam_wiremap_insert_boolean(map, key, value);
 }
 
 static char *text_of(const pam_wiremap *map, const char *key)
@@ -279,6 +291,56 @@ static void test_fingerprints(void)
     CHECK(o.host && strcmp(o.host, "::1") == 0);
     CHECK(o.expected && strcmp(o.expected, "AAAA") == 0);
     ssh_options_clear(&o);
+    pam_wiremap_free(map);
+
+    /* A pin of another type fails instead of being read as no pin, which
+       would accept any host key. */
+    for (int kind = 0; kind < 3; kind++) {
+        map = map_of("host", "example.test", "username", "root", "password", "x", NULL);
+        if (kind == 0)
+            CHECK(pam_wiremap_insert_bytes(map, "expectedFingerprint", (const uint8_t *)"AAAA", 4));
+        else if (kind == 1)
+            set_int(map, "expectedFingerprint", 1234);
+        else
+            set_bool(map, "expectedFingerprint", true);
+        err.text[0] = 0;
+        CHECK(ssh_options_parse(map, &o, &err) < 0, "kind %d", kind);
+        CHECK(strcmp(err.text, "ssh: expectedFingerprint is invalid") == 0, "kind %d: %s", kind, err.text);
+        pam_wiremap_free(map);
+    }
+    /* Empty text is still no pin (the PHP layer omits ''). */
+    map = map_of("host", "example.test", "username", "root", "password", "x", NULL);
+    set_text(map, "expectedFingerprint", "");
+    CHECK(ssh_options_parse(map, &o, &err) == 0, "%s", err.text);
+    CHECK(!o.expected);
+    ssh_options_clear(&o);
+    pam_wiremap_free(map);
+}
+
+/* requireKnownHostKey is off unless asked for. A value the WireMap cannot read
+ * as a boolean (it reads integers as `!= 0`) fails rather than turning the
+ * protection off. */
+static void test_require_known_host_key_option(void)
+{
+    ssh_options o;
+    ssh_err err = {{0}};
+    pam_wiremap *map = map_of("host", "example.test", "username", "root", "password", "secret", NULL);
+    CHECK(ssh_options_parse(map, &o, &err) == 0, "%s", err.text);
+    CHECK(!o.require_known_host_key);
+    ssh_options_clear(&o);
+    for (int value = 0; value < 4; value++) {
+        if (value < 2)
+            set_bool(map, "requireKnownHostKey", value == 1);
+        else
+            set_int(map, "requireKnownHostKey", value - 2);
+        CHECK(ssh_options_parse(map, &o, &err) == 0, "%s", err.text);
+        CHECK(o.require_known_host_key == (value % 2 == 1), "case %d", value);
+        ssh_options_clear(&o);
+    }
+    set_text(map, "requireKnownHostKey", "true");
+    err.text[0] = 0;
+    CHECK(ssh_options_parse(map, &o, &err) < 0);
+    CHECK(strcmp(err.text, "ssh: requireKnownHostKey must be true or false") == 0, "%s", err.text);
     pam_wiremap_free(map);
 }
 
@@ -591,6 +653,90 @@ static void test_keys_errors(void)
     CHECK(error && strcmp(error, SSH_KEY_UNREADABLE) == 0, "%s", error);
 }
 
+/* PBES2-params (RFC 8018) as an encrypted PKCS#8 key carries them: PBKDF2
+ * with HMAC-SHA256, a fixed salt and the given iteration count, then
+ * AES-256-CBC. Returns the length of the SEQUENCE's contents, which is what
+ * mbedtls_pkcs5_pbes2_ext() reads (ssh_keys.c, decode_pkcs8_encrypted). */
+static size_t pbes2_params(uint8_t *out, uint32_t iterations)
+{
+    static const uint8_t pbkdf2[] = {0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x05, 0x0c};
+    static const uint8_t hmac_sha256[] = {0x30, 0x0c, 0x06, 0x08, 0x2a, 0x86, 0x48, 0x86,
+                                          0xf7, 0x0d, 0x02, 0x09, 0x05, 0x00};
+    static const uint8_t aes256_cbc[] = {0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x2a};
+    uint8_t count[5];
+    size_t count_length = 0;
+    for (int shift = 24; shift >= 0; shift -= 8) {
+        uint8_t byte = (uint8_t)(iterations >> shift);
+        if (count_length == 0 && byte == 0 && shift > 0)
+            continue;
+        if (count_length == 0 && (byte & 0x80))
+            count[count_length++] = 0; /* a positive INTEGER */
+        count[count_length++] = byte;
+    }
+    uint8_t kdf_params[64];
+    size_t k = 0;
+    kdf_params[k++] = 0x04; /* salt */
+    kdf_params[k++] = 16;
+    memset(kdf_params + k, 0x5a, 16);
+    k += 16;
+    kdf_params[k++] = 0x02;
+    kdf_params[k++] = (uint8_t)count_length;
+    memcpy(kdf_params + k, count, count_length);
+    k += count_length;
+    memcpy(kdf_params + k, hmac_sha256, sizeof(hmac_sha256));
+    k += sizeof(hmac_sha256);
+
+    size_t n = 0;
+    out[n++] = 0x30; /* keyDerivationFunc */
+    out[n++] = (uint8_t)(sizeof(pbkdf2) + 2 + k);
+    memcpy(out + n, pbkdf2, sizeof(pbkdf2));
+    n += sizeof(pbkdf2);
+    out[n++] = 0x30;
+    out[n++] = (uint8_t)k;
+    memcpy(out + n, kdf_params, k);
+    n += k;
+    out[n++] = 0x30; /* encryptionScheme, with its IV */
+    out[n++] = (uint8_t)(sizeof(aes256_cbc) + 18);
+    memcpy(out + n, aes256_cbc, sizeof(aes256_cbc));
+    n += sizeof(aes256_cbc);
+    out[n++] = 0x04;
+    out[n++] = 16;
+    memset(out + n, 0xa5, 16);
+    n += 16;
+    return n;
+}
+
+/* An encrypted PKCS#8 key names its own PBKDF2 iteration count. mbedTLS 3.6.8
+ * refuses more than MBEDTLS_PK_DECRYPT_MAX_ITERATIONS (10,000,000) before
+ * deriving anything, so a crafted key cannot hold the session thread
+ * (CVE-2026-50582): with 3.6.2, 10,000,001 iterations took about 12 s, and
+ * 2^31 - 1 about 45 min. The same parameters with 2,048 iterations (what
+ * ssh-keygen and OpenSSL write) are derived, and only the decryption of this
+ * made-up ciphertext fails. The key files themselves are in the key matrix
+ * (make_test_keys.py, ecdsa256_pkcs8_over_cap). */
+static void test_pbkdf2_iteration_cap(void)
+{
+    uint8_t buffer[128], ciphertext[32], plain[32];
+    memset(ciphertext, 0x3c, sizeof(ciphertext));
+    size_t plain_length = 0;
+    mbedtls_asn1_buf params = {.tag = MBEDTLS_ASN1_CONSTRUCTED | MBEDTLS_ASN1_SEQUENCE};
+    params.p = buffer;
+
+    params.len = pbes2_params(buffer, 2048);
+    int ret = mbedtls_pkcs5_pbes2_ext(&params, MBEDTLS_PKCS5_DECRYPT, (const unsigned char *)"pam-test", 8,
+                                      ciphertext, sizeof(ciphertext), plain, sizeof(plain), &plain_length);
+    CHECK(ret == MBEDTLS_ERR_PKCS5_PASSWORD_MISMATCH, "2048 iterations: -0x%04x", (unsigned)-ret);
+
+    params.len = pbes2_params(buffer, 10000001);
+    int64_t started = now_ms();
+    ret = mbedtls_pkcs5_pbes2_ext(&params, MBEDTLS_PKCS5_DECRYPT, (const unsigned char *)"pam-test", 8,
+                                  ciphertext, sizeof(ciphertext), plain, sizeof(plain), &plain_length);
+    int64_t took = now_ms() - started;
+    CHECK(ret == MBEDTLS_ERR_PKCS5_BAD_INPUT_DATA, "10,000,001 iterations: -0x%04x after %lld ms",
+          (unsigned)-ret, (long long)took);
+    CHECK(took < 500, "the refusal took %lld ms", (long long)took);
+}
+
 /* ---- tests.rs ------------------------------------------------------------------------------- */
 
 static void test_without_session(void)
@@ -609,6 +755,11 @@ static void test_without_session(void)
     char *message = call_failure(&m, "nope", empty);
     CHECK(strstr(message, "unknown method"), "%s", message);
     free(message);
+    /* features answers without a session or any network I/O. */
+    pam_wiremap *features = call_ok(&m, "features", empty);
+    bool require_known = false;
+    CHECK(features && pam_wiremap_boolean(features, "requireKnownHostKey", &require_known) && require_known);
+    pam_wiremap_free(features);
     pam_wiremap *map = map_of("transfer", "x", NULL);
     message = call_failure(&m, "sftpCancel", map);
     CHECK(strstr(message, "unknown"), "%s", message);
@@ -845,6 +996,202 @@ static pam_wiremap *connect_request(const server *s)
 }
 
 static pam_wiremap *session_map(const char *id) { return map_of("id", id, NULL); }
+
+static pam_wiremap *credentials_request(const server *s)
+{
+    pam_wiremap *map = connect_request(s);
+    if (s->key)
+        set_text(map, "privateKey", s->key);
+    if (s->password)
+        set_text(map, "password", s->password);
+    return map;
+}
+
+/* ---- the server's log (PAM_SSH_TEST_SSHD_LOG) ------------------------------------ */
+
+static long log_size(const char *path)
+{
+    FILE *f = path ? fopen(path, "rb") : NULL;
+    if (!f)
+        return 0;
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fclose(f);
+    return size < 0 ? 0 : size;
+}
+
+static bool log_ended(const char *segment)
+{
+    static const char *const ends[] = {"Connection closed by", "Connection reset by",
+                                       "Disconnected from", "Received disconnect from"};
+    for (size_t i = 0; i < sizeof(ends) / sizeof(ends[0]); i++)
+        if (strstr(segment, ends[i]))
+            return true;
+    return false;
+}
+
+static const char *authentication_line(const char *segment, int *length);
+
+/* What the server logged after `offset`, once it logged the end of the
+ * connection or, with `until_authenticated`, an authentication (at most 5 s
+ * later: a session closed right after it may log no end). malloc'd. */
+static char *log_of_connection(const char *path, long offset, bool until_authenticated)
+{
+    int64_t deadline = now_ms() + 5000;
+    for (;;) {
+        char *segment = NULL;
+        FILE *f = fopen(path, "rb");
+        if (f) {
+            fseek(f, 0, SEEK_END);
+            long size = ftell(f);
+            if (size > offset) {
+                segment = malloc((size_t)(size - offset) + 1);
+                fseek(f, offset, SEEK_SET);
+                segment[fread(segment, 1, (size_t)(size - offset), f)] = 0;
+            }
+            fclose(f);
+        }
+        if (!segment)
+            segment = strdup("");
+        int length;
+        if (log_ended(segment) || (until_authenticated && authentication_line(segment, &length)) ||
+            now_ms() > deadline)
+            return segment;
+        free(segment);
+        sleep_ms(50);
+    }
+}
+
+/* The first line of an authentication request or result: `userauth` comes
+ * from LogLevel DEBUG (even the `none` request that lists the methods), the
+ * others from VERBOSE. NULL when there is none. */
+static const char *authentication_line(const char *segment, int *length)
+{
+    static const char *const marks[] = {"userauth", "Failed ", "Accepted ", "Postponed ",
+                                        "Partial ", "Invalid user"};
+    const char *first = NULL;
+    for (size_t i = 0; i < sizeof(marks) / sizeof(marks[0]); i++) {
+        const char *at = strstr(segment, marks[i]);
+        if (at && (!first || at < first))
+            first = at;
+    }
+    if (!first)
+        return NULL;
+    while (first > segment && first[-1] != '\n')
+        first--;
+    const char *end = strchr(first, '\n');
+    *length = end ? (int)(end - first) : (int)strlen(first);
+    return first;
+}
+
+static void no_authentication_logged(const char *path, long offset, const char *what)
+{
+    char *segment = log_of_connection(path, offset, false);
+    CHECK(strstr(segment, "Connection from"), "%s: %s has no line for the connection (LogLevel DEBUG?)",
+          what, path);
+    CHECK(log_ended(segment), "%s: the server logged no end for the connection", what);
+    int length = 0;
+    const char *line = authentication_line(segment, &length);
+    CHECK(!line, "%s: the server got an authentication request: %.*s", what, length, line);
+    free(segment);
+}
+
+static void disconnect_session(pam_module *m, pam_wiremap *session)
+{
+    char *id = text_of(session, "id");
+    if (id) {
+        pam_wiremap *map = session_map(id);
+        pam_wiremap_free(call_ok(m, "disconnect", map));
+        pam_wiremap_free(map);
+    }
+    free(id);
+}
+
+/* requireKnownHostKey (board #372): the application gets the key of a server
+ * it has not confirmed, and the server gets no credential. */
+static void test_require_known_host_key(void)
+{
+    const char *port = getenv("PAM_SSH_TEST_PORT");
+    const char *password = getenv("PAM_SSH_TEST_PASSWORD");
+    const char *key_path = getenv("PAM_SSH_TEST_KEY");
+    const char *log = getenv("PAM_SSH_TEST_SSHD_LOG");
+    if (!port || (!password && !key_path)) {
+        fprintf(stderr, "require_known_host_key_stops_before_authentication: skipped (no server)\n");
+        return;
+    }
+    if (!log)
+        fprintf(stderr, "  no PAM_SSH_TEST_SSHD_LOG: the server's log is not checked\n");
+    server s = {getenv("PAM_SSH_TEST_HOST") ? getenv("PAM_SSH_TEST_HOST") : "127.0.0.1",
+                getenv("PAM_SSH_TEST_USER") ? getenv("PAM_SSH_TEST_USER") : "pam", password,
+                atoll(port), key_path ? read_file(key_path, NULL) : NULL};
+    CHECK(!key_path || s.key, "%s", key_path);
+    pam_terminal_hub *hub = pam_terminal_hub_new();
+    pam_module m = pam_ssh_module_new(hub);
+
+    /* Not confirmed yet: the key comes back in the failure, and the server
+       sees the key exchange and the close, nothing else. */
+    long offset = log_size(log);
+    pam_wiremap *request = credentials_request(&s);
+    set_bool(request, "requireKnownHostKey", true);
+    char *message = call_failure(&m, "connect", request);
+    pam_wiremap_free(request);
+    CHECK(strncmp(message, "host-key-unknown:", 17) == 0, "%s", message);
+    char *fingerprint = strdup(strncmp(message, "host-key-unknown:", 17) == 0 ? message + 17 : "");
+    CHECK(strlen(fingerprint) == 43, "SHA-256 in unpadded base64: %s", fingerprint);
+    free(message);
+    if (log)
+        no_authentication_logged(log, offset, "requireKnownHostKey without expectedFingerprint");
+
+    /* Another key than the expected one is still host-key-mismatch, also
+       before any authentication. */
+    offset = log_size(log);
+    request = credentials_request(&s);
+    set_bool(request, "requireKnownHostKey", true);
+    set_text(request, "expectedFingerprint", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    message = call_failure(&m, "connect", request);
+    pam_wiremap_free(request);
+    char expected[128];
+    snprintf(expected, sizeof(expected), "host-key-mismatch:%s", fingerprint);
+    CHECK(strcmp(message, expected) == 0, "%s", message);
+    free(message);
+    if (log)
+        no_authentication_logged(log, offset, "requireKnownHostKey with another key");
+
+    /* Without the option the same server authenticates and returns the same
+       key; its log shows the authentication, so the checks above can see one. */
+    offset = log_size(log);
+    request = credentials_request(&s);
+    pam_wiremap *session = call_ok(&m, "connect", request);
+    pam_wiremap_free(request);
+    CHECK(session && text_is(session, "fingerprint", fingerprint), "%s", fingerprint);
+    if (session)
+        disconnect_session(&m, session);
+    pam_wiremap_free(session);
+    if (log) {
+        char *segment = log_of_connection(log, offset, true);
+        int length = 0;
+        CHECK(authentication_line(segment, &length), "%s logs no authentication (LogLevel DEBUG?)", log);
+        free(segment);
+    }
+
+    /* Confirmed: with the expected key, requireKnownHostKey connects. */
+    request = credentials_request(&s);
+    set_bool(request, "requireKnownHostKey", true);
+    char pinned[128];
+    snprintf(pinned, sizeof(pinned), "SHA256:%s", fingerprint);
+    set_text(request, "expectedFingerprint", pinned);
+    session = call_ok(&m, "connect", request);
+    pam_wiremap_free(request);
+    CHECK(session && text_is(session, "fingerprint", fingerprint), "%s", fingerprint);
+    if (session)
+        disconnect_session(&m, session);
+    pam_wiremap_free(session);
+
+    free(fingerprint);
+    free(s.key);
+    m.destroy(m.self);
+    pam_terminal_hub_free(hub);
+}
 
 /* Every key of the manifest authenticates (or fails as written). */
 static void keys_against_server(pam_module *m, const server *s)
@@ -1598,6 +1945,7 @@ int main(int argc, char **argv)
     } tests[] = {
         {"options_are_validated_without_echoing_values", test_options},
         {"fingerprints_accept_the_ssh_keygen_forms", test_fingerprints},
+        {"require_known_host_key_takes_only_a_boolean", test_require_known_host_key_option},
         {"a_parked_next_receives_the_next_event_and_a_second_one_fails", test_events_parked},
         {"progress_and_connection_counts_replace_their_queued_value", test_events_replace},
         {"overflow_is_a_visible_terminal_failure", test_events_overflow},
@@ -1610,10 +1958,12 @@ int main(int argc, char **argv)
         {"key_errors", test_keys_errors},
         {"random_bytes_stay_distinct_across_session_threads", test_random_threads},
         {"ecdsa_nonces_stay_distinct_across_session_threads", test_ecdsa_threads},
+        {"pbkdf2_iterations_above_the_cap_are_refused_before_deriving", test_pbkdf2_iteration_cap},
         {"platform_layer", test_platform},
         {"calls_without_a_session_fail_and_nothing_starts", test_without_session},
         {"a_refused_connection_fails_and_the_runtime_stops_again", test_refused},
         {"a_server_that_never_answers_times_out", test_never_answers},
+        {"require_known_host_key_stops_before_authentication", test_require_known_host_key},
         {"end_to_end_against_openssh", test_end_to_end},
     };
     int passed = 0, total = 0;

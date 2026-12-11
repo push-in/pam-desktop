@@ -27,6 +27,9 @@ class SshException extends RuntimeException
         if (str_starts_with($message, 'host-key-mismatch:')) {
             return new HostKeyMismatch(substr($message, strlen('host-key-mismatch:')), $error);
         }
+        if (str_starts_with($message, 'host-key-unknown:')) {
+            return new HostKeyUnknown(substr($message, strlen('host-key-unknown:')), $error);
+        }
         if (str_starts_with($message, 'auth-failed')) {
             return new AuthFailed($message, $error);
         }

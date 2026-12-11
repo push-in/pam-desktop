@@ -10,10 +10,20 @@ use DomainException;
  * Where and how to connect. Give a password, a private key (OpenSSH or PEM
  * text, with its passphrase if it has one) or both: the key is tried first.
  *
- * `expectedFingerprint` is the SHA-256 fingerprint stored when the user first
- * trusted the server (`SshSession::fingerprint()`). With it, a different key
- * fails with HostKeyMismatch; without it, any key is accepted and returned so
- * the application can store it (trust on first use).
+ * `expectedFingerprint` is the SHA-256 fingerprint of the server's key that
+ * the user confirmed. With it, a different key fails with HostKeyMismatch
+ * before any credential is sent.
+ *
+ * Without it, set `requireKnownHostKey`: the connection stops after the key
+ * exchange and fails with HostKeyUnknown, which carries the server's
+ * fingerprint and is thrown before any credential is sent. A PAM Desktop host
+ * older than the option fails the connect with an SshException before it
+ * reaches the server (Ssh::connect asks the host first). Once the user has
+ * confirmed that fingerprint, connect again with it as `expectedFingerprint`
+ * and store it. Without either option, any key is accepted and returned
+ * (`SshSession::fingerprint()`), but the password or key has already gone to
+ * a server nobody confirmed: someone on the network path at that moment
+ * receives it.
  */
 final readonly class SshOptions
 {
@@ -27,6 +37,7 @@ final readonly class SshOptions
         public ?string $expectedFingerprint = null,
         public int $timeoutMs = 15_000,
         public int $keepaliveSeconds = 30,
+        public bool $requireKnownHostKey = false,
     ) {
         if ($host === '' || strlen($host) > 255 || preg_match('/[\s\x00-\x1f]/', $host) === 1) {
             throw new DomainException('SSH host must be a host name or an address.');
@@ -51,17 +62,17 @@ final readonly class SshOptions
         }
     }
 
-    public static function password(string $host, string $username, #[\SensitiveParameter] string $password, int $port = 22, ?string $expectedFingerprint = null): self
+    public static function password(string $host, string $username, #[\SensitiveParameter] string $password, int $port = 22, ?string $expectedFingerprint = null, bool $requireKnownHostKey = false): self
     {
-        return new self($host, $username, $port, password: $password, expectedFingerprint: $expectedFingerprint);
+        return new self($host, $username, $port, password: $password, expectedFingerprint: $expectedFingerprint, requireKnownHostKey: $requireKnownHostKey);
     }
 
-    public static function key(string $host, string $username, #[\SensitiveParameter] string $privateKey, #[\SensitiveParameter] ?string $passphrase = null, int $port = 22, ?string $expectedFingerprint = null): self
+    public static function key(string $host, string $username, #[\SensitiveParameter] string $privateKey, #[\SensitiveParameter] ?string $passphrase = null, int $port = 22, ?string $expectedFingerprint = null, bool $requireKnownHostKey = false): self
     {
-        return new self($host, $username, $port, privateKey: $privateKey, passphrase: $passphrase, expectedFingerprint: $expectedFingerprint);
+        return new self($host, $username, $port, privateKey: $privateKey, passphrase: $passphrase, expectedFingerprint: $expectedFingerprint, requireKnownHostKey: $requireKnownHostKey);
     }
 
-    /** @return array<string, string|int> */
+    /** @return array<string, string|int|bool> */
     public function payload(): array
     {
         $payload = [
@@ -75,6 +86,9 @@ final readonly class SshOptions
             if ($value !== null && $value !== '') {
                 $payload[$key] = $value;
             }
+        }
+        if ($this->requireKnownHostKey) {
+            $payload['requireKnownHostKey'] = true;
         }
 
         return $payload;
@@ -91,6 +105,7 @@ final readonly class SshOptions
             'privateKey' => $this->privateKey === null ? null : '***',
             'passphrase' => $this->passphrase === null ? null : '***',
             'expectedFingerprint' => $this->expectedFingerprint,
+            'requireKnownHostKey' => $this->requireKnownHostKey,
         ];
     }
 }

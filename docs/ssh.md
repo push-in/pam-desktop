@@ -16,7 +16,8 @@ Every payload is a WireMap. Byte values (`bytes`, `stdout`, `stderr`) use the op
 
 | Method | Payload | Reply |
 | --- | --- | --- |
-| `connect` | `host`, `port` (22), `username`, `password`?, `privateKey`? (OpenSSH, PEM or PuTTY text), `passphrase`?, `expectedFingerprint`?, `timeoutMs` (15000; 1000–120000), `keepaliveSeconds` (30; 0 off, max 3600) | `id`, `fingerprint`, `algorithm` |
+| `connect` | `host`, `port` (22), `username`, `password`?, `privateKey`? (OpenSSH, PEM or PuTTY text), `passphrase`?, `expectedFingerprint`?, `requireKnownHostKey` (false), `timeoutMs` (15000; 1000–120000), `keepaliveSeconds` (30; 0 off, max 3600) | `id`, `fingerprint`, `algorithm` |
+| `features` | empty | `requireKnownHostKey` (true). No network I/O; a host older than the option fails it with `ssh: unknown method` |
 | `disconnect` | `id` | empty |
 | `next` | `id` | one event (below) |
 | `exec` | `id`, `command` (≤ 64 KiB), `timeoutMs` (30000; 100–600000), `maxBytes` (983040; stdout and stderr together) | `exitCode` (-1 when the server sent none), `stdout`, `stderr`, `truncated` |
@@ -38,7 +39,13 @@ Every payload is a WireMap. Byte values (`bytes`, `stdout`, `stderr`) use the op
 | `shellResize` | `channel`, `cols`, `rows` (1–1000) | empty |
 | `shellClose` | `channel` | empty |
 
-- **Host keys.** `fingerprint` is the SHA-256 of the server's key in unpadded base64, without `SHA256:` (what `ssh-keygen -lf` prints after it). With `expectedFingerprint` (the prefix and padding are accepted), another key fails with `host-key-mismatch:<new fingerprint>`; without it any key is accepted and returned, so the application stores it (trust on first use).
+- **Host keys.** `fingerprint` is the SHA-256 of the server's key in unpadded base64, without `SHA256:` (what `ssh-keygen -lf` prints after it). The key is checked after the key exchange and before any authentication request:
+  - With `expectedFingerprint` (the prefix and padding are accepted), another key fails with `host-key-mismatch:<new fingerprint>`.
+  - With `requireKnownHostKey` and no `expectedFingerprint`, the connection fails with `host-key-unknown:<fingerprint>` and the server gets no credential. The application shows the fingerprint, the user compares it with the server's (`ssh-keygen -lf` on its public host key of that type, such as `/etc/ssh/ssh_host_ed25519_key.pub`), and once confirmed the application stores it and connects with it as `expectedFingerprint`.
+  - A host older than `requireKnownHostKey` ignores it and authenticates. Callers that use the option ask `features` first, as `Ssh::connect` does; a direct `connect` to such a host sends the credential.
+  - `expectedFingerprint` must be text: any other type fails with `ssh: expectedFingerprint is invalid`. Empty text counts as absent.
+  - With neither, any key is accepted and returned. That was the only way before `requireKnownHostKey` and is still the default in 2.x, but the password or the key goes to a server nobody has confirmed: whoever is on the network path at that moment receives it.
+  - `requireKnownHostKey` must be a boolean (an integer counts as `!= 0`); any other value fails with `ssh: requireKnownHostKey must be true or false`.
 - **Authentication.** A key is tried first, then the password, then keyboard-interactive answered with the password. Failures start with `auth-failed`; a key that cannot be read is `invalid-key: …`. Connection failures are `connect-failed: refused|timeout|host not found|unreachable`, `handshake-failed`, `timeout`.
 - **Paths.** A remote path starting with `~` is relative to the login directory. `sftpList` skips `.` and `..` and stops at 5000 entries or 900 KiB of JSON; each entry has `name`, `kind` (`file`, `dir`, `link`, `other`), `size`, `mtime`, `permissions` (octal text such as `0644`), `owner`, `group`, `uid`, `gid` (null when the server sent none; owner and group come from the long name on SFTP version 3 servers). `sftpRemove` with `recursive` deletes a tree without following links (at most 100,000 entries, 64 levels). SFTP failures are `sftp: no-such-file`, `sftp: permission-denied`, `sftp: failure`, `sftp: timeout`, `sftp: connection lost`….
 - **Transfers.** Up to 16 requests of 32 KiB are in flight. A download is written to `<localPath>.part` and renamed when complete; a failed or cancelled one removes it.
@@ -136,7 +143,7 @@ Terminal::make($shell->channel())
 - **Pointer.** A click focuses; dragging selects cells, a double click a word, a triple click a line. The wheel scrolls the scrollback, or sends arrow keys to programs in the alternate screen (less, vim, htop).
 - **Cost.** Output is parsed on the `pam-ssh` thread that receives it; the UI thread repaints at most once per 16 ms and only after a change (no blinking cursor), and nothing while the terminal is hidden. Painting is one rectangle per run of equal background, one text command per run of equal style on a row (each non-ASCII character alone at its cell), the selection and the cursor.
 
-The example `examples/terminal` connects with `PAM_SSH_HOST`, `PAM_SSH_PORT`, `PAM_SSH_USER` and `PAM_SSH_PASSWORD` (or `PAM_SSH_KEY`) and shows the shell.
+The example `examples/terminal` connects with `PAM_SSH_HOST`, `PAM_SSH_PORT`, `PAM_SSH_USER` and `PAM_SSH_PASSWORD` (or `PAM_SSH_KEY`), only to the server whose key `PAM_SSH_FINGERPRINT` gives, and shows the shell. Without that variable, or with another key, it sends nothing and shows the fingerprint the server presented.
 
 ## Testing
 
@@ -147,5 +154,7 @@ make -C host/modules/ssh test
 ```
 
 `make test` at the root runs them too, with the module's adapter test in `host/`. The end-to-end test runs the same binary against a throwaway OpenSSH server in a container, with user keys in every supported format; the commands are in [the module's README](../host/modules/ssh/README.md#build-and-test).
+
+The host key test needs only a key: `tests/sshd_local.sh` runs OpenSSH as the current user, without root or a container, and logs at `LogLevel DEBUG`. With `requireKnownHostKey` and no `expectedFingerprint`, or with another expected key, the test requires the failure with the fingerprint and no authentication request in the server's log (not even the `none` request); without the option, the log must show the authentication, so the check cannot pass on an empty log. CI runs it in the Linux job, also under ASan and UBSan.
 
 It covers password and key authentication, a wrong password, a pinned and a mismatched host key, `exec` (exit code, both streams, the output cap, the timeout), every SFTP call, an upload and a download of 3 MiB with progress, a failed download, a local forward to the server's own sshd, and a shell read through `next` and then through the hub, with a resize checked by `stty size`.

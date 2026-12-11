@@ -2,6 +2,54 @@
 
 ## Unreleased
 
+### Security
+
+- **SSH: `requireKnownHostKey` keeps the password and the key from a server
+  the user has not confirmed.** Since 2.3.0, `connect` without
+  `expectedFingerprint` accepted any host key and authenticated at once, so
+  the credentials reached a server nobody had confirmed: someone on the
+  network path at the first connection, or at every connection of an
+  application that never stores the key (as `examples/terminal` did),
+  received them. With `SshOptions::$requireKnownHostKey` (the module's
+  `requireKnownHostKey`) and no `expectedFingerprint`, the connection stops
+  after the key exchange and fails with `HostKeyUnknown`
+  (`host-key-unknown:<fingerprint>`), before any authentication request. The
+  application shows the fingerprint, the user checks it on the server, and
+  the next `connect` passes it as `expectedFingerprint`. The default stays
+  `false` in 2.x, so set it in every application. Before such a connect,
+  `Ssh::connect` asks the host's new `features` method, which does no network
+  I/O: a host older than the option has no such method either, and the
+  connect fails there, before anything is sent to the server. A pin that is
+  not text (bytes, a number, a boolean, through `NativeModules::call`) now
+  fails with `ssh: expectedFingerprint is invalid` instead of being read as no
+  pin.
+  `examples/terminal` now connects only to the key in `PAM_SSH_FINGERPRINT`.
+- **SSH: Mbed TLS 3.6.8 (LTS) instead of 3.6.2.** The ssh module's crypto library gains the six
+  security releases since October 2024. Nothing remote was in its path: the module does not
+  build TLS or X.509, and does not offer ECDH over NIST curves. What applied to it:
+  - a local attacker on the same machine could recover part of the private key that signs the
+    SSH login, through side channels in ECDSA signatures and ECC operations (CVE-2026-93835,
+    CVE-2026-93842, CVE-2026-54435) and in RSA's modular inversion (CVE-2025-54764), or part of
+    AES keys and data (CVE-2026-115493, CVE-2025-52496);
+  - an encrypted PKCS#8 key could ask for any number of PBKDF2 iterations. Mbed TLS now refuses
+    more than 10,000,000 (`MBEDTLS_PK_DECRYPT_MAX_ITERATIONS`, its default) before deriving
+    anything, so such a key fails at once with `invalid-key: …` (CVE-2026-50582). With 3.6.2, a
+    key with 10,000,001 iterations held the session thread for about 12 s, and one with the
+    largest count (2³¹ − 1) for about 45 minutes. `ssh-keygen` and OpenSSL write 2,048.
+
+### Tooling
+
+- `scripts/e2e-pam-bundle.sh` and `scripts/e2e.sh` wait up to 30 s
+  (`PAM_XVFB_TIMEOUT`) for their private Xvfb, not 5 s, and check that the
+  display answers. When Xvfb exits or reports nothing, they now stop with
+  Xvfb's output instead of exporting an empty `DISPLAY=:`. That empty
+  `DISPLAY` made every artifact fail later with `Failed to open display` and
+  held the 2.4.2 release three times. Both scripts use
+  `scripts/lib/virtual-display.sh`, which `scripts/test-virtual-display.sh`
+  tests with stand-ins: an Xvfb that starts 8 s late, one that exits, one
+  that never reports a display and one that reports a display it does not
+  serve.
+
 ## 2.4.3 - 2026-12-10
 
 ### Security
