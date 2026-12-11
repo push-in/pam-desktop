@@ -2,7 +2,10 @@
 """Whether a change can move what the C vs Rust benchmark measures
 (platforms.yml, job bench): reads changed paths, one per line, on stdin.
 
-    git diff --name-only "$BASE"...HEAD | python3 scripts/bench/needs_bench.py
+    git diff --no-renames --name-only "$BASE"...HEAD | python3 scripts/bench/needs_bench.py
+
+(--no-renames: a rename lists its source too, so moving a measured file
+out to docs/ still counts.)
 
 Prints `true` (and the first paths that count) or `false`. The benchmark
 runs the host built from the C sources (core, engine, pixels, host,
@@ -52,6 +55,8 @@ MEASURED = (
     ".github/workflows/platforms.yml",
     "scripts/bench/*",
     "scripts/e2e-setup.sh",
+    # builds the tarball whose host the benchmark runs
+    "scripts/package-host.sh",
 )
 
 
