@@ -72,6 +72,7 @@ jobs:
           php -l packages/desktop/bin/pam-desktop
           scripts/test-host-cache.sh
           scripts/test-package-host.sh
+          python3 -m unittest discover -s scripts/bench -p 'test_*.py'
       - name: The counter example opens a window
         run: |
           composer install --no-interaction --prefer-dist

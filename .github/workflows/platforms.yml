@@ -277,9 +277,37 @@ jobs:
             PAM_DESKTOP_HOST=build/pam-desktop scripts/e2e.sh
           fi
 
+  # The benchmark runs for a pull request only when its diff can move a
+  # measurement (scripts/bench/needs_bench.py: the host's C sources, the
+  # PHP framework, the six measured applications, the benchmark itself);
+  # always on workflow_dispatch. It takes about 1 h 40 min of macOS Intel.
+  changes:
+    name: Does the change reach the benchmark
+    runs-on: ubuntu-24.04
+    outputs:
+      bench: ${{ steps.filter.outputs.bench }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: filter
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" != pull_request ]; then
+            bench=true
+          elif ! paths=$(git diff --name-only "${BASE}...HEAD"); then
+            bench=true # the diff is unknown: measure
+          else
+            bench=$(printf '%s\n' "${paths}" | python3 scripts/bench/needs_bench.py)
+          fi
+          echo "bench=${bench}" >> "${GITHUB_OUTPUT}"
+
   bench:
     name: C vs Rust 2.3.1 ${{ matrix.name }}
-    needs: package
+    needs: [package, changes]
+    if: needs.changes.outputs.bench == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 210
     strategy:
