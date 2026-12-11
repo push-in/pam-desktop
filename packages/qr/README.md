@@ -2,6 +2,12 @@
 
 Local QR encoding using BaconQrCode and native PAM Canvas on Linux, macOS and Windows. No remote image service or raster extension is used.
 
+It ships inside `pushinbr/pam-desktop` (namespace `Pam\Desktop\Qr`). The encoder is the one dependency it does not bring, so require it in the application (`pushinbr/pam-desktop` lists it under `suggest`):
+
+```bash
+pam composer require bacon/bacon-qr-code:^3.1.1
+```
+
 Register before `App::run()`:
 
 ```php

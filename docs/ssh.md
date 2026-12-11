@@ -1,6 +1,6 @@
 # SSH
 
-The `ssh` module keeps SSH sessions in the host: commands, SFTP, local port forwarding and interactive shells. The PHP API is the package `pushinbr/pam-desktop-ssh` ([README](../packages/ssh/README.md)); this page describes the module itself, for people who call it directly or build a native terminal on top of it.
+The `ssh` module keeps SSH sessions in the host: commands, SFTP, local port forwarding and interactive shells. The PHP API (namespace `Pam\DesktopSsh`, [README](../packages/ssh/README.md)) ships inside `pushinbr/pam-desktop`: nothing else to require. This page describes the module itself, for people who call it directly or build a native terminal on top of it.
 
 It is built on [libssh2](https://libssh2.org/) and [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/), with Monocypher for Ed25519, Curve25519 and Argon2, all vendored in `host/modules/ssh/vendor`, so no OpenSSL is needed on any system. It is always built into the host (`host/modules/ssh`).
 

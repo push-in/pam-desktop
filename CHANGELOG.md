@@ -29,6 +29,18 @@
   With a PAM before 2.2.34 the build prints a note instead.
   `scripts/e2e-pam-bundle.sh` compares both files in the portable archive and
   the `.deb` with the runtime's.
+- **Docs: no more `require` of packages that are not published.** The SSH and
+  printing pages, and earlier entries of this changelog, named
+  `pushinbr/pam-desktop-ssh` and `pushinbr/pam-desktop-printing` as the
+  packages to install. Like the other `packages/*` (`-qr`, `-sync`, `-canvas`,
+  `-charts`, `-ui`), they are not on Packagist: their code ships inside
+  `pushinbr/pam-desktop` through its autoload. The pages and the package
+  READMEs now say so, with the namespace. The QR README also says to require
+  `bacon/bacon-qr-code`, which `pushinbr/pam-desktop` only suggests. A test
+  (`packages/desktop/tests/included_packages.php`) fails when a page names a
+  `pushinbr/pam-desktop-*` package that is neither under `packages/*` nor a
+  plugin the core points to, tells readers to require one, or names one
+  without saying it ships inside `pushinbr/pam-desktop`.
 
 ### Security
 
