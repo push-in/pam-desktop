@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.4.4 - 2026-12-11
+
 ### Security
 
 - **SSH: `requireKnownHostKey` keeps the password and the key from a server
