@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Security
+
+- **The release attaches only hosts this release run built.** The publish job
+  used to merge every artifact of the run into one directory and attach the
+  `pam-desktop-*` archives and `.sha256` files it found there, so any job of
+  the run (the checks run third-party actions and Composer dependencies)
+  could upload a host under the same name, and the launcher would accept it
+  with its matching checksum. The hosts are now downloaded one artifact each,
+  `scripts/release-assets.sh` refuses a missing, extra or swapped file and any
+  archive without a provenance attestation that `release.yml` made in this
+  run for this commit, and the `.sha256` files are computed from the verified
+  archives. The actions of `ci.yml`, which runs inside the release, are
+  pinned by commit.
+
 ## 2.4.3 - 2026-12-10
 
 ### Security

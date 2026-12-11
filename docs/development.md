@@ -338,9 +338,10 @@ Runs when a tag `v*` is pushed:
 2. Builds the host with `make` (release flags) for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin` and `x86_64-apple-darwin`, and with `make windows` in MSYS2 for `x86_64-pc-windows-msvc` (mingw-w64 GCC) and `aarch64-pc-windows-msvc` (llvm-mingw); the Windows archives keep the `msvc` names the launcher downloads. The Linux hosts are built on Ubuntu 22.04 (glibc 2.35, GTK 4.6), the oldest supported system, and the build fails if a host needs a newer glibc.
 3. Packs each one with `scripts/package-host.sh` and attests the archive and its checksum.
 4. Runs the checks of `ci.yml` beside the builds.
-5. Once the checks and every build passed, publishes `pam-desktop-<version>-<target>.tar.gz` and its `.sha256` on the GitHub release of the tag. These are the files `vendor/bin/pam-desktop` downloads.
+5. Once the checks and every build passed, downloads the `pam-desktop-*` artifacts one directory each and runs `scripts/release-assets.sh`. It fails unless there are exactly the six hosts of this version, each with its `.sha256`, and unless `gh attestation verify` finds for every archive a provenance attestation that `release.yml` made for this run's commit in this very run. A file any other job of the run uploaded, or a genuine host of another run renamed, is refused. The `.sha256` files are computed again from the verified archives.
+6. Publishes `pam-desktop-<version>-<target>.tar.gz` and its `.sha256` from that verified directory on the GitHub release of the tag. These are the files `vendor/bin/pam-desktop` downloads.
 
-The workflow token is read-only. Only the build jobs get OIDC and the attestations permission, to attest their archives, and only the publish job may write the release. No checkout keeps the token. Every action is pinned by commit, and Dependabot (`.github/dependabot.yml`) keeps the pins current.
+The workflow token is read-only. Only the build jobs get OIDC and the attestations permission, to attest their archives (so no other job can make an attestation the publish job accepts), and only the publish job may write the release and read attestations. No checkout keeps the token. Every action is pinned by commit, and Dependabot (`.github/dependabot.yml`) keeps the pins current.
 
 ### Packing a host by hand
 
@@ -353,6 +354,8 @@ scripts/package-host.sh <host binary> <output directory> <version> <target>
 `make package` builds `build/pam-desktop` and writes the archive to `build/dist`.
 
 The script writes `pam-desktop-<version>-<target>.tar.gz` and its `.sha256` in the output directory. The archive holds `pam-desktop-<version>-<target>/bin/pam-desktop` (`pam-desktop.exe` for a Windows target) next to `LICENSE` and `NOTICE`, with fixed owners, modes and dates (`SOURCE_DATE_EPOCH`, zero by default), so the same binary always gives the same archive. A binary that runs on the build machine must report the version it is packed as.
+
+`scripts/test-release-assets.sh` runs `scripts/release-assets.sh` against a stand-in `gh` (a swapped, extra, missing or symlinked host, a host attested by another run, a wrong checksum) and checks that `release.yml` downloads, verifies and attaches in that order.
 
 `scripts/test-host-cache.sh` checks how the launcher prunes its cache: it keeps the host of the installed version and the two most recent other versions, and removes download directories left behind for more than a day.
 
