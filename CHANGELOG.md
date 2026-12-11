@@ -67,6 +67,16 @@
   the `.deb` (the skeleton app: 107 → 119 MB, 37 → 41 MB, 29 → 32 MB).
   `scripts/e2e-pam-bundle.sh` writes an AVIF image with each artifact and
   checks that the dynamic loader took `libavif` from the bundle.
+- **Bundles carry the PAM runtime's license and third-party notices.** A
+  bundle redistributes PHP, OpenSSL, PCRE2, ICU and the other libraries the
+  PAM runtime links, whose licenses ask for their text next to the binary,
+  but `pam desktop build` left out the `THIRD-PARTY-NOTICES` that PAM ships
+  from 2.2.34. They now go to `runtime/php/share/pam/THIRD-PARTY-NOTICES`
+  (where the bundled `pam --version --verbose` points), with PAM's `LICENSE`
+  in `runtime/php/share/pam/LICENSE`, on every system and in every format.
+  With a PAM before 2.2.34 the build prints a note instead.
+  `scripts/e2e-pam-bundle.sh` compares both files in the portable archive and
+  the `.deb` with the runtime's.
 
 ## 2.4.3 - 2026-12-10
 

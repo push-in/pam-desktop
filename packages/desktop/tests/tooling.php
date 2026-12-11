@@ -160,7 +160,12 @@ $pamInstallation = static function (string $layout) use ($toolingDirectory): str
         $files += ['libexec/pam-engine' => 'ELF engine', 'lib/libgcc_s.so.1' => 'ELF gcc', 'share/pam/icu/icudt70l.dat' => 'icu data',
             // opened by the engine on first use (dlopen), so ldd does not list them (#613)
             'lib/libavif.so.16' => 'ELF avif', 'lib/libsasl2.so.2' => 'ELF sasl', 'lib/libphp.a' => '!<arch>',
-            'lib/php/extensions/ctype.so' => 'ELF ctype', 'lib/.hidden.so.1' => 'ELF hidden', 'lib/libavif.so.16.txt' => 'notes'];
+            'lib/php/extensions/ctype.so' => 'ELF ctype', 'lib/.hidden.so.1' => 'ELF hidden', 'lib/libavif.so.16.txt' => 'notes',
+            // PAM 2.2.34 and later (#614); THIRD-PARTY-NOTICES at the root is the same file
+            'share/pam/THIRD-PARTY-NOTICES' => "PHP License v3.01\nOpenSSL\n", 'THIRD-PARTY-NOTICES' => "PHP License v3.01\nOpenSSL\n"];
+    }
+    if ($layout !== '2.2.28') {
+        $files += ['LICENSE' => "Apache License\nVersion 2.0\n", 'LICENSING.md' => '# PAM licensing'];
     }
     foreach ($files as $relative => $contents) {
         @mkdir(dirname("{$root}/{$relative}"), 0o755, true);
@@ -183,16 +188,20 @@ $treeOf = static function (string $directory) use ($slashes): array {
 $staticPam = $pamInstallation('static');
 $pam = PamInstallation::of("{$staticPam}/bin/pam");
 $assert($pam !== null && $slashes($pam->root) === $slashes($staticPam) && $slashes($pam->engine) === $slashes("{$staticPam}/libexec/pam-engine"), 'PAM 2.2.29 is found from bin/pam, with the engine of its static build');
-$pam->copyInto("{$toolingDirectory}/bundle-static/runtime/php");
-$assert($treeOf("{$toolingDirectory}/bundle-static/runtime/php") === ['lib/libavif.so.16', 'lib/libgcc_s.so.1', 'lib/libsasl2.so.2', 'libexec/pam-engine', 'share/pam/icu/icudt70l.dat', 'share/pam/runtime/async.php', 'share/pam/runtime/bootstrap.php'], 'the engine, its libraries (also those it opens on first use), the prelude and the ICU data keep their paths; tooling, SDKs, Android runtimes, the static libphp and the extension directory stay out');
+$note = $pam->copyInto("{$toolingDirectory}/bundle-static/runtime/php");
+$assert($treeOf("{$toolingDirectory}/bundle-static/runtime/php") === ['lib/libavif.so.16', 'lib/libgcc_s.so.1', 'lib/libsasl2.so.2', 'libexec/pam-engine', 'share/pam/LICENSE', 'share/pam/THIRD-PARTY-NOTICES', 'share/pam/icu/icudt70l.dat', 'share/pam/runtime/async.php', 'share/pam/runtime/bootstrap.php'], 'the engine, its libraries (also those it opens on first use), the prelude, the ICU data, the license and the notices; tooling, SDKs, Android runtimes, the static libphp and the extension directory stay out');
+$assert($note === null, 'a PAM with third-party notices builds without a note');
+$assert(file_get_contents("{$toolingDirectory}/bundle-static/runtime/php/share/pam/THIRD-PARTY-NOTICES") === file_get_contents("{$staticPam}/share/pam/THIRD-PARTY-NOTICES")
+    && file_get_contents("{$toolingDirectory}/bundle-static/runtime/php/share/pam/LICENSE") === file_get_contents("{$staticPam}/LICENSE"), 'the notices and the license are the runtime\'s, byte for byte');
 $assert(file_get_contents("{$toolingDirectory}/bundle-static/runtime/php/lib/libavif.so.16") === 'ELF avif', 'a library the engine opens on first use is copied');
 $assert(PHP_OS_FAMILY === 'Windows' || (fileperms("{$toolingDirectory}/bundle-static/runtime/php/libexec/pam-engine") & 0o111) !== 0, 'the engine is executable');
 $assert(file_get_contents("{$toolingDirectory}/bundle-static/runtime/php/share/pam/runtime/bootstrap.php") === '<?php // prelude', 'the prelude is copied, not linked');
 $sharedPam = $pamInstallation('shared');
 $pam = PamInstallation::of("{$sharedPam}/bin/pam");
 $assert($pam !== null && $pam->engine === null, 'a shared build (aarch64, macOS) has no engine apart');
-$pam->copyInto("{$toolingDirectory}/bundle-shared/runtime/php");
-$assert($treeOf("{$toolingDirectory}/bundle-shared/runtime/php") === ['share/pam/runtime/async.php', 'share/pam/runtime/bootstrap.php'], 'a shared build ships its prelude');
+$note = $pam->copyInto("{$toolingDirectory}/bundle-shared/runtime/php");
+$assert($treeOf("{$toolingDirectory}/bundle-shared/runtime/php") === ['share/pam/LICENSE', 'share/pam/runtime/async.php', 'share/pam/runtime/bootstrap.php'], 'a shared build ships its prelude and its license');
+$assert(is_string($note) && str_contains($note, 'share/pam/THIRD-PARTY-NOTICES') && str_contains($note, 'PAM 2.2.34'), 'a PAM before 2.2.34 (no notices) builds, with a note: '.var_export($note, true));
 $assert(PamInstallation::of($pamInstallation('2.2.28').'/bin/pam') === null, 'PAM 2.2.28 and earlier: bin/pam is the whole runtime');
 $assert(PamInstallation::of("{$toolingDirectory}/php/bin/php") === null && PamInstallation::of('php') === null, 'another PHP is no PAM installation');
 

@@ -696,7 +696,10 @@ final class Packager
         self::copyBinary($runtime->binary, Path::join($phpBin, $runtime->fileName));
         // PAM 2.2.29 and later: the engine, the runtime prelude and the ICU data.
         $pam = PamInstallation::of($runtime->binary);
-        $pam?->copyInto(Path::join($bundle, BundleManifest::PHP_ROOT));
+        $noticesNote = $pam?->copyInto(Path::join($bundle, BundleManifest::PHP_ROOT));
+        if ($noticesNote !== null) {
+            $notes[] = $noticesNote;
+        }
         $extensionSources = array_map(static fn (array $extension): string => $extension[1], $runtime->extensions);
         if ($extensionSources !== []) {
             $extensions = Path::join($bundle, BundleManifest::PHP_EXTENSIONS);
