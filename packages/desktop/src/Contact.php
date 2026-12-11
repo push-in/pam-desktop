@@ -7,8 +7,8 @@ namespace Pam\Desktop;
 use Pam\Desktop\Plugin\MovedToPlugin;
 
 /*
- * Deprecated since 1.46.0: Contact moved to the pushinbr/pam-desktop-contacts plugin as
- * \Pam\Desktop\Contacts\Contact. This shim aliases the old name while the plugin is
- * installed and is removed in 1.47.0.
+ * Deprecated since 1.46.0: Contact is a mobile capability that PAM Desktop does not provide. The
+ * name stays an alias of \Pam\Desktop\Contacts\Contact for a package that defines that class;
+ * without one, using it throws a PluginException.
  */
-MovedToPlugin::alias('Pam\\Desktop\\Contact', 'Pam\\Desktop\\Contacts\\Contact', 'pushinbr/pam-desktop-contacts');
+MovedToPlugin::alias('Pam\\Desktop\\Contact', 'Pam\\Desktop\\Contacts\\Contact');

@@ -7,4 +7,4 @@ namespace Pam\Desktop;
 use Pam\Desktop\Plugin\MovedToPlugin;
 
 // Deprecated in 1.46; removed in 1.47.
-MovedToPlugin::alias('Pam\\Desktop\\ImageCaptureFormat', 'Pam\\Desktop\\Media\\ImageCaptureFormat', 'pushinbr/pam-desktop-media');
+MovedToPlugin::alias('Pam\\Desktop\\ImageCaptureFormat', 'Pam\\Desktop\\Media\\ImageCaptureFormat');

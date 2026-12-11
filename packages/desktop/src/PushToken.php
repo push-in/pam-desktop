@@ -7,4 +7,4 @@ namespace Pam\Desktop;
 use Pam\Desktop\Plugin\MovedToPlugin;
 
 // Deprecated in 1.46; removed in 1.47.
-MovedToPlugin::alias('Pam\\Desktop\\PushToken', 'Pam\\Desktop\\Notifications\\PushToken', 'pushinbr/pam-desktop-notifications');
+MovedToPlugin::alias('Pam\\Desktop\\PushToken', 'Pam\\Desktop\\Notifications\\PushToken');
