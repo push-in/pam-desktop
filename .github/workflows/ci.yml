@@ -23,8 +23,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
-      - uses: shivammathur/setup-php@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: "8.5"
           extensions: sodium, intl
@@ -49,7 +49,7 @@ jobs:
           fi
       - name: The same under ASan, UBSan and LSan
         run: xvfb-run -a make asan
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
           name: asan-fixture-outputs
@@ -68,9 +68,10 @@ jobs:
           composer analyse --working-dir=packages/desktop
       - name: Composer launcher
         run: |
-          sh -n scripts/package-host.sh scripts/test-host-cache.sh scripts/check-glibc.sh
+          sh -n scripts/package-host.sh scripts/test-host-cache.sh scripts/check-glibc.sh scripts/release-assets.sh scripts/test-release-assets.sh
           php -l packages/desktop/bin/pam-desktop
           scripts/test-host-cache.sh
+          scripts/test-release-assets.sh
       - name: The counter example opens a window
         run: |
           composer install --no-interaction --prefer-dist
@@ -157,7 +158,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install the C toolchain, GTK 4.6 and a virtual display
         run: |
           sudo apt-get update
@@ -174,7 +175,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Ubuntu's mingw-w64 (11) has no Media Foundation engine headers
       # (mfmediaengine.h); Alpine's (12) has them, as the release's MSYS2.
       - name: pam-desktop.exe (release flags) and the Win32, host and core tests under Wine, in Alpine
@@ -207,14 +208,14 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: msys2/setup-msys2@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         if: runner.os == 'Windows'
         with:
           msystem: MINGW64
           path-type: inherit
           install: make mingw-w64-x86_64-gcc
-      - uses: shivammathur/setup-php@v2
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: "8.5"
           extensions: sodium, intl

@@ -14,6 +14,10 @@ on:
       tag:
         description: "The tag to release (vX.Y.Z)"
         required: true
+      publish:
+        description: "Attach the hosts to the release (false: build, attest and verify only)"
+        type: boolean
+        default: true
 
 # Read-only by default. Only build gets OIDC and attestations (it attests the
 # archives it packs), and only publish may write the release: the checks, the
@@ -137,22 +141,40 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # Any job of the run can upload an artifact, or replace one by name
+  # (upload-artifact's overwrite), and the checks run third-party code: the
+  # hosts are downloaded one directory per artifact and attached only after
+  # scripts/release-assets.sh finds, for each, a provenance attestation of
+  # release.yml for this commit made in this run (only build has id-token).
+  # The .sha256 files it attaches are computed from the verified archives.
   publish:
     name: Publish the release
-    needs: [checks, build]
+    needs: [version, checks, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      attestations: read
     steps:
+      # scripts/release-assets.sh of the workflow's own commit (the one the
+      # attestations name), not of the tag: an older tag has none.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          path: dist
-          merge-multiple: true
+          pattern: pam-desktop-*
+          path: artifacts
+      - name: Only hosts this run built and attested
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: scripts/release-assets.sh artifacts "${VERSION}" release
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        if: github.event_name != 'workflow_dispatch' || inputs.publish
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            dist/pam-desktop-*.tar.gz
-            dist/pam-desktop-*.tar.gz.sha256
+            release/pam-desktop-*.tar.gz
+            release/pam-desktop-*.tar.gz.sha256
