@@ -30,10 +30,14 @@ STUB
 chmod +x "$WORK/bin/gh"
 PATH="$WORK/bin:$PATH"
 
+# attest <archive> <run URI> [<subject name>]: what gh prints for the archive,
+# an attestation of that run whose subject is the archive's digest under its
+# own file name unless another one is given
 attest()
 {
-    printf '[{"verificationResult":{"signature":{"certificate":{"runInvocationURI":"%s"}}}}]\n' "$2" \
-        >"$STUB/$1.json"
+    digest=$(sha256sum "$1" | cut -d ' ' -f 1)
+    printf '[{"verificationResult":{"signature":{"certificate":{"runInvocationURI":"%s"}},"statement":{"subject":[{"name":"%s","digest":{"sha256":"%s"}}]}}}]\n' \
+        "$2" "${3:-$(basename "$1")}" "$digest" >"$STUB/$(basename "$1").json"
 }
 
 # a complete, attested set of artifacts in $WORK/<case>
@@ -49,7 +53,7 @@ fixture()
         mkdir -p "$directory"
         printf 'host %s\n' "$target" | gzip -n >"$directory/$archive"
         (cd "$directory" && sha256sum "$archive" >"${archive}.sha256")
-        attest "$archive" "$RUN_URI"
+        attest "$directory/$archive" "$RUN_URI"
     done
 }
 
@@ -96,21 +100,37 @@ rm "$STUB/$HOST.json"
 refuses 'a host swapped by name (no attestation)' 'has no provenance attestation'
 
 fixture other-run
-attest "$HOST" "https://github.com/push-in/pam-desktop/actions/runs/1234/attempts/1"
+attest "$CASE/artifacts/pam-desktop-${LINUX}/$HOST" "https://github.com/push-in/pam-desktop/actions/runs/1234/attempts/1"
 refuses 'a host attested by another run' 'was not attested by this run'
 
 fixture run-prefix
-attest "$HOST" "https://github.com/push-in/pam-desktop/actions/runs/42420/attempts/1"
+attest "$CASE/artifacts/pam-desktop-${LINUX}/$HOST" "https://github.com/push-in/pam-desktop/actions/runs/42420/attempts/1"
 refuses 'a run ID that only starts like this one' 'was not attested by this run'
 
 fixture other-repository
-attest "$HOST" "https://github.com/someone/pam-desktop/actions/runs/4242/attempts/1"
+attest "$CASE/artifacts/pam-desktop-${LINUX}/$HOST" "https://github.com/someone/pam-desktop/actions/runs/4242/attempts/1"
 refuses 'an attestation of another repository' 'was not attested by this run'
 
 fixture rerun
-attest "$HOST" "https://github.com/push-in/pam-desktop/actions/runs/4242/attempts/2"
+attest "$CASE/artifacts/pam-desktop-${LINUX}/$HOST" "https://github.com/push-in/pam-desktop/actions/runs/4242/attempts/2"
 passes 'a host built by a rerun of this run'
 echo 'ok   a host built by a rerun of this run'
+
+fixture renamed-target
+# a genuine host of this run, another target's, renamed into this slot: gh
+# finds its attestation by digest, under the other target's name
+ARM="pam-desktop-${VERSION}-aarch64-unknown-linux-gnu.tar.gz"
+cp "$CASE/artifacts/pam-desktop-aarch64-unknown-linux-gnu/$ARM" "$CASE/artifacts/pam-desktop-${LINUX}/$HOST"
+(cd "$CASE/artifacts/pam-desktop-${LINUX}" && sha256sum "$HOST" >"${HOST}.sha256")
+attest "$CASE/artifacts/pam-desktop-${LINUX}/$HOST" "$RUN_URI" "$ARM"
+refuses "another target's host of this run under this name" 'under its own name'
+
+fixture stale-digest
+# an attestation that names the file but for other bytes
+attest "$CASE/artifacts/pam-desktop-${LINUX}/$HOST" "$RUN_URI"
+printf 'other\n' | gzip -n >"$CASE/artifacts/pam-desktop-${LINUX}/$HOST"
+(cd "$CASE/artifacts/pam-desktop-${LINUX}" && sha256sum "$HOST" >"${HOST}.sha256")
+refuses 'an attestation whose subject digest is not the file' 'under its own name'
 
 fixture extra-artifact
 mkdir -p "$CASE/artifacts/pam-desktop-evil"

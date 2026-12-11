@@ -88,12 +88,15 @@ for target in $TARGETS; do
         --format json); then
         fail "$archive has no provenance attestation of release.yml for ${GITHUB_SHA}"
     fi
-    printf '%s' "$verified" | jq -e --arg prefix "$RUN_PREFIX" \
-        'any(.[]; (.verificationResult.signature.certificate.runInvocationURI // "") | startswith($prefix))' \
-        >/dev/null || fail "$archive was not attested by this run (${RUN_PREFIX}*)"
-
     cp "$directory/$archive" "$OUTPUT/$archive"
     digest=$(sha256sum "$OUTPUT/$archive" | cut -d ' ' -f 1)
+    # The build job attests every host of the run, so the digest alone also
+    # accepts another target's genuine host renamed into this slot: the
+    # attestation must name this very file with this digest.
+    printf '%s' "$verified" | jq -e --arg prefix "$RUN_PREFIX" --arg name "$archive" --arg digest "$digest" \
+        'any(.[]; ((.verificationResult.signature.certificate.runInvocationURI // "") | startswith($prefix))
+            and any(.verificationResult.statement.subject[]?; .name == $name and .digest.sha256 == $digest))' \
+        >/dev/null || fail "$archive was not attested by this run (${RUN_PREFIX}*) under its own name"
     printf '%s  %s\n' "$digest" "$archive" >"$OUTPUT/${archive}.sha256"
     cmp -s "$OUTPUT/${archive}.sha256" "$directory/${archive}.sha256" ||
         fail "${archive}.sha256 from the build does not match the archive"
