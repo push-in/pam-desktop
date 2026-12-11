@@ -157,7 +157,10 @@ $pamInstallation = static function (string $layout) use ($toolingDirectory): str
             'share/pam/runtime/.hidden.php' => '<?php', 'share/pam/cli/bin/pam-cli.php' => '<?php // tooling'];
     }
     if ($layout === 'static') {
-        $files += ['libexec/pam-engine' => 'ELF engine', 'lib/libgcc_s.so.1' => 'ELF gcc', 'share/pam/icu/icudt70l.dat' => 'icu data'];
+        $files += ['libexec/pam-engine' => 'ELF engine', 'lib/libgcc_s.so.1' => 'ELF gcc', 'share/pam/icu/icudt70l.dat' => 'icu data',
+            // opened by the engine on first use (dlopen), so ldd does not list them (#613)
+            'lib/libavif.so.16' => 'ELF avif', 'lib/libsasl2.so.2' => 'ELF sasl', 'lib/libphp.a' => '!<arch>',
+            'lib/php/extensions/ctype.so' => 'ELF ctype', 'lib/.hidden.so.1' => 'ELF hidden', 'lib/libavif.so.16.txt' => 'notes'];
     }
     foreach ($files as $relative => $contents) {
         @mkdir(dirname("{$root}/{$relative}"), 0o755, true);
@@ -181,7 +184,8 @@ $staticPam = $pamInstallation('static');
 $pam = PamInstallation::of("{$staticPam}/bin/pam");
 $assert($pam !== null && $slashes($pam->root) === $slashes($staticPam) && $slashes($pam->engine) === $slashes("{$staticPam}/libexec/pam-engine"), 'PAM 2.2.29 is found from bin/pam, with the engine of its static build');
 $pam->copyInto("{$toolingDirectory}/bundle-static/runtime/php");
-$assert($treeOf("{$toolingDirectory}/bundle-static/runtime/php") === ['libexec/pam-engine', 'share/pam/icu/icudt70l.dat', 'share/pam/runtime/async.php', 'share/pam/runtime/bootstrap.php'], 'the engine, the prelude and the ICU data keep their paths; tooling, SDKs and Android runtimes stay out');
+$assert($treeOf("{$toolingDirectory}/bundle-static/runtime/php") === ['lib/libavif.so.16', 'lib/libgcc_s.so.1', 'lib/libsasl2.so.2', 'libexec/pam-engine', 'share/pam/icu/icudt70l.dat', 'share/pam/runtime/async.php', 'share/pam/runtime/bootstrap.php'], 'the engine, its libraries (also those it opens on first use), the prelude and the ICU data keep their paths; tooling, SDKs, Android runtimes, the static libphp and the extension directory stay out');
+$assert(file_get_contents("{$toolingDirectory}/bundle-static/runtime/php/lib/libavif.so.16") === 'ELF avif', 'a library the engine opens on first use is copied');
 $assert(PHP_OS_FAMILY === 'Windows' || (fileperms("{$toolingDirectory}/bundle-static/runtime/php/libexec/pam-engine") & 0o111) !== 0, 'the engine is executable');
 $assert(file_get_contents("{$toolingDirectory}/bundle-static/runtime/php/share/pam/runtime/bootstrap.php") === '<?php // prelude', 'the prelude is copied, not linked');
 $sharedPam = $pamInstallation('shared');

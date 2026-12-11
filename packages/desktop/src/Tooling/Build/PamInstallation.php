@@ -21,6 +21,12 @@ use Pam\Desktop\Tooling\Support\ToolingError;
  *                            (its `*.php` files only)
  *     share/pam/icu/         the ICU data of the static engine; without it
  *                            `intl` is loaded but formats nothing
+ *     lib/*.so*              the libraries of the installation (Linux): the
+ *                            static engine opens them on first use (AVIF,
+ *                            GSSAPI, SASL...) through `$ORIGIN/../lib`, so
+ *                            `ldd` does not list them, and without them the
+ *                            first `imageavif()` aborts on a system that has
+ *                            no `libavif.so.16`, or uses the system's one
  *
  * The rest of the installation (the CLI tooling, the PAM Native SDK, the
  * Android runtimes in `share/pam/runtime/android`) stays out. A PAM before
@@ -32,6 +38,7 @@ final class PamInstallation
     public const ENGINE = 'libexec/pam-engine';
     public const RUNTIME = 'share/pam/runtime';
     public const ICU = 'share/pam/icu';
+    public const LIBRARIES = 'lib';
 
     private function __construct(
         /** The directory that holds `bin`, `lib` and `share`. */
@@ -68,6 +75,8 @@ final class PamInstallation
         }
         $this->copyFiles(self::RUNTIME, $destination, static fn (string $name): bool => Path::extension($name) === 'php');
         $this->copyFiles(self::ICU, $destination, static fn (string $name): bool => true);
+        // Shared objects only: not `libphp.a` nor the `php/extensions` directory.
+        $this->copyFiles(self::LIBRARIES, $destination, static fn (string $name): bool => preg_match('/\.so(\.[0-9]+)*$/D', $name) === 1);
     }
 
     /**
