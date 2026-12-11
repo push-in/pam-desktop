@@ -2,6 +2,8 @@
 
 SSH sessions for PAM Desktop applications: remote commands, SFTP with uploads and downloads, local port forwarding and interactive shells. Connections, encryption and transfers run in the host (libssh2 and Mbed TLS, vendored, no OpenSSL) on threads that exist only while a session is open; PHP hears results and events and never polls.
 
+It ships inside `pushinbr/pam-desktop` (namespace `Pam\DesktopSsh`): nothing else to require.
+
 ```php
 use Pam\DesktopSsh\{ExecResult, HostKeyMismatch, HostKeyUnknown, Shell, SftpListing, Ssh, SshException, SshOptions, SshSession};
 

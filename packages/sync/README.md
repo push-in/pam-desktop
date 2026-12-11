@@ -1,10 +1,12 @@
 # PAM Desktop Sync
 
-`pushinbr/pam-desktop-sync` provides a durable SQLite outbox and a bounded,
+This package provides a durable SQLite outbox and a bounded,
 callback based dispatcher. It does not create a timer, choose an HTTP client,
 or keep work running while an application is hidden. The application calls
 `OutboxDispatcher::dispatch()` when it is visible and connected, and supplies
 an adapter for its operation kinds.
+
+It ships inside `pushinbr/pam-desktop` (namespace `Pam\Desktop\Sync\Durable`): nothing else to require.
 
 The adapter validates server responses before returning
 `OutboxResolution::applied()`. Its reconciliation projection must use fixed SQL

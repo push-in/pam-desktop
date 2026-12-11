@@ -373,11 +373,11 @@ $this->socket->close();
 
 ## SSH
 
-The `ssh` module keeps SSH sessions in the host: remote commands, SFTP with uploads and downloads, local port forwarding and interactive shells whose output can go straight to a native terminal without PHP. The PHP API is the package `pushinbr/pam-desktop-ssh`; see its [README](../packages/ssh/README.md). The methods, events, limits and the terminal hub are described in [SSH](ssh.md). It is always built into the host (`host/modules/ssh`).
+The `ssh` module keeps SSH sessions in the host: remote commands, SFTP with uploads and downloads, local port forwarding and interactive shells whose output can go straight to a native terminal without PHP. The PHP API, namespace `Pam\DesktopSsh`, ships inside `pushinbr/pam-desktop`: nothing else to require; see its [README](../packages/ssh/README.md). The methods, events, limits and the terminal hub are described in [SSH](ssh.md). It is always built into the host (`host/modules/ssh`).
 
 ## Printing
 
-The `printing` module prints text documents through the print dialog of the system (GTK with Cairo and Pango, `NSPrintOperation` on macOS, the Windows print dialog with GDI spooling on a worker thread). The PHP API is the package `pushinbr/pam-desktop-printing`; see its [README](../packages/desktop-printing/README.md). Verified on Linux with Print to File; not run on macOS or Windows, and not tested on a physical printer.
+The `printing` module prints text documents through the print dialog of the system (GTK with Cairo and Pango, `NSPrintOperation` on macOS, the Windows print dialog with GDI spooling on a worker thread). The PHP API, namespace `Pam\DesktopPrinting`, ships inside `pushinbr/pam-desktop`: nothing else to require; see its [README](../packages/desktop-printing/README.md). Verified on Linux with Print to File; not run on macOS or Windows, and not tested on a physical printer.
 
 ## Timers
 
