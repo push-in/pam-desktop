@@ -39,6 +39,20 @@
 
 ### Fixed
 
+- **The class names of phone capabilities no longer send you to packages
+  that do not exist.** Using one, such as `Pam\Desktop\System\Location`,
+  threw a `PluginException` that said to install `pushinbr/pam-desktop-location`
+  (or `-audio`, `-auth`, `-contacts`, `-drawer`, `-media`, `-media-editor`,
+  `-notifications`, `-sensors`, `-share-extension`), and none of them is on
+  Packagist. The message now says that PAM Desktop does not provide the
+  capability and names the class that would (`… it is a mobile capability
+  that PAM Desktop does not provide, and nothing defines
+  Pam\Desktop\Location\Location.`); the sensors operation of the host
+  answers the same way. `MovedToPlugin::alias()` takes the package as an
+  optional third argument, for a plugin once it is published, and
+  `MovedToPlugin::aliased()` maps to `null` when the alias names none. The
+  `Pam\Desktop\Auth\` classes (`packages/auth`) still load through the root
+  autoload and never go through `MovedToPlugin`.
 - **Docs: no more `require` of packages that are not published.** The SSH and
   printing pages, and earlier entries of this changelog, named
   `pushinbr/pam-desktop-ssh` and `pushinbr/pam-desktop-printing` as the

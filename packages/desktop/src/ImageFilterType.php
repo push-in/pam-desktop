@@ -7,8 +7,8 @@ namespace Pam\Desktop;
 use Pam\Desktop\Plugin\MovedToPlugin;
 
 /*
- * Deprecated since 1.46.0: ImageFilterType moved to the pushinbr/pam-desktop-media-editor plugin as
- * \Pam\Desktop\MediaEditor\ImageFilterType. This shim aliases the old name while the plugin is
- * installed and is removed in 1.47.0.
+ * Deprecated since 1.46.0: ImageFilterType is a mobile capability that PAM Desktop does not
+ * provide. The name stays an alias of \Pam\Desktop\MediaEditor\ImageFilterType for a package that
+ * defines that class; without one, using it throws a PluginException.
  */
-MovedToPlugin::alias('Pam\\Desktop\\ImageFilterType', 'Pam\\Desktop\\MediaEditor\\ImageFilterType', 'pushinbr/pam-desktop-media-editor');
+MovedToPlugin::alias('Pam\\Desktop\\ImageFilterType', 'Pam\\Desktop\\MediaEditor\\ImageFilterType');

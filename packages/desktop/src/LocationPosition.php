@@ -7,8 +7,8 @@ namespace Pam\Desktop;
 use Pam\Desktop\Plugin\MovedToPlugin;
 
 /*
- * Deprecated since 1.46.0: LocationPosition moved to the pushinbr/pam-desktop-location plugin as
- * \Pam\Desktop\Location\LocationPosition. This shim aliases the old name while the plugin is
- * installed and is removed in 1.47.0.
+ * Deprecated since 1.46.0: LocationPosition is a mobile capability that PAM Desktop does not
+ * provide. The name stays an alias of \Pam\Desktop\Location\LocationPosition for a package that
+ * defines that class; without one, using it throws a PluginException.
  */
-MovedToPlugin::alias('Pam\\Desktop\\LocationPosition', 'Pam\\Desktop\\Location\\LocationPosition', 'pushinbr/pam-desktop-location');
+MovedToPlugin::alias('Pam\\Desktop\\LocationPosition', 'Pam\\Desktop\\Location\\LocationPosition');

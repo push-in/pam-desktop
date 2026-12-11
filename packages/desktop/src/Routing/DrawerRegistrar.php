@@ -6,4 +6,4 @@ namespace Pam\Desktop\Routing;
 
 use Pam\Desktop\Plugin\MovedToPlugin;
 
-MovedToPlugin::alias(DrawerRegistrar::class, \Pam\Desktop\Drawer\DrawerRegistrar::class, 'pushinbr/pam-desktop-drawer');
+MovedToPlugin::alias(DrawerRegistrar::class, \Pam\Desktop\Drawer\DrawerRegistrar::class);
