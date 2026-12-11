@@ -93,6 +93,20 @@ bundle=$(find "$work/out" -mindepth 1 -maxdepth 1 -type d -name '*-linux-*')
 launcher=$(sed -n 's/^ *"launcher": "\(.*\)",$/\1/p' "$bundle/manifest.json")
 du -sh "$bundle" "$work"/out/*.tar.gz "$work"/out/*.deb
 
+# The runtime's license and third-party notices travel with it (#614):
+# in the portable archive and the .deb, equal to the runtime's.
+if [ -f "$runtime/share/pam/THIRD-PARTY-NOTICES" ]; then
+    for notices in "$runtime/share/pam/THIRD-PARTY-NOTICES:THIRD-PARTY-NOTICES" "$runtime/LICENSE:LICENSE"; do
+        source_file=${notices%%:*}
+        name=${notices##*:}
+        tar -xzOf "$work"/out/*.tar.gz --wildcards "*/runtime/php/share/pam/$name" | cmp -s - "$source_file" \
+            || { echo "e2e-pam-bundle: the portable archive has no runtime/php/share/pam/$name equal to the runtime's" >&2; exit 1; }
+        dpkg-deb --fsys-tarfile "$work"/out/*.deb | tar -xOf - --wildcards "*/runtime/php/share/pam/$name" | cmp -s - "$source_file" \
+            || { echo "e2e-pam-bundle: the .deb has no runtime/php/share/pam/$name equal to the runtime's" >&2; exit 1; }
+    done
+    echo "e2e-pam-bundle: the license and the third-party notices of $(pam --version) are in the portable archive and the .deb"
+fi
+
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
     # shellcheck source=scripts/lib/virtual-display.sh
     . "$root/scripts/lib/virtual-display.sh"

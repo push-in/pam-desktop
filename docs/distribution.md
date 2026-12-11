@@ -186,8 +186,13 @@ Linux the bundle also carries every shared object of the installation's `lib/`
 (`runtime/php/lib`, about 12 MB with PAM 2.2.34). The engine opens those only when a feature first needs them (`libavif` for
 `imageavif()`, GSSAPI and SASL for curl), so `ldd` does not list them; without
 them the first such call aborts the application on a system that lacks the
-library, or loads the distribution's version instead of the one PAM pins. The
-CLI tooling, the PAM Native SDK and the Android runtimes of the installation
+library, or loads the distribution's version instead of the one PAM pins. PAM's
+license and its third-party notices (the licenses of PHP, OpenSSL, PCRE2, ICU
+and the other code the runtime links, which ask for their text next to the
+binary) go to `runtime/php/share/pam/LICENSE` and
+`runtime/php/share/pam/THIRD-PARTY-NOTICES`, so every format built from the
+bundle carries them; a PAM before 2.2.34 has no notices file, and the build
+says so. The CLI tooling, the PAM Native SDK and the Android runtimes of the installation
 stay out. An application built this way is about 119 MB unpacked and 41 MB as
 a portable archive on Linux x86_64 with PAM 2.2.34 (PAM 2.2.28: 93 MB and 34
 MB). PAM Desktop
