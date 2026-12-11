@@ -297,7 +297,7 @@ jobs:
         run: |
           if [ "${GITHUB_EVENT_NAME}" != pull_request ]; then
             bench=true
-          elif ! paths=$(git diff --name-only "${BASE}...HEAD"); then
+          elif ! paths=$(git diff --no-renames --name-only "${BASE}...HEAD"); then
             bench=true # the diff is unknown: measure
           else
             bench=$(printf '%s\n' "${paths}" | python3 scripts/bench/needs_bench.py)
