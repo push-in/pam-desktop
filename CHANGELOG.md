@@ -50,6 +50,24 @@
   that never reports a display and one that reports a display it does not
   serve.
 
+### Fixed
+
+- **Linux bundles ship the libraries the PAM engine opens on first use.**
+  From PAM 2.2.29, the engine opens some libraries of the installation's
+  `lib/` only when a feature first needs them (`libavif.so.16` for
+  `imageavif()`, `libgssapi_krb5.so.2` and `libsasl2.so.2` for curl's
+  GSSAPI and SASL in 2.2.34). `ldd` does not list them, so `pam desktop
+  build` left them out: on a system without that `libavif` (Ubuntu 22.04,
+  Debian 12, minimal installs) the first AVIF call aborted the application
+  (SIGABRT, no PHP exception), and elsewhere it used the distribution's
+  library instead of the one PAM pins. The bundle now carries every shared
+  object of the PAM installation's `lib/` in `runtime/php/lib`, where the
+  engine looks first (`$ORIGIN/../lib`). With PAM 2.2.34 on x86_64 that adds
+  12.2 MB to the bundle directory, 4 MB to the portable archive and 3 MB to
+  the `.deb` (the skeleton app: 107 → 119 MB, 37 → 41 MB, 29 → 32 MB).
+  `scripts/e2e-pam-bundle.sh` writes an AVIF image with each artifact and
+  checks that the dynamic loader took `libavif` from the bundle.
+
 ## 2.4.3 - 2026-12-10
 
 ### Security
