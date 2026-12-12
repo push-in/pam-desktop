@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Security
+
+- **WebView: only the main frame reaches `onMessage`, and `allowedHosts`
+  holds iframes too.** On Linux and macOS the engine's message handler
+  (`window.webkit.messageHandlers.pam`) exists in every frame, so any iframe
+  of a page, of another origin or `data:`, could post to PHP, and
+  `onMessage` received it with the URL of the main page: a handler that
+  checked `$url` trusted a third-party embed (an ad, a widget, user
+  content). On macOS a message from an iframe is now dropped (`frameInfo`);
+  on Linux, where WebKitGTK does not say which frame posted, the bridge of
+  the main frame prefixes each message with a random token of the view that
+  the page and its iframes cannot read, and anything else is dropped.
+  Windows already took messages from the top-level document only. Iframe
+  navigation now follows `allowedHosts` on macOS and Windows as it did on
+  Linux, where a target frame's name was wrongly read as "this is an
+  iframe" (it was always empty, so nothing passed). `examples/webview`
+  checks all of this in its end-to-end script on the three systems.
+
 ## 2.4.4 - 2026-12-11
 
 ### Security

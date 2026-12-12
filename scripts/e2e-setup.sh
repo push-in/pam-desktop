@@ -2,7 +2,10 @@
 # Copies the examples out of the repository and installs their dependencies
 # against this working tree instead of the released package, so their
 # end-to-end scripts test the code under them (Composer does not install a
-# path package inside its own source, hence the copy).
+# path package inside its own source, hence the copy). An example without a
+# composer.json (examples/webview) loads this repository's vendor/, which is
+# the working tree already: it is not copied, and scripts/e2e.sh runs it from
+# examples/.
 #
 #   scripts/e2e-setup.sh [example…]   default: every example with tests/e2e.json
 #
@@ -25,6 +28,11 @@ if [ ${#examples[@]} -eq 0 ]; then
 fi
 mkdir -p "$target"
 for example in "${examples[@]}"; do
+    if [ ! -f "$root/examples/$example/composer.json" ]; then
+        rm -rf "$target/$example"
+        echo "e2e setup $example: examples/$example, on this repository's vendor/"
+        continue
+    fi
     directory="$target/$example"
     rm -rf "$directory"
     mkdir -p "$directory"

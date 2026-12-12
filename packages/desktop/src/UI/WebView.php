@@ -26,6 +26,8 @@ use function strlen;
  *
  * Pages talk to the application with `window.PamNative.postMessage(text)`;
  * the application talks to the page by changing `injectedJavaScript()`.
+ * Only the main frame can post: an iframe of another origin never reaches
+ * `onMessage()`.
  */
 final class WebView extends Element
 {
@@ -83,8 +85,8 @@ final class WebView extends Element
     }
 
     /**
-     * Limits main-frame navigation to these hosts (exact match, no
-     * wildcards). With no hosts, every page is allowed.
+     * Limits navigation to these hosts (exact match, no wildcards), in the
+     * main frame and in iframes. With no hosts, every page is allowed.
      */
     public function allowedHosts(string ...$hosts): self
     {
@@ -120,7 +122,12 @@ final class WebView extends Element
         );
     }
 
-    /** @param Closure(string, string): mixed $handler receives the message and the page URL */
+    /**
+     * A message from the main frame. `$url` is the main frame's URL when the
+     * message arrived: check it before trusting the message.
+     *
+     * @param Closure(string, string): mixed $handler receives the message and the page URL
+     */
     public function onMessage(Closure $handler): self
     {
         return $this->withEvent(

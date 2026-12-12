@@ -196,6 +196,7 @@ enum handler_kind {
     H_SCRIPT_ADDED,
     H_SCRIPT_DONE,
     H_STARTING,
+    H_FRAME_STARTING,
     H_COMPLETED,
     H_MESSAGE,
     H_NEW_WINDOW,
@@ -370,7 +371,8 @@ static const GUID *handler_iid(int kind)
     case H_CONTROLLER: return &PD_IID_ICoreWebView2CreateCoreWebView2ControllerCompletedHandler;
     case H_SCRIPT_ADDED: return &PD_IID_ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler;
     case H_SCRIPT_DONE: return &PD_IID_ICoreWebView2ExecuteScriptCompletedHandler;
-    case H_STARTING: return &PD_IID_ICoreWebView2NavigationStartingEventHandler;
+    case H_STARTING:
+    case H_FRAME_STARTING: return &PD_IID_ICoreWebView2NavigationStartingEventHandler;
     case H_COMPLETED: return &PD_IID_ICoreWebView2NavigationCompletedEventHandler;
     case H_MESSAGE: return &PD_IID_ICoreWebView2WebMessageReceivedEventHandler;
     case H_NEW_WINDOW: return &PD_IID_ICoreWebView2NewWindowRequestedEventHandler;
@@ -459,7 +461,9 @@ static HRESULT STDMETHODCALLTYPE handler_result(void *self, HRESULT result, void
     return S_OK;
 }
 
-static HRESULT navigation_starting(w32_app *app, node_id id, void *arguments)
+/* `frame`: an iframe's navigation (FrameNavigationStarting), held to the
+   same hosts as the page's; it does not start a new page load. */
+static HRESULT navigation_starting(w32_app *app, node_id id, void *arguments, bool frame)
 {
     LPWSTR uri = NULL;
     HRESULT hr = WV(ICoreWebView2NavigationStartingEventArgs, arguments, Uri, &uri);
@@ -472,7 +476,7 @@ static HRESULT navigation_starting(w32_app *app, node_id id, void *arguments)
         if (host) {
             allowed = !host->wanted ||
                       pam_desktop_webview_navigation_allowed(&host->wanted->value.allowed_hosts, url);
-            if (allowed)
+            if (allowed && !frame)
                 host->loaded = false;
         }
         app_release(app);
@@ -545,8 +549,9 @@ static HRESULT STDMETHODCALLTYPE handler_event(void *self, void *sender, void *a
     w32_app *app = app_current();
     switch (h->kind) {
     case H_STARTING:
+    case H_FRAME_STARTING:
         if (app && arguments)
-            return navigation_starting(app, h->id, arguments);
+            return navigation_starting(app, h->id, arguments, h->kind == H_FRAME_STARTING);
         break;
     case H_COMPLETED:
         if (app && sender && arguments)
@@ -879,7 +884,13 @@ static void controller_ready(w32_app *app, node_id id, HWND container, ICoreWebV
     const pd_ICoreWebView2_Vtbl *page = *(const pd_ICoreWebView2_Vtbl *const *)webview;
     const pd_ICoreWebView2Controller_Vtbl *control = *(const pd_ICoreWebView2Controller_Vtbl *const *)controller;
     add_handler(webview, page->add_NavigationStarting, H_STARTING, id);
+    /* Iframes are held to the allowed hosts too, as on Linux and macOS. */
+    add_handler(webview, page->add_FrameNavigationStarting, H_FRAME_STARTING, id);
     add_handler(webview, page->add_NavigationCompleted, H_COMPLETED, id);
+    /* Only the top-level document posts here: an iframe's
+       `chrome.webview.postMessage` goes to its ICoreWebView2Frame
+       (WebMessageReceived of ICoreWebView2Frame2), which is not listened to.
+       https://learn.microsoft.com/microsoft-edge/webview2/reference/win32/icorewebview2#add_webmessagereceived */
     add_handler(webview, page->add_WebMessageReceived, H_MESSAGE, id);
     add_handler(webview, page->add_NewWindowRequested, H_NEW_WINDOW, id);
     add_handler(webview, page->add_PermissionRequested, H_PERMISSION, id);

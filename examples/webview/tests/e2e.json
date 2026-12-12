@@ -1,0 +1,9 @@
+[
+    {"wait": "Message: page ready"},
+    {"expect": "Message: bridge secret hidden"},
+    {"expect": "Error: WebView blocked navigation to blocked.invalid"},
+    {"wait": "Message: iframes tried:"},
+    {"sleep": 500},
+    {"expectNot": "from an iframe"},
+    {"expectNot": "bridge secret visible"}
+]
