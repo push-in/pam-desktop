@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.4.5 - 2026-12-14
+
 ### Security
 
 - **SSH: the vendored libssh2 1.11.1 gains the 2026 security fixes.** libssh2
