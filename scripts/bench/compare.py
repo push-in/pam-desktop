@@ -29,7 +29,15 @@ first flips every round), after one warm-up run of each. Per application:
 Every cell is the median of the rounds. When C does not have the lower
 median in some cell of an application, that application gets --extra more
 rounds (all of its cells, interleaved as before) and the medians are taken
-again over every round. Exits 1 unless C is lower in every cell.
+again over every round.
+
+A cell fails only when C's median is more than --margin percent above
+Rust's (default 11: the largest change of the C-vs-Rust ratio of one cell
+between two attempts of the same commit on the hosted runners, 10.86 points
+on macOS Intel, rounded up), and abba.py did not settle it. A failing cell
+is measured again up to --remeasure times (its kind of run only, --rounds
+rounds each, in fresh state), and then counts the median of the medians of
+every measurement of it. Exits 1 if a cell still fails.
 """
 import argparse
 import json
@@ -59,6 +67,36 @@ CELLS = (
     ("cpu_host", "CPU host s", "{:.3f}"),
     ("cpu_total", "CPU +PHP s", "{:.3f}"),
 )
+
+
+# the kind of run each cell comes from (content: "content" with --content-poll)
+KIND_OF = {"first_frame": "startup", "content": "startup", "rss_host": "idle", "rss_total": "idle",
+           "cpu_host": "cpu", "cpu_total": "cpu"}
+MARGIN = 11.0
+REMEASURE = 2
+
+
+def above_margin(c, r, margin):
+    """True when C's median is more than margin percent above Rust's (NaN,
+    a cell with no sample, counts as failing)."""
+    return not c <= r * (1 + margin / 100)
+
+
+def failing(c, r, settled, margin):
+    """The cells of one application that fail: C more than margin percent
+    above Rust, and not settled ("win"/"tie") by abba.py."""
+    return [key for key, _, _ in CELLS if above_margin(c[key], r[key], margin) and settled.get(key) not in ("win", "tie")]
+
+
+def median_of_measurements(measurements):
+    """{key: value} from the medians of several measurements of the same
+    cells ({key: value} each, NaN where a measurement lacks the cell)."""
+    keys = {key for m in measurements for key in m}
+    out = {}
+    for key in keys:
+        values = [m[key] for m in measurements if key in m and m[key] == m[key]]
+        out[key] = statistics.median(values) if values else float("nan")
+    return out
 
 
 CPU_STEPS = {}  # app -> number of e2e steps both hosts finish
@@ -174,11 +212,11 @@ def losing(store, app):
     return [key for key, _, _ in CELLS if not c[key] < r[key]]
 
 
-def round_of(args, store, app, number, logs):
+def round_of(args, store, app, number, logs, kinds=None):
     hosts = [("c", args.c), ("rust", args.rust)]
     if number % 2:
         hosts.reverse()
-    for kind in KINDS + (("content",) if CONTENT_RUNS else ()):
+    for kind in kinds or KINDS + (("content",) if CONTENT_RUNS else ()):
         for side, host in hosts:
             result = None
             for _ in range(3):
@@ -202,11 +240,11 @@ class Truncate(Exception):
         self.side, self.step = side, step
 
 
-def rounds_of(args, store, app, first, count, logs, notes):
+def rounds_of(args, store, app, first, count, logs, notes, kinds=None):
     while True:
         try:
             for number in range(first, first + count):
-                round_of(args, store, app, number, logs)
+                round_of(args, store, app, number, logs, kinds)
             return
         except Truncate as cut:
             CPU_STEPS[app] = steps_before(app_dir_of(args, app), cut.step)
@@ -240,6 +278,10 @@ def main():
     # medians is settled by the pre-registered paired criterion instead.
     parser.add_argument("--verdicts")
     parser.add_argument("--content-poll", type=int)
+    parser.add_argument("--margin", type=float, default=MARGIN,
+                        help="percent C may be above Rust in a cell before it fails")
+    parser.add_argument("--remeasure", type=int, default=REMEASURE,
+                        help="times a failing cell is measured again")
     parser.add_argument("--rust-content")
     args = parser.parse_args()
     global CONTENT_RUNS
@@ -259,6 +301,8 @@ def main():
              for side in ("c", "rust")}
     rounds = {}
     notes = []
+    measured = {}  # app -> ([C medians per measurement], [Rust medians per measurement])
+    remeasured = {}
     for app in args.only:
         for host in (args.c, args.rust):
             run_once(args, host, app, "startup", logs)
@@ -281,13 +325,28 @@ def main():
             rounds[app] = len(store["c"][app]["content"])
         c, r = medians(store, "c", app), medians(store, "rust", app)
         print(app, json.dumps({k: [round(c[k], 3), round(r[k], 3)] for k in c}), flush=True)
+        measured[app] = ([c], [r])
+        for again in range(args.remeasure):
+            c, r = (median_of_measurements(m) for m in measured[app])
+            cells = failing(c, r, verdicts.get(app, {}), args.margin)
+            if not cells:
+                break
+            kinds = tuple(dict.fromkeys("content" if CONTENT_RUNS and key == "content" else KIND_OF[key] for key in cells))
+            print(f"{app}: {', '.join(cells)} more than {args.margin:g}% above Rust; measured again ({again + 1} of {args.remeasure}: {', '.join(kinds)})", flush=True)
+            fresh = {side: {app: {key: [] for key in store[side][app]}} for side in store}
+            rounds_of(args, fresh, app, 0, args.rounds, logs, notes, kinds)
+            fc, fr = medians(fresh, "c", app), medians(fresh, "rust", app)
+            used = {key for key, kind in KIND_OF.items() if kind in kinds or (key == "content" and "content" in kinds)}
+            measured[app][0].append({key: fc[key] for key in used})
+            measured[app][1].append({key: fr[key] for key in used})
+            remeasured[app] = again + 1
 
     lines = [f"### C host vs Rust 2.3.1: {args.label}", "",
              "| App | Rounds | " + " | ".join(title for _, title, _ in CELLS) + " |",
              "| --- | --- |" + " --- |" * len(CELLS)]
     lost = []
     for app in args.only:
-        c, r = medians(store, "c", app), medians(store, "rust", app)
+        c, r = (median_of_measurements(m) for m in measured[app])
         row = []
         for key, _, fmt in CELLS:
             a, b = fmt.format(c[key]), fmt.format(r[key])
@@ -296,11 +355,16 @@ def main():
                 row.append(f"**{a}** / {b}")
             elif settled in ("win", "tie"):
                 row.append(f"{a} / {b} (ABBA {settled})")
+            elif not above_margin(c[key], r[key], args.margin):
+                row.append(f"{a} / **{b}** (+{(c[key] / r[key] - 1) * 100:.1f}%)")
             else:
-                row.append(f"{a} / **{b}**")
+                row.append(f"{a} / **{b}** (+{(c[key] / r[key] - 1) * 100:.1f}%, fails)")
                 lost.append(f"{app} {key}")
-        lines.append(f"| {app} | {rounds[app]} | " + " | ".join(row) + " |")
-    lines += ["", "C / Rust, medians; bold is the lower. (ABBA win/tie): settled by the paired runs of abba.py."]
+        again = f" + {remeasured[app]}x again" if remeasured.get(app) else ""
+        lines.append(f"| {app} | {rounds[app]}{again} | " + " | ".join(row) + " |")
+    lines += ["", "C / Rust, medians; bold is the lower. (ABBA win/tie): settled by the paired runs of abba.py. "
+              f"(+N%): C above Rust within the {args.margin:g}% margin; (fails): beyond it. "
+              "\"again\": the failing cells measured again; their value is the median of the measurements' medians."]
     if CONTENT_RUNS:
         lines.append(f"- Content: runs of their own, both hosts polling every {args.content_poll} ms from their start.")
     lines += [f"- {note}" for note in notes]
@@ -328,9 +392,10 @@ def main():
             f.write(text + "\n")
     if args.json:
         with open(args.json, "w") as f:
-            json.dump({"label": args.label, "rounds": rounds, "notes": notes, "samples": store, "lost": lost}, f)
+            json.dump({"label": args.label, "rounds": rounds, "notes": notes, "samples": store, "lost": lost,
+                       "margin": args.margin, "measured": measured}, f)
     if lost:
-        print("C is not lower in: " + ", ".join(lost))
+        print(f"C is more than {args.margin:g}% above Rust in: " + ", ".join(lost))
         return 1
     return 0
 
