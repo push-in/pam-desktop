@@ -4,9 +4,11 @@
 #   scripts/package-host.sh <host binary> <output directory> <version> <target>
 #
 # writes pam-desktop-<version>-<target>.tar.gz and its .sha256. The archive
-# holds pam-desktop-<version>-<target>/bin/pam-desktop[.exe] next to the
-# license files, with fixed owners and dates (SOURCE_DATE_EPOCH, default 0),
-# so the same binary always gives the same archive.
+# holds pam-desktop-<version>-<target>/bin/pam-desktop[.exe] next to LICENSE,
+# LICENSE-APACHE, NOTICE and licenses/, the license of each vendored library
+# (scripts/third-party-licenses.txt, which must list every vendored
+# directory), with fixed owners and dates (SOURCE_DATE_EPOCH, default 0), so
+# the same binary always gives the same archive.
 
 set -eu
 
@@ -53,8 +55,39 @@ trap 'rm -rf -- "$STAGE"' EXIT HUP INT TERM
 mkdir -p "${STAGE}/${PACKAGE}/bin"
 cp "$BINARY" "${STAGE}/${PACKAGE}/bin/${NAME}"
 chmod 755 "${STAGE}/${PACKAGE}/bin/${NAME}"
-for document in LICENSE NOTICE; do
-    [ ! -f "${ROOT}/${document}" ] || cp "${ROOT}/${document}" "${STAGE}/${PACKAGE}/${document}"
+for document in LICENSE LICENSE-APACHE NOTICE; do
+    [ -f "${ROOT}/${document}" ] || { printf 'Missing %s: the archive must carry it.\n' "$document" >&2; exit 1; }
+    cp "${ROOT}/${document}" "${STAGE}/${PACKAGE}/${document}"
+done
+
+# The license of every vendored library, from the one list. A vendored
+# directory the list does not name stops the packing.
+LIST="${ROOT}/scripts/third-party-licenses.txt"
+[ -f "$LIST" ] || { printf 'Missing %s.\n' "$LIST" >&2; exit 1; }
+mkdir -p "${STAGE}/${PACKAGE}/licenses"
+LISTED=$(grep -v '^[[:space:]]*#' "$LIST" | awk 'NF { print $1 }' | sort -u)
+for directory in "${ROOT}"/core/vendor/* "${ROOT}"/host/vendor/* "${ROOT}"/host/modules/*/vendor/*; do
+    [ -d "$directory" ] || continue
+    relative=${directory#"${ROOT}/"}
+    printf '%s\n' "$LISTED" | grep -qxF "$relative" || {
+        printf 'Vendored %s has no entry in scripts/third-party-licenses.txt: add its license file there (and to NOTICE).\n' "$relative" >&2
+        exit 1
+    }
+done
+grep -v '^[[:space:]]*#' "$LIST" | while read -r directory file name rest; do
+    [ -n "$directory" ] || continue
+    [ -z "$rest" ] || { printf 'scripts/third-party-licenses.txt: too many fields for %s.\n' "$directory" >&2; exit 1; }
+    [ -d "${ROOT}/${directory}" ] || { printf 'scripts/third-party-licenses.txt names %s, which does not exist.\n' "$directory" >&2; exit 1; }
+    [ "$file" != - ] || continue
+    case "$name" in '' | */* | .*) printf 'scripts/third-party-licenses.txt: bad archive name "%s".\n' "$name" >&2; exit 1 ;; esac
+    source="${ROOT}/${directory}/${file}"
+    [ -f "$source" ] || { printf 'License file %s is missing.\n' "${directory}/${file}" >&2; exit 1; }
+    target="${STAGE}/${PACKAGE}/licenses/${name}"
+    if [ -e "$target" ]; then
+        cmp -s "$source" "$target" || { printf 'licenses/%s: %s differs from the file already packed under that name.\n' "$name" "${directory}/${file}" >&2; exit 1; }
+    else
+        cp "$source" "$target"
+    fi
 done
 
 # The same modes whatever the umask of the build machine.
