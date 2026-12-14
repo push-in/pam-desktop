@@ -17,3 +17,4 @@
 !.env.example
 auth.json
 /composer.lock
+__pycache__/

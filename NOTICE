@@ -21,7 +21,8 @@ written for PAM Desktop is MIT (see LICENSE). Fixes are ported between the two
 projects by hand; neither depends on the other.
 
 Third-party C code vendored in this repository, each under its own license
-(the license file sits next to the code):
+(the license file sits next to the code; the host archive carries each one in
+licenses/, listed in scripts/third-party-licenses.txt):
 
   core/vendor/libvterm              libvterm                      MIT
   host/vendor/bearssl               BearSSL (AES-GCM parts)       MIT
@@ -33,3 +34,21 @@ Third-party C code vendored in this repository, each under its own license
   host/modules/ssh/vendor/libssh2   libssh2                       BSD-3-Clause
   host/modules/ssh/vendor/mbedtls   Mbed TLS                      Apache-2.0 or GPL-2.0-or-later (used under Apache-2.0)
   host/modules/ssh/vendor/monocypher Monocypher 4.0.2             BSD-2-Clause or CC0-1.0
+
+C ports of Rust crates, translated from their source (not vendored, but
+derived from it; each file says what it ports):
+
+  core/src/terminal_grid.c, terminal_term.c, terminal_internal.h,
+  core/include/pd_terminal.h
+                     alacritty_terminal 0.26 (The Alacritty Project)  Apache-2.0
+  core/src/terminal_input.c
+                     vte 0.15 (The Alacritty Project)               Apache-2.0 or MIT
+  core/src/terminal_width.inc
+                     unicode-width 0.2.3 tables (The Rust Project)  MIT or Apache-2.0
+  core/src/hash.c, core/include/pd_hash.h
+                     hashbrown 0.17.1 RawTable and Rust std
+                     SipHash-1-3 (The Rust Project)                 MIT or Apache-2.0
+
+These files stay under the Apache License 2.0 (see LICENSE-APACHE), not MIT:
+alacritty_terminal is Apache-2.0 only, and the others are used under their
+Apache-2.0 option.

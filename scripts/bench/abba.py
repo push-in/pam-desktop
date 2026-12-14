@@ -37,6 +37,16 @@ pam-native's for its startup):
   and terminal, whose engine time is the same in both hosts, could then
   only win. The lead set the rule above for both hosts that day, and
   first frame joined the metrics.)
+
+Amendment of 13/12 (push-in/pam-team ADR 0029): "loss" needs the
+interval's lower end above MARGIN percent of Rust's median, not just above
+0; between 0 and that it is a tie. MARGIN is 2%: the largest lower end a
+false loss reached (macOS Intel, run 48448166785 attempt 1, vscode content,
++8.28 ms over 941.99 ms, 0.88%; attempt 2 of the same commit: no loss)
+plus one point, or 2%, whichever is larger (fixtures/abba-runs.json, every
+run with more than one attempt from 09/12 to 11/12). Significance alone
+made a shared runner's 1% drift fail a PR; a C host 2% slower than Rust is
+below what a user notices. --margin 0 is the rule before the amendment.
 """
 import argparse
 import json
@@ -55,6 +65,7 @@ import compare  # noqa: E402
 
 METRICS = (("first_frame", "first frame ms", "startup"), ("content", "content ms", "startup"), ("cpu_main", "main thread CPU ms", "cpu"),
            ("cpu_host", "host CPU s", "cpu"), ("cpu_total", "host + PHP CPU s", "cpu"))
+MARGIN = 2.0  # percent of Rust's median; see the amendment above
 COMMIT = re.compile(r"host commit \d+ bytes [0-9.]+ ms: layout ([0-9.]+), apply ([0-9.]+)")
 
 
@@ -110,6 +121,17 @@ def interval(diffs, rng):
     return statistics.median(diffs), stats[249], stats[9749]
 
 
+def verdict(low, high, rust_median, margin):
+    """The pre-registered verdict of one metric from the 95% interval of the
+    pairs' differences C - Rust, with the amendment's margin (percent of
+    Rust's median)."""
+    if high < 0:
+        return "win"
+    if low <= rust_median * margin / 100:
+        return "tie"
+    return "loss"
+
+
 def main():
     parser = argparse.ArgumentParser()
     for name in ("probe", "threads", "c", "rust", "apps", "examples"):
@@ -118,6 +140,8 @@ def main():
     parser.add_argument("--timeout", type=int, default=120)
     parser.add_argument("--only", nargs="*", default=list(compare.APPS))
     parser.add_argument("--json")
+    parser.add_argument("--margin", type=float, default=MARGIN,
+                        help="percent of Rust's median the interval's lower end must pass for a loss")
     args = parser.parse_args()
     for name in ("probe", "threads", "c", "rust", "apps", "examples"):
         setattr(args, name, os.path.abspath(getattr(args, name)))
@@ -152,19 +176,19 @@ def main():
             emed, elow, ehigh = interval(engine, rng)
             c_med = statistics.median(p["c"][index][key] for p in pairs)
             r_med = statistics.median(p["rust"][index][key] for p in pairs)
-            if high < 0:
-                verdict = "win"
-            elif low <= 0 <= high:
-                verdict = "tie"
-            else:
-                verdict = "loss"
+            result = verdict(low, high, r_med, args.margin)
+            if result == "loss":
                 lost.append(f"{app} {key}")
-            verdicts[app][key] = verdict
+            verdicts[app][key] = result
+            shown = result
+            if result == "tie" and low > 0:
+                shown = f"tie (+{low / r_med * 100:.2f}% within {args.margin:g}%)"
             line = (f"| {app} | {title} | {c_med:.3f} / {r_med:.3f} | {med:+.3f} [{low:+.3f}; {high:+.3f}] | "
-                    f"{emed:+.2f} [{elow:+.2f}; {ehigh:+.2f}] | {verdict} |")
+                    f"{emed:+.2f} [{elow:+.2f}; {ehigh:+.2f}] | {shown} |")
             lines.append(line)
             print(line, flush=True)
     text = "\n".join([f"### C vs Rust 2.3.1, {args.pairs} ABBA pairs (pre-registered, scripts/bench/abba.py)", "",
+                      f"Loss: the interval's lower end above {args.margin:g}% of Rust's median.", "",
                       "| App | Metric | C / Rust (median) | C - Rust, median [95% CI] | Engine ms C - Rust [95% CI] | Verdict |",
                       "| --- | --- | --- | --- | --- | --- |"] + lines) + "\n"
     print(text)
