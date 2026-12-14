@@ -31,3 +31,37 @@ Local changes to vendored libssh2 1.11.1 (everything else is upstream bytes).
      whether the libssh2_sftp_init() in progress has opened its channel.
      Why: the Rust module's 15 s subsystem timeout starts after the channel
      open (session.rs Connection::sftp); the module starts it at that point.
+
+4. Security fixes, from Ubuntu's libssh2 1.11.1-1ubuntu0.26.04.4 (resolute-security,
+   debian/patches/ of libssh2_1.11.1-1ubuntu0.26.04.4.debian.tar.xz, sha256
+   b612e764ee6f0dc0487713d7c7738d00065fdddd0d13684279aa00298a875b07, taken from
+   the signed resolute-security InRelease → main/source/Sources.xz). Applied in
+   the order of Ubuntu's series, unchanged: every patch applied cleanly on top of
+   1-3. Upstream libssh2 has made no release since 1.11.1; these are commits of
+   its master branch, backported by Ubuntu.
+   - CVE-2026-7598.patch         src/userauth.c     username length bounds (upstream 256d04b6)
+   - CVE-2025-15661-pre1.patch   src/libssh2_priv.h LIBSSH2_UNCONST() only (from upstream 606c102e)
+   - CVE-2025-15661.patch        src/sftp.c         OOB read in sftp_symlink() (upstream 2dae3024)
+   - CVE-2026-55199.patch        src/packet.c       EXT_INFO CPU loop, pre-auth (upstream 17626857)
+   - CVE-2026-55200.patch        src/transport.c    packet_length cap for full-packet ciphers,
+                                                    pre-auth (upstream 97acf3df)
+   - CVE-2026-5805x-pre1.patch   src/publickey.c    arbitrary free in list_fetch (upstream a9758da4)
+   - CVE-2026-5805x-pre2.patch   src/publickey.c    32-bit multiplication overflow (upstream 34497525)
+   - CVE-2026-5805x-pre3.patch   src/publickey.c    packet size cap (upstream c0e20202)
+   - CVE-2026-5805x-pre4.patch   src/publickey.c    leaks on short responses (upstream 1b3af90c)
+   - CVE-2026-5805x-pre5.patch   src/publickey.c    OOB read in response_success (upstream ceaa7e13)
+   - CVE-2026-58051.patch        src/publickey.c    OOB read in list_fetch (upstream a13bb6c7)
+   - CVE-2026-5805x-pre6.patch   src/publickey.c    OOB read (upstream e3fba528)
+   - CVE-2026-5805x-pre7.patch   src/publickey.c    bounds checks tidy-up (upstream 3b8d6dd2)
+   - CVE-2026-5805x-pre8.patch   src/publickey.c    bounds checks without pointer comparisons
+                                                    (upstream a0334dbe)
+   - CVE-2026-58050.patch        src/publickey.c    cap element sizes (upstream 7c8a170c)
+   - CVE-2026-66032.patch        src/sftp.c         double free in sftp_open() (upstream 5e477614)
+   - CVE-2026-66035.patch        src/transport.c    heap overflow on ETM decrypt, pre-auth
+                                                    (upstream 42e33d81)
+   Not applied:
+   - CVE-2026-66033.patch (src/openssl.c, AES-GCM): the module uses the mbedTLS
+     backend and openssl.c is not vendored (see UPSTREAM).
+   - 0001-Add-lgpg-error-to-.pc-to-facilitate-static-linking.patch: libssh2.pc.in,
+     a build file that is not vendored; not a security fix.
+   Tests: tests/test_libssh2_hardening.c (CVE-2026-55199, 55200, 66035).

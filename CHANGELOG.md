@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+### Security
+
+- **SSH: the vendored libssh2 1.11.1 gains the 2026 security fixes.** libssh2
+  has made no release since 1.11.1, so the module now carries the security
+  patches Ubuntu ships for it (`1.11.1-1ubuntu0.26.04.4`, resolute), each
+  listed in `host/modules/ssh/vendor/PATCHES` with its CVE and upstream
+  commit. Three were reachable by the server before any authentication, so a
+  hostile server, or anyone on the network path before the host key is
+  checked, could use them against every `connect`:
+  - a heap overflow when an encrypt-then-MAC MAC (`hmac-sha2-*-etm`) protects
+    a packet shorter than one cipher block (CVE-2026-66035);
+  - a heap overflow with `chacha20-poly1305`, where a `packet_length` near
+    2³² wrapped the 32-bit size sum and the packet buffer came out a few
+    bytes long (CVE-2026-55200);
+  - an `SSH_MSG_EXT_INFO` announcing extensions it does not carry, which held
+    the session thread in a loop of up to 4 billion iterations
+    (CVE-2026-55199).
+
+  The others need a server the user authenticated to: out-of-bounds reads
+  and an arbitrary free in the publickey subsystem, which is built but not
+  called by the module (CVE-2026-58050, CVE-2026-58051), an out-of-bounds read in `sftp_symlink()`, behind the
+  module's `realpath` (CVE-2025-15661), and a double free
+  in `sftp_open()` (CVE-2026-66032). The last one, CVE-2026-7598, bounds the
+  username length in `userauth.c` against an integer overflow. CVE-2026-66033
+  (AES-GCM in the OpenSSL backend) does not apply: the module uses Mbed TLS.
+  New C tests (`host/modules/ssh/tests/test_libssh2_hardening.c`) feed the
+  three pre-authentication cases to libssh2's packet reader; they run in
+  `make test` and under ASan in `make asan`.
+
 ### Fixed
 
 - **The host archive carries the licenses of the code it contains.** The

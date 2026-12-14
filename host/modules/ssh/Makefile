@@ -108,10 +108,16 @@ $(BUILD)/test_ssh$(EXE): $(ROOT)tests/test_ssh.c $(LIB) $(STANDIN_LIB) $(VENDOR_
 $(BUILD)/ssh_parity_driver$(EXE): $(ROOT)tests/ssh_parity_driver.c $(LIB) $(STANDIN_LIB) $(VENDOR_LIB) $(MBED_DEPS)
 	$(CC) $(PAM_CFLAGS) -I$(ROOT)standin $< -o $@ $(LINK)
 
+# libssh2's packet reader against crafted server bytes (vendor/PATCHES,
+# security fixes); built like the libssh2 sources, with its private headers
+$(BUILD)/test_libssh2_hardening$(EXE): $(ROOT)tests/test_libssh2_hardening.c $(VENDOR_LIB) $(MBED_DEPS)
+	$(CC) $(filter-out -DLIBSSH2_LIBRARY,$(SSH2_CFLAGS)) -Wall -Wextra $< -o $@ $(VENDOR_LIB) $(SYSLIBS)
+
 $(BUILD)/argon2_helper$(EXE): $(ROOT)tests/argon2_helper.c $(V)/monocypher/monocypher.c
 	$(CC) -O2 -I$(V)/monocypher $^ -o $@
 
-test: $(BUILD)/test_ssh$(EXE) $(BUILD)/ssh_parity_driver$(EXE) $(BUILD)/argon2_helper$(EXE)
+test: $(BUILD)/test_ssh$(EXE) $(BUILD)/test_libssh2_hardening$(EXE) $(BUILD)/ssh_parity_driver$(EXE) $(BUILD)/argon2_helper$(EXE)
+	$(BUILD)/test_libssh2_hardening$(EXE)
 	$(BUILD)/test_ssh$(EXE)
 
 clean:
