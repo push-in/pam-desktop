@@ -4,7 +4,8 @@ libssh2 1.11.1      https://libssh2.org/download/libssh2-1.11.1.tar.gz
                     sha256 d9ec76cbe34db98eec3539fe2c899d26b0c837cb3eb466a56b0f109cabf658f7
                     kept: include/, src/ (minus the openssl, libgcrypt, wincng
                     and os400qc3 backends and the build files), COPYING
-                    local changes: see PATCHES
+                    local changes: see PATCHES, including the security
+                    patches of Ubuntu's 1.11.1-1ubuntu0.26.04.4 (resolute)
 mbedTLS 3.6.8 (LTS) https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2
                     sha256 bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b
                     kept: include/, library/ (minus build files), LICENSE

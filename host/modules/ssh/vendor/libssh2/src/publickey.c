@@ -153,6 +153,10 @@ publickey_packet_receive(LIBSSH2_PUBLICKEY * pkey,
         }
 
         pkey->receive_packet_len = _libssh2_ntohu32(buffer);
+        if(pkey->receive_packet_len > LIBSSH2_PACKET_MAXPAYLOAD) {
+            return _libssh2_error(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
+                                  "Too large publickey packet");
+        }
         pkey->receive_packet =
             LIBSSH2_ALLOC(session, pkey->receive_packet_len);
         if(!pkey->receive_packet) {
@@ -248,6 +252,7 @@ publickey_response_success(LIBSSH2_PUBLICKEY * pkey)
         }
 
         if(data_len < 4) {
+            LIBSSH2_FREE(session, data);
             return _libssh2_error(session, LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                   "Publickey response too small");
         }
@@ -261,7 +266,8 @@ publickey_response_success(LIBSSH2_PUBLICKEY * pkey)
         {
             unsigned long status = 0;
 
-            if(data_len < 8) {
+            if(data_len < (size_t)(s - data) + 4) {
+                LIBSSH2_FREE(session, data);
                 return _libssh2_error(session, LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                       "Publickey response too small");
             }
@@ -460,44 +466,49 @@ static LIBSSH2_PUBLICKEY *publickey_init(LIBSSH2_SESSION *session)
             {
                 unsigned long status, descr_len, lang_len;
 
-                if(session->pkeyInit_data_len >= 8) {
-                    status = _libssh2_ntohu32(s);
-                    s += 4;
-                    descr_len = _libssh2_ntohu32(s);
-                    s += 4;
-                }
-                else {
+                if(session->pkeyInit_data_len <
+                   (size_t)(s - session->pkeyInit_data) + 8) {
                     _libssh2_error(session, LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                    "Public key init data too small");
                     goto err_exit;
                 }
+                status = _libssh2_ntohu32(s);
+                s += 4;
+                descr_len = _libssh2_ntohu32(s);
+                s += 4;
 
-                if(s + descr_len + 4 <=
-                   session->pkeyInit_data + session->pkeyInit_data_len) {
-                    /* description starts here */
-                    s += descr_len;
-                    lang_len = _libssh2_ntohu32(s);
-                    s += 4;
+                if(descr_len > LIBSSH2_PACKET_MAXPAYLOAD) {
+                    _libssh2_error(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
+                                   "Public key description too large");
+                    goto err_exit;
                 }
-                else {
+                if(session->pkeyInit_data_len <
+                   (size_t)(s - session->pkeyInit_data) + descr_len + 4) {
                     _libssh2_error(session, LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                    "Public key init data too small");
                     goto err_exit;
                 }
+                /* description starts here */
+                s += descr_len;
+                lang_len = _libssh2_ntohu32(s);
+                s += 4;
 
-                if(s + lang_len <=
-                   session->pkeyInit_data + session->pkeyInit_data_len) {
-                    /* lang starts here */
-                    s += lang_len;
+                if(lang_len > LIBSSH2_PACKET_MAXPAYLOAD) {
+                    _libssh2_error(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
+                                   "Public key language too large");
+                    goto err_exit;
                 }
-                else {
+                if(session->pkeyInit_data_len <
+                   (size_t)(s - session->pkeyInit_data) + lang_len) {
                     _libssh2_error(session, LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                    "Public key init data too small");
                     goto err_exit;
                 }
+                /* lang starts here */
+                s += lang_len;
 
-                if(s >
-                    session->pkeyInit_data + session->pkeyInit_data_len) {
+                if(session->pkeyInit_data_len <
+                   (size_t)(s - session->pkeyInit_data)) {
                     _libssh2_error(session,
                                    LIBSSH2_ERROR_PUBLICKEY_PROTOCOL,
                                    "Malformed publickey subsystem packet");
@@ -899,45 +910,50 @@ libssh2_publickey_list_fetch(LIBSSH2_PUBLICKEY * pkey, unsigned long *num_keys,
         {
             unsigned long status, descr_len, lang_len;
 
-            if(pkey->listFetch_s + 8 <=
-               pkey->listFetch_data + pkey->listFetch_data_len) {
-                status = _libssh2_ntohu32(pkey->listFetch_s);
-                pkey->listFetch_s += 4;
-                descr_len = _libssh2_ntohu32(pkey->listFetch_s);
-                pkey->listFetch_s += 4;
-            }
-            else {
+            if(pkey->listFetch_data_len <
+               (size_t)(pkey->listFetch_s - pkey->listFetch_data) + 8) {
                 _libssh2_error(session, LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                "ListFetch data too short");
                 goto err_exit;
             }
+            status = _libssh2_ntohu32(pkey->listFetch_s);
+            pkey->listFetch_s += 4;
+            descr_len = _libssh2_ntohu32(pkey->listFetch_s);
+            pkey->listFetch_s += 4;
 
-            if(pkey->listFetch_s + descr_len + 4 <=
-               pkey->listFetch_data + pkey->listFetch_data_len) {
-                /* description starts at pkey->listFetch_s */
-                pkey->listFetch_s += descr_len;
-                lang_len = _libssh2_ntohu32(pkey->listFetch_s);
-                pkey->listFetch_s += 4;
+            if(descr_len > LIBSSH2_PACKET_MAXPAYLOAD) {
+                _libssh2_error(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
+                               "Public key description too large");
+                goto err_exit;
             }
-            else {
+            if(pkey->listFetch_data_len <
+               (size_t)(pkey->listFetch_s - pkey->listFetch_data) +
+               descr_len + 4) {
                 _libssh2_error(session, LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                "ListFetch data too short");
                 goto err_exit;
             }
+            /* description starts at pkey->listFetch_s */
+            pkey->listFetch_s += descr_len;
+            lang_len = _libssh2_ntohu32(pkey->listFetch_s);
+            pkey->listFetch_s += 4;
 
-            if(pkey->listFetch_s + lang_len <=
-               pkey->listFetch_data + pkey->listFetch_data_len) {
-                /* lang starts at pkey->listFetch_s */
-                pkey->listFetch_s += lang_len;
+            if(lang_len > LIBSSH2_PACKET_MAXPAYLOAD) {
+                _libssh2_error(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
+                               "Public key language too large");
+                goto err_exit;
             }
-            else {
+            if(pkey->listFetch_data_len <
+               (size_t)(pkey->listFetch_s - pkey->listFetch_data) + lang_len) {
                 _libssh2_error(session, LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                "ListFetch data too short");
                 goto err_exit;
             }
+            /* lang starts at pkey->listFetch_s */
+            pkey->listFetch_s += lang_len;
 
-            if(pkey->listFetch_s >
-                pkey->listFetch_data + pkey->listFetch_data_len) {
+            if(pkey->listFetch_data_len <
+               (size_t)(pkey->listFetch_s - pkey->listFetch_data)) {
                 _libssh2_error(session, LIBSSH2_ERROR_PUBLICKEY_PROTOCOL,
                                "Malformed publickey subsystem packet");
                 goto err_exit;
@@ -972,22 +988,34 @@ libssh2_publickey_list_fetch(LIBSSH2_PUBLICKEY * pkey, unsigned long *num_keys,
                     goto err_exit;
                 }
                 list = newlist;
+                memset(&list[keys], 0, sizeof(list[keys]));
             }
             if(pkey->version == 1) {
                 unsigned long comment_len;
 
-                if(pkey->listFetch_s + 4 <=
-                   pkey->listFetch_data + pkey->listFetch_data_len) {
-                    comment_len = _libssh2_ntohu32(pkey->listFetch_s);
-                    pkey->listFetch_s += 4;
-                }
-                else {
+                if(pkey->listFetch_data_len <
+                   (size_t)(pkey->listFetch_s - pkey->listFetch_data) + 4) {
                     _libssh2_error(session, LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                    "ListFetch data too short");
                     goto err_exit;
                 }
+                comment_len = _libssh2_ntohu32(pkey->listFetch_s);
+                pkey->listFetch_s += 4;
 
                 if(comment_len) {
+                    if(comment_len > LIBSSH2_PACKET_MAXPAYLOAD) {
+                        _libssh2_error(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
+                                       "Public key comment too large");
+                        goto err_exit;
+                    }
+                    if(pkey->listFetch_data_len <
+                       (size_t)(pkey->listFetch_s - pkey->listFetch_data) +
+                       comment_len) {
+                        _libssh2_error(session, LIBSSH2_ERROR_BUFFER_TOO_SMALL,
+                                       "ListFetch data too short");
+                        goto err_exit;
+                    }
+
                     list[keys].num_attrs = 1;
                     list[keys].attrs =
                         LIBSSH2_ALLOC(session,
@@ -1011,109 +1039,120 @@ libssh2_publickey_list_fetch(LIBSSH2_PUBLICKEY * pkey, unsigned long *num_keys,
                     list[keys].attrs = NULL;
                 }
 
-                if(pkey->listFetch_s + 4 <=
-                    pkey->listFetch_data + pkey->listFetch_data_len) {
-                    list[keys].name_len = _libssh2_ntohu32(pkey->listFetch_s);
-                    pkey->listFetch_s += 4;
-                }
-                else {
+                if(pkey->listFetch_data_len <
+                   (size_t)(pkey->listFetch_s - pkey->listFetch_data) + 4) {
                     _libssh2_error(session, LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                    "ListFetch data too short");
                     goto err_exit;
                 }
+                list[keys].name_len = _libssh2_ntohu32(pkey->listFetch_s);
+                pkey->listFetch_s += 4;
 
-                if(pkey->listFetch_s + list[keys].name_len <=
-                   pkey->listFetch_data + pkey->listFetch_data_len) {
-                    list[keys].name = pkey->listFetch_s;
-                    pkey->listFetch_s += list[keys].name_len;
+                if(list[keys].name_len > LIBSSH2_PACKET_MAXPAYLOAD) {
+                    _libssh2_error(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
+                                   "Public key name too large");
+                    goto err_exit;
                 }
-                else {
+                if(pkey->listFetch_data_len <
+                   (size_t)(pkey->listFetch_s - pkey->listFetch_data) +
+                   list[keys].name_len) {
                     _libssh2_error(session, LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                    "ListFetch data too short");
                     goto err_exit;
                 }
+                list[keys].name = pkey->listFetch_s;
+                pkey->listFetch_s += list[keys].name_len;
 
-                if(pkey->listFetch_s + 4 <=
-                   pkey->listFetch_data + pkey->listFetch_data_len) {
-                    list[keys].blob_len = _libssh2_ntohu32(pkey->listFetch_s);
-                    pkey->listFetch_s += 4;
-                }
-                else {
+                if(pkey->listFetch_data_len <
+                   (size_t)(pkey->listFetch_s - pkey->listFetch_data) + 4) {
                     _libssh2_error(session, LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                    "ListFetch data too short");
                     goto err_exit;
                 }
+                list[keys].blob_len = _libssh2_ntohu32(pkey->listFetch_s);
+                pkey->listFetch_s += 4;
 
-                if(pkey->listFetch_s + list[keys].blob_len <=
-                   pkey->listFetch_data + pkey->listFetch_data_len) {
-                    list[keys].blob = pkey->listFetch_s;
-                    pkey->listFetch_s += list[keys].blob_len;
+                if(list[keys].blob_len > LIBSSH2_PACKET_MAXPAYLOAD) {
+                    _libssh2_error(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
+                                   "Public key blob too large");
+                    goto err_exit;
                 }
-                else {
+                if(pkey->listFetch_data_len <
+                   (size_t)(pkey->listFetch_s - pkey->listFetch_data) +
+                   list[keys].blob_len) {
                     _libssh2_error(session, LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                    "ListFetch data too short");
                     goto err_exit;
                 }
+                list[keys].blob = pkey->listFetch_s;
+                pkey->listFetch_s += list[keys].blob_len;
             }
             else {
                 /* Version == 2 */
 
-                if(pkey->listFetch_s + 4 <=
-                   pkey->listFetch_data + pkey->listFetch_data_len) {
-                    list[keys].name_len = _libssh2_ntohu32(pkey->listFetch_s);
-                    pkey->listFetch_s += 4;
-                }
-                else {
+                if(pkey->listFetch_data_len <
+                   (size_t)(pkey->listFetch_s - pkey->listFetch_data) + 4) {
                     _libssh2_error(session, LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                    "ListFetch data too short");
                     goto err_exit;
                 }
+                list[keys].name_len = _libssh2_ntohu32(pkey->listFetch_s);
+                pkey->listFetch_s += 4;
 
-                if(pkey->listFetch_s + list[keys].name_len <=
-                   pkey->listFetch_data + pkey->listFetch_data_len) {
-                    list[keys].name = pkey->listFetch_s;
-                    pkey->listFetch_s += list[keys].name_len;
+                if(list[keys].name_len > LIBSSH2_PACKET_MAXPAYLOAD) {
+                    _libssh2_error(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
+                                   "Public key name too large");
+                    goto err_exit;
                 }
-                else {
+                if(pkey->listFetch_data_len <
+                   (size_t)(pkey->listFetch_s - pkey->listFetch_data) +
+                   list[keys].name_len) {
                     _libssh2_error(session, LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                    "ListFetch data too short");
                     goto err_exit;
                 }
+                list[keys].name = pkey->listFetch_s;
+                pkey->listFetch_s += list[keys].name_len;
 
-                if(pkey->listFetch_s + 4 <=
-                   pkey->listFetch_data + pkey->listFetch_data_len) {
-                    list[keys].blob_len = _libssh2_ntohu32(pkey->listFetch_s);
-                    pkey->listFetch_s += 4;
-                }
-                else {
+                if(pkey->listFetch_data_len <
+                   (size_t)(pkey->listFetch_s - pkey->listFetch_data) + 4) {
                     _libssh2_error(session, LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                    "ListFetch data too short");
                     goto err_exit;
                 }
+                list[keys].blob_len = _libssh2_ntohu32(pkey->listFetch_s);
+                pkey->listFetch_s += 4;
 
-                if(pkey->listFetch_s + list[keys].blob_len <=
-                   pkey->listFetch_data + pkey->listFetch_data_len) {
-                    list[keys].blob = pkey->listFetch_s;
-                    pkey->listFetch_s += list[keys].blob_len;
+                if(list[keys].blob_len > LIBSSH2_PACKET_MAXPAYLOAD) {
+                    _libssh2_error(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
+                                   "Public key blob too large");
+                    goto err_exit;
                 }
-                else {
+                if(pkey->listFetch_data_len <
+                   (size_t)(pkey->listFetch_s - pkey->listFetch_data) +
+                   list[keys].blob_len) {
                     _libssh2_error(session, LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                    "ListFetch data too short");
                     goto err_exit;
                 }
+                list[keys].blob = pkey->listFetch_s;
+                pkey->listFetch_s += list[keys].blob_len;
 
-                if(pkey->listFetch_s + 4 <=
-                   pkey->listFetch_data + pkey->listFetch_data_len) {
-                    list[keys].num_attrs = _libssh2_ntohu32(pkey->listFetch_s);
-                    pkey->listFetch_s += 4;
-                }
-                else {
+                if(pkey->listFetch_data_len <
+                   (size_t)(pkey->listFetch_s - pkey->listFetch_data) + 4) {
                     _libssh2_error(session, LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                    "ListFetch data too short");
                     goto err_exit;
                 }
+                list[keys].num_attrs = _libssh2_ntohu32(pkey->listFetch_s);
+                pkey->listFetch_s += 4;
 
                 if(list[keys].num_attrs) {
+                    if(list[keys].num_attrs > 1024) {
+                        _libssh2_error(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
+                                       "Too many publickey attributes");
+                        goto err_exit;
+                    }
                     list[keys].attrs =
                         LIBSSH2_ALLOC(session,
                                       list[keys].num_attrs *
@@ -1125,58 +1164,63 @@ libssh2_publickey_list_fetch(LIBSSH2_PUBLICKEY * pkey, unsigned long *num_keys,
                         goto err_exit;
                     }
                     for(i = 0; i < list[keys].num_attrs; i++) {
-                        if(pkey->listFetch_s + 4 <=
-                           pkey->listFetch_data + pkey->listFetch_data_len) {
-                            list[keys].attrs[i].name_len =
-                                _libssh2_ntohu32(pkey->listFetch_s);
-                            pkey->listFetch_s += 4;
-                        }
-                        else {
+                        if(pkey->listFetch_data_len <
+                           (size_t)(pkey->listFetch_s - pkey->listFetch_data) +
+                           4) {
                             _libssh2_error(session,
                                            LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                            "ListFetch data too short");
                             goto err_exit;
                         }
+                        list[keys].attrs[i].name_len =
+                            _libssh2_ntohu32(pkey->listFetch_s);
+                        pkey->listFetch_s += 4;
 
-                        if(pkey->listFetch_s + list[keys].attrs[i].name_len <=
-                           pkey->listFetch_data + pkey->listFetch_data_len) {
-                            list[keys].attrs[i].name =
-                                (char *) pkey->listFetch_s;
-                            pkey->listFetch_s += list[keys].attrs[i].name_len;
+                        if(list[keys].attrs[i].name_len >
+                           LIBSSH2_PACKET_MAXPAYLOAD) {
+                            _libssh2_error(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
+                                           "Public key attribute name too large");
+                            goto err_exit;
                         }
-                        else {
+                        if(pkey->listFetch_data_len <
+                           (size_t)(pkey->listFetch_s - pkey->listFetch_data) +
+                           list[keys].attrs[i].name_len) {
                             _libssh2_error(session,
                                            LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                            "ListFetch data too short");
                             goto err_exit;
                         }
+                        list[keys].attrs[i].name = (char *)pkey->listFetch_s;
+                        pkey->listFetch_s += list[keys].attrs[i].name_len;
 
-                        if(pkey->listFetch_s + 4 <=
-                           pkey->listFetch_data + pkey->listFetch_data_len) {
-                            list[keys].attrs[i].value_len =
-                                _libssh2_ntohu32(pkey->listFetch_s);
-                            pkey->listFetch_s += 4;
-                        }
-                        else {
+                        if(pkey->listFetch_data_len <
+                           (size_t)(pkey->listFetch_s - pkey->listFetch_data) +
+                           4) {
                             _libssh2_error(session,
                                            LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                            "ListFetch data too short");
                             goto err_exit;
                         }
+                        list[keys].attrs[i].value_len =
+                            _libssh2_ntohu32(pkey->listFetch_s);
+                        pkey->listFetch_s += 4;
 
-                        if(pkey->listFetch_s +
-                           list[keys].attrs[i].value_len <=
-                           pkey->listFetch_data + pkey->listFetch_data_len) {
-                            list[keys].attrs[i].value =
-                                (char *) pkey->listFetch_s;
-                            pkey->listFetch_s += list[keys].attrs[i].value_len;
+                        if(list[keys].attrs[i].value_len >
+                           LIBSSH2_PACKET_MAXPAYLOAD) {
+                            _libssh2_error(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
+                                           "Public key attribute value too large");
+                            goto err_exit;
                         }
-                        else {
+                        if(pkey->listFetch_data_len <
+                           (size_t)(pkey->listFetch_s - pkey->listFetch_data) +
+                           list[keys].attrs[i].value_len) {
                             _libssh2_error(session,
                                            LIBSSH2_ERROR_BUFFER_TOO_SMALL,
                                            "ListFetch data too short");
                             goto err_exit;
                         }
+                        list[keys].attrs[i].value = (char *)pkey->listFetch_s;
+                        pkey->listFetch_s += list[keys].attrs[i].value_len;
 
                         /* actually an ignored value */
                         list[keys].attrs[i].mandatory = 0;
