@@ -189,7 +189,7 @@ The baseline lives in `target/visual/baseline` and is not committed: fonts, the 
 
 A selector is `#testId`, `@accessibility label`, or text the element shows (the smallest element that contains it wins). Each step waits up to `timeout` milliseconds (10000 by default). When one fails, the output lists the texts on screen, top to bottom.
 
-The four clones each have one in `examples/<name>/tests/e2e.json`. `scripts/e2e-setup.sh` copies them out of the repository and installs them against the working tree (a Composer `path` repository), and `scripts/e2e.sh` runs them (on a private virtual display on Linux):
+The four clones and `examples/webview` each have one in `examples/<name>/tests/e2e.json`. `scripts/e2e-setup.sh` copies the clones out of the repository and installs them against the working tree (a Composer `path` repository); an example without a `composer.json` of its own, such as `examples/webview`, loads the repository's `vendor/` and runs in place. `scripts/e2e.sh` runs them (on a private virtual display on Linux):
 
 ```bash
 scripts/e2e-setup.sh                         # PAM_E2E_COMPOSER="pam composer" with an older system PHP

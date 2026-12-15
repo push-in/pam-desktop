@@ -241,7 +241,7 @@ WebView::make(<<<'HTML'
     });
 ```
 
-The bridge exists in the main frame only. A message may hold up to 1,048,576 characters.
+Only the main frame can post. An iframe has no `PamNative`, and what it posts to the engine's own handler (`window.webkit.messageHandlers.pam` on Linux and macOS) is dropped, so an iframe of another origin (an ad, a widget, a `data:` or sandboxed frame) never reaches `onMessage`. An iframe of the page's own origin can still call `parent.PamNative.postMessage`, as any script of the page can. `$url` is the URL of the main frame when the message arrived, so check it before acting on a message: with no allowed hosts, the main frame can be any page the user navigated to. A message may hold up to 1,048,576 characters.
 
 ### Injected script
 
@@ -249,7 +249,7 @@ The application talks to the page through `injectedJavaScript($script)`. The scr
 
 ### Allowed hosts
 
-`allowedHosts(...$hosts)` limits main-frame navigation to those hosts: exact matches, no wildcards. A navigation to another host is refused and reported through `onError` as "WebView blocked navigation to <host>". Without hosts, every page is allowed. `about:` and `data:` URLs always pass.
+`allowedHosts(...$hosts)` limits navigation to those hosts, in the main frame and in iframes alike: exact matches, no wildcards. A navigation to another host is refused and reported through `onError` as "WebView blocked navigation to <host>". An iframe of a third party (an ad, a widget, a video) is blocked too, so list every host the page embeds. Without hosts, every page is allowed. `about:` and `data:` URLs always pass.
 
 A page that neither finishes nor fails within 30 seconds is stopped and reported through `onError`.
 

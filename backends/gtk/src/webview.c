@@ -5,7 +5,9 @@
 #include "gtk_backend.h"
 
 #include <dlfcn.h>
+#include <errno.h>
 #include <string.h>
+#include <sys/random.h>
 
 const char PGTK_WEBVIEW_UNAVAILABLE[] = "WebView needs WebKitGTK 6 (libwebkitgtk-6.0.so.4), which is not installed";
 
@@ -47,7 +49,6 @@ typedef struct {
     GObject *(*settings)(GObject *);
     void (*decision_ignore)(GObject *);
     void *(*decision_action)(GObject *);
-    const char *(*action_frame_name)(void *);
     GObject *(*action_request)(void *);
     const char *(*request_uri)(GObject *);
     void (*permission_deny)(GObject *);
@@ -88,7 +89,6 @@ static bool load(WebKit *webkit)
     SYMBOL(webkit->settings, "webkit_web_view_get_settings");
     SYMBOL(webkit->decision_ignore, "webkit_policy_decision_ignore");
     SYMBOL(webkit->decision_action, "webkit_navigation_policy_decision_get_navigation_action");
-    SYMBOL(webkit->action_frame_name, "webkit_navigation_action_get_frame_name");
     SYMBOL(webkit->action_request, "webkit_navigation_action_get_request");
     SYMBOL(webkit->request_uri, "webkit_uri_request_get_uri");
     SYMBOL(webkit->permission_deny, "webkit_permission_request_deny");
@@ -121,6 +121,8 @@ typedef struct {
     /* Shared with the signal handlers. */
     pam_desktop_str *allowed_hosts;
     size_t allowed_count;
+    /* Prefixes every message of this view's bridge (pgtk_web_bridge). */
+    char token[PGTK_WEB_TOKEN_LEN + 1];
     char *script;
     bool javascript;
     /* A main-frame page finished and nothing new started since. */
@@ -188,19 +190,74 @@ static void push_web(Shared *shared, pam_desktop_web_view_event_kind kind, const
     pam_desktop_event_queue_push(shared->events, &event);
 }
 
+bool pgtk_web_token(char token[PGTK_WEB_TOKEN_LEN + 1])
+{
+    unsigned char bytes[PGTK_WEB_TOKEN_LEN / 2];
+    size_t filled = 0;
+    while (filled < sizeof bytes) {
+        ssize_t got = getrandom(bytes + filled, sizeof bytes - filled, 0);
+        if (got < 0) {
+            if (errno == EINTR)
+                continue;
+            return false;
+        }
+        filled += (size_t)got;
+    }
+    static const char HEX[] = "0123456789abcdef";
+    for (size_t i = 0; i < sizeof bytes; i++) {
+        token[2 * i] = HEX[bytes[i] >> 4];
+        token[2 * i + 1] = HEX[bytes[i] & 15];
+    }
+    token[PGTK_WEB_TOKEN_LEN] = '\0';
+    return true;
+}
+
+/* WebKitGTK registers the `pam` handler in every frame of the page and does
+   not tell which frame posted (webkit_user_content_manager_register_script_
+   message_handler, `script-message-received`). The bridge, injected in the
+   top frame only, keeps the view's token in a closure and prefixes every
+   message with it: an iframe of another origin can call the raw handler but
+   cannot reach the closure, so its messages are dropped. The handler is
+   taken at document start, before any script of the page runs. */
+char *pgtk_web_bridge(const char *token)
+{
+    GString *bridge = g_string_new(PAM_DESKTOP_WEBVIEW_BRIDGE_SCRIPT);
+    g_string_replace(bridge, "__PAM_POST__", "send", 0);
+    /* The token is only in this script's text, held by `send`'s closure;
+       PamNative.postMessage.toString() shows `send(…)`, never the token. */
+    char *script = g_strconcat("(function(){var send;try{var handler=window.webkit.messageHandlers.pam,"
+                               "post=handler.postMessage.bind(handler),token='",
+                               token, "';send=function(message){post(token+message);};}catch(e){return;}",
+                               bridge->str, "})();", NULL);
+    g_string_free(bridge, TRUE);
+    return script;
+}
+
+const char *pgtk_web_unwrap(const char *token, const char *message)
+{
+    size_t length = strlen(token);
+    if (length == 0 || !message || strncmp(message, token, length) != 0)
+        return NULL;
+    return message + length;
+}
+
 static void message_received(GObject *content, GObject *value, gpointer data)
 {
     Shared *shared = data;
     if (!value)
         return;
-    char *message = shared->webkit->value_to_string(value);
-    GObject *view = g_weak_ref_get(&shared->view);
-    char *url = view ? uri_of(view) : g_strdup("");
-    if (view)
-        g_object_unref(view);
-    push_web(shared, PAM_DESKTOP_WEB_VIEW_MESSAGE, message ? message : "", url);
-    g_free(url);
-    g_free(message);
+    char *raw = shared->webkit->value_to_string(value);
+    /* Only the top frame's bridge knows the token; anything else is dropped. */
+    const char *message = pgtk_web_unwrap(shared->token, raw);
+    if (message) {
+        GObject *view = g_weak_ref_get(&shared->view);
+        char *url = view ? uri_of(view) : g_strdup("");
+        if (view)
+            g_object_unref(view);
+        push_web(shared, PAM_DESKTOP_WEB_VIEW_MESSAGE, message, url);
+        g_free(url);
+    }
+    g_free(raw);
 }
 
 static void load_changed(GObject *view, int load_event, gpointer data)
@@ -252,10 +309,9 @@ static gboolean decide_policy(GObject *view, GObject *decision, int type, gpoint
     void *action = webkit->decision_action(decision);
     if (!action)
         return FALSE;
-    /* Only the main frame is restricted. */
-    const char *frame = webkit->action_frame_name(action);
-    if (frame && frame[0])
-        return FALSE;
+    /* Every frame is restricted, iframes included, as on macOS and Windows.
+       (webkit_navigation_action_get_frame_name is the name of the target
+       frame, not a sign of an iframe: it is NULL for both.) */
     GObject *request = webkit->action_request(action);
     const char *uri = request ? webkit->request_uri(request) : NULL;
     char *url = uri ? g_utf8_make_valid(uri, -1) : g_strdup("");
@@ -286,12 +342,16 @@ PgtkWebHost *pgtk_web_new(pam_desktop_node_id id, PamView *container, pam_deskto
     const WebKit *webkit = webkit_get();
     if (!webkit)
         return NULL;
+    /* One token per view: the bridge is installed once, here. */
+    char token[PGTK_WEB_TOKEN_LEN + 1];
+    if (!pgtk_web_token(token))
+        return NULL;
     GObject *content = webkit->content_manager_new();
-    /* Pages reach the application through `PamNative.postMessage`. */
-    GString *bridge = g_string_new(PAM_DESKTOP_WEBVIEW_BRIDGE_SCRIPT);
-    g_string_replace(bridge, "__PAM_POST__", "window.webkit.messageHandlers.pam.postMessage", 0);
-    void *script = webkit->user_script_new(bridge->str, INJECT_TOP_FRAME, INJECT_AT_DOCUMENT_START, NULL, NULL);
-    g_string_free(bridge, TRUE);
+    /* Pages reach the application through `PamNative.postMessage`, from the
+       top frame only. */
+    char *bridge = pgtk_web_bridge(token);
+    void *script = webkit->user_script_new(bridge, INJECT_TOP_FRAME, INJECT_AT_DOCUMENT_START, NULL, NULL);
+    g_free(bridge);
     webkit->add_script(content, script);
     webkit->user_script_unref(script);
     webkit->register_handler(content, "pam", NULL);
@@ -312,6 +372,7 @@ PgtkWebHost *pgtk_web_new(pam_desktop_node_id id, PamView *container, pam_deskto
     shared->webkit = webkit;
     shared->id = id;
     shared->events = events;
+    memcpy(shared->token, token, sizeof token);
     shared->script = g_strdup("");
     shared->javascript = true;
     g_weak_ref_init(&shared->view, view);

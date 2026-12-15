@@ -86,10 +86,10 @@ static NSString *address(WKWebView *view) { return view.URL.absoluteString ?: @"
 {
     preferences.allowsContentJavaScript = javascript;
     WKNavigationActionPolicy policy;
-    WKFrameInfo *target = action.targetFrame;
-    if (!target) {
+    /* Every frame is restricted, iframes included, as on Linux and Windows. */
+    if (!action.targetFrame) {
         policy = WKNavigationActionPolicyCancel;
-    } else if (target.isMainFrame) {
+    } else {
         NSString *url = action.request.URL.absoluteString ?: @"";
         if ([self allowed:url]) {
             policy = WKNavigationActionPolicyAllow;
@@ -97,8 +97,6 @@ static NSString *address(WKWebView *view) { return view.URL.absoluteString ?: @"
             [self emitKind:PAM_DESKTOP_WEB_VIEW_BLOCKED message:nil url:url];
             policy = WKNavigationActionPolicyCancel;
         }
-    } else {
-        policy = WKNavigationActionPolicyAllow;
     }
     decision(policy, preferences);
 }
@@ -140,10 +138,12 @@ static NSString *address(WKWebView *view) { return view.URL.absoluteString ?: @"
     return nil;
 }
 
-/* The page called `PamNative.postMessage(text)`. */
+/* The page called `PamNative.postMessage(text)`. The handler is reachable
+   from every frame (`window.webkit.messageHandlers.pam`), so only the main
+   frame's messages are taken; the URL is the main frame's. */
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message
 {
-    if (![message.body isKindOfClass:NSString.class])
+    if (![message.body isKindOfClass:NSString.class] || !message.frameInfo.isMainFrame)
         return;
     WKWebView *view = message.webView;
     [self emitKind:PAM_DESKTOP_WEB_VIEW_MESSAGE message:message.body url:view ? address(view) : @""];

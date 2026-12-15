@@ -476,6 +476,13 @@ PgtkWebHost *pgtk_web_new(pam_desktop_node_id id, PamView *container, pam_deskto
 GtkWidget *pgtk_web_widget(PgtkWebHost *host);
 void pgtk_web_apply(PgtkWebHost *host, const pam_desktop_web_view_state *state);
 void pgtk_web_destroy(PgtkWebHost *host);
+/* The token of a view's bridge: 16 random bytes (getrandom), in hex. */
+#define PGTK_WEB_TOKEN_LEN 32
+bool pgtk_web_token(char token[PGTK_WEB_TOKEN_LEN + 1]);
+/* The top-frame bridge script for `token` (g_free). */
+char *pgtk_web_bridge(const char *token);
+/* The message without its token, or NULL when it does not start with it. */
+const char *pgtk_web_unwrap(const char *token, const char *message);
 
 
 /* ---- backend.rs -------------------------------------------------------- */
