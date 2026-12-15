@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.4.6 - 2026-12-15
+
 ### Security
 
 - **WebView: only the main frame reaches `onMessage`, and `allowedHosts`
