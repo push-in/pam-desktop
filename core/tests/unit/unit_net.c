@@ -265,13 +265,27 @@ static void save_payload_is_bounded_and_filename_only(void) {
         free(error);
         pd_wiremap_free(&bad);
     }
-    uint8_t *big = pd_xcalloc(1048577, 1);
+    size_t limit = PD_FILES_MAX_CONTENT_BYTES;
+    uint8_t *big = pd_xcalloc(limit + 1, 1);
     pd_string large = {0};
-    pd_base64_encode(&large, big, 1048577);
+    pd_base64_encode(&large, big, limit);
+    pd_wiremap at_limit = {0};
+    pd_wiremap_insert_text(&at_limit, "defaultName", S("a.csv"));
+    pd_wiremap_insert_text(&at_limit, "data", pd_string_view(&large));
+    CHECK(pd_save_request(&at_limit, &name, &title, &bytes, &len, &error));
+    CHECK(len == limit);
+    free(name);
+    free(title);
+    free(bytes);
+    pd_wiremap_free(&at_limit);
+    pd_string_free(&large);
+    pd_base64_encode(&large, big, limit + 1);
     pd_wiremap over = {0};
     pd_wiremap_insert_text(&over, "defaultName", S("a.csv"));
     pd_wiremap_insert_text(&over, "data", pd_string_view(&large));
+    error = NULL;
     CHECK(!pd_save_request(&over, &name, &title, &bytes, &len, &error));
+    CHECK_STR(error, PD_FILES_CONTENT_LIMIT);
     free(error);
     pd_wiremap_free(&over);
     pd_string_free(&large);
@@ -292,8 +306,8 @@ static void save_payload_is_bounded_and_filename_only(void) {
         fclose(file);
     }
     CHECK(got == 3 && memcmp(buffer, "new", 3) == 0);
-    failure = pd_save_selected(path, big, 1048577);
-    CHECK(failure != NULL);
+    failure = pd_save_selected(path, big, limit + 1);
+    CHECK_STR(failure, PD_FILES_CONTENT_LIMIT);
     free(failure);
     failure = pd_save_selected(directory, (const uint8_t *)"no", 2);
     CHECK(failure != NULL);

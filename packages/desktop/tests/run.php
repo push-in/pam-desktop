@@ -7686,6 +7686,8 @@ try {
     fwrite(STDERR, "warning: mbstring polyfill differs from this ext-mbstring build (set PAM_DESKTOP_STRICT_MBSTRING=1 to fail).\n");
 }
 require __DIR__.'/native_crypto.php';
+require __DIR__.'/files-save.php';
+require __DIR__.'/files_limits.php';
 require __DIR__.'/navigation_lifecycle.php';
 require __DIR__.'/optional_navigation.php';
 

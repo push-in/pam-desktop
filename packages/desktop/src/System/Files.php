@@ -24,6 +24,13 @@ use function strlen;
 
 final class Files
 {
+    /**
+     * The most bytes `read()`, `write()` and `save()` move across the bridge.
+     * The contents travel base64-encoded inside one wire map next to the
+     * path, so this is below one mebibyte; the host enforces the same number.
+     */
+    public const MAX_CONTENT_BYTES = 768_000;
+
     private static int $nextDownload = 1;
 
     /** @var array<int, array{failure: ?Closure, native: ?int, progress: ?Closure, success: Closure}> */
@@ -33,16 +40,21 @@ final class Files
     {
     }
 
-    /** @param Closure(string): void $callback */
-    public static function read(string $path, Closure $callback): int
+    /**
+     * Reads a private file of at most MAX_CONTENT_BYTES.
+     * @param Closure(string): void $callback
+     * @param null|Closure(string): void $failure Receives the host's message (missing file, larger
+     *        than MAX_CONTENT_BYTES, I/O error); without it the failure is thrown as a RuntimeException.
+     */
+    public static function read(string $path, Closure $callback, ?Closure $failure = null): int
     {
-        return self::invoke('read', ['path' => $path], static function (array $values) use ($callback): void {
+        return self::invokeOptionalFailure('read', ['path' => $path], static function (array $values) use ($callback): void {
             $decoded = base64_decode((string) ($values['data'] ?? ''), true);
             if ($decoded === false) {
                 throw new RuntimeException('Native file payload is invalid.');
             }
             $callback($decoded);
-        });
+        }, $failure);
     }
 
     /**
@@ -69,7 +81,7 @@ final class Files
 
     private static bool $saveOpen = false;
 
-    /** Save up to 1 MiB through the native save dialog. No arbitrary external path is accepted.
+    /** Save up to MAX_CONTENT_BYTES through the native save dialog. No arbitrary external path is accepted.
      * @param Closure(bool):void $completed False when the user cancels.
      * @param null|Closure(string):void $failure
      * @param ?string $title Dialog title; null uses the localized default ("Save file").
@@ -80,9 +92,10 @@ final class Files
         if (strlen($title) > 512 || preg_match('/[\x00-\x1f]/', $title)) {
             throw new InvalidArgumentException('Invalid save dialog title.');
         }
-        if (strlen($contents) > 1_048_576 || $defaultName === '' || strlen($defaultName) > 255
+        self::validateContents($contents);
+        if ($defaultName === '' || strlen($defaultName) > 255
             || preg_match('/[\\\\\/\x00-\x1f]/', $defaultName)) {
-            throw new InvalidArgumentException('Invalid save payload or filename.');
+            throw new InvalidArgumentException('Invalid save filename.');
         }
         if (self::$saveOpen) throw new RuntimeException('A save dialog is already open.');
         self::$saveOpen = true;
@@ -102,13 +115,33 @@ final class Files
         }
     }
 
-    public static function write(string $path, string $contents, ?Closure $callback = null): int
+    /**
+     * Writes at most MAX_CONTENT_BYTES to a private file, replacing it atomically.
+     * @param null|Closure(): void $callback
+     * @param null|Closure(string): void $failure Receives the host's message (invalid path, I/O
+     *        error); without it the failure is thrown as a RuntimeException.
+     */
+    public static function write(string $path, string $contents, ?Closure $callback = null, ?Closure $failure = null): int
     {
-        return self::invoke(
+        self::validateContents($contents);
+
+        return self::invokeOptionalFailure(
             'write',
             ['path' => $path, 'data' => base64_encode($contents)],
             static fn (array $_): mixed => $callback?->__invoke(),
+            $failure,
         );
+    }
+
+    private static function validateContents(string $contents): void
+    {
+        if (strlen($contents) > self::MAX_CONTENT_BYTES) {
+            throw new InvalidArgumentException(sprintf(
+                'File contents exceed the bridge limit of %d bytes (%d given).',
+                self::MAX_CONTENT_BYTES,
+                strlen($contents),
+            ));
+        }
     }
 
     /** @param Closure(FileReference): void $callback */

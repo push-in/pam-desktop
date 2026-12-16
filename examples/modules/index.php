@@ -14,6 +14,7 @@ use Pam\Desktop\System\Alert;
 use Pam\Desktop\System\AlertButton;
 use Pam\Desktop\System\Clipboard;
 use Pam\Desktop\System\DeviceInfo;
+use Pam\Desktop\System\Files;
 use Pam\Desktop\System\Share;
 use Pam\Desktop\System\Timers;
 use Pam\Desktop\UI\Button;
@@ -24,8 +25,8 @@ use Pam\Desktop\UI\Text;
 require __DIR__.'/../../vendor/autoload.php';
 
 /**
- * Exercises the host modules: timers, durable storage, native dialogs, the
- * clipboard, device information and the appearance preference.
+ * Exercises the host modules: timers, durable storage, private files, native
+ * dialogs, the clipboard, device information and the appearance preference.
  */
 final class Modules extends Component
 {
@@ -48,6 +49,12 @@ final class Modules extends Component
     public string $share = 'Not shared yet';
 
     #[State]
+    public string $files = 'Writing…';
+
+    #[State]
+    public string $filesLimit = '';
+
+    #[State]
     public bool $dark = false;
 
     public function mount(): void
@@ -63,6 +70,28 @@ final class Modules extends Component
         DeviceInfo::get(function (DeviceInfo $info): void {
             $this->device = sprintf('%s · %s · %s', Platform::os(), $info->locale, $info->timeZone);
         });
+        $this->largestFile();
+    }
+
+    /** The most bytes a file read or write carries across the bridge, and one more. */
+    private function largestFile(): void
+    {
+        $bytes = substr(str_repeat(implode('', array_map('chr', range(0, 255))), intdiv(Files::MAX_CONTENT_BYTES, 256) + 1), 0, Files::MAX_CONTENT_BYTES);
+        $failed = function (string $message): void {
+            $this->files = $message;
+        };
+        Files::write('largest.bin', $bytes, function () use ($bytes, $failed): void {
+            Files::read('largest.bin', function (string $contents) use ($bytes): void {
+                $this->files = $contents === $bytes
+                    ? sprintf('%d bytes written and read back', strlen($contents))
+                    : 'The file read back differs';
+            }, $failed);
+        }, $failed);
+        try {
+            Files::write('too-large.bin', $bytes.'!');
+        } catch (\InvalidArgumentException $error) {
+            $this->filesLimit = $error->getMessage();
+        }
     }
 
     public function render(): Column
@@ -77,6 +106,9 @@ final class Modules extends Component
                 Column::make(Text::make('Timer')->style($label), Text::make("{$this->seconds} s")->style($value))->style(new Style(flexGrow: 1)),
                 Column::make(Text::make('Launches')->style($label), Text::make((string) $this->launches)->style($value))->style(new Style(flexGrow: 1)),
             ),
+            Text::make('Files')->style($label),
+            Text::make($this->files)->style($value),
+            Text::make($this->filesLimit)->style($label),
             Text::make('Dialog')->style($label),
             Text::make($this->answer)->style($value),
             Text::make('Clipboard')->style($label),

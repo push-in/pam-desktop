@@ -10,6 +10,7 @@
 #include "pd_core_modules.h"
 #include "pd_i18n.h"
 #include "pd_module_support.h"
+#include "pd_net_modules.h"
 #include "pd_thread.h"
 #include "test.h"
 
@@ -1065,6 +1066,94 @@ static void core_modules_are_created_in_registration_order(void) {
     }
 }
 
+/* ---- files: content across the bridge --------------------------------------------- */
+
+static answer bridge_write(pd_host_module *files, const char *path, const uint8_t *bytes, size_t len, uint64_t id) {
+    pd_string data = {0};
+    pd_base64_encode(&data, bytes, len);
+    pd_wiremap request = {0};
+    pd_wiremap_insert_text(&request, "path", pd_str_c(path));
+    pd_wiremap_insert_text(&request, "data", pd_string_view(&data));
+    call(files, "write", &request, id);
+    pd_wiremap_free(&request);
+    pd_string_free(&data);
+    return wait_answer(id, 5000);
+}
+
+static void file_contents_cross_the_bridge_up_to_the_documented_limit(void) {
+    char template[] = "/tmp/pd-files-limit-XXXXXX";
+    char *root = mkdtemp(template);
+    CHECK(root != NULL);
+    pd_host_module *files = pd_files_module_new(root, root, (pd_http){0});
+    size_t max = PD_FILES_MAX_CONTENT_BYTES;
+    uint8_t *bytes = pd_xmalloc(max + 1);
+    for (size_t i = 0; i <= max; i++) {
+        bytes[i] = (uint8_t)(i * 31 + 7);
+    }
+    answer written = bridge_write(files, "limit.bin", bytes, max, 900);
+    CHECK(written.ready && written.status == PD_MODULE_SUCCESS);
+    answer_free(&written);
+    answer over = bridge_write(files, "over.bin", bytes, max + 1, 901);
+    CHECK(answer_is(over, PD_MODULE_FAILURE, PD_FILES_CONTENT_LIMIT));
+    answer_free(&over);
+
+    pd_wiremap request = {0};
+    pd_wiremap_insert_text(&request, "path", pd_str_c("limit.bin"));
+    call(files, "read", &request, 902);
+    pd_wiremap_free(&request);
+    answer read = wait_answer(902, 5000);
+    char *encoded = answer_text(read, "data");
+    uint8_t *decoded = NULL;
+    size_t decoded_len = 0;
+    CHECK(read.status == PD_MODULE_SUCCESS && encoded != NULL &&
+          pd_base64_decode(pd_str_c(encoded), &decoded, &decoded_len));
+    CHECK(decoded_len == max && decoded != NULL && memcmp(decoded, bytes, max) == 0);
+    free(decoded);
+    free(encoded);
+    answer_free(&read);
+
+    /* A file that grew past the limit inside the sandbox (a copy, a download). */
+    char *sandbox = pd_sandbox_root(root);
+    char big[1100];
+    snprintf(big, sizeof big, "%s/big.bin", sandbox);
+    FILE *file = fopen(big, "wb");
+    CHECK(file != NULL && fwrite(bytes, 1, max + 1, file) == max + 1);
+    if (file) {
+        fclose(file);
+    }
+    request = (pd_wiremap){0};
+    pd_wiremap_insert_text(&request, "path", pd_str_c("big.bin"));
+    call(files, "read", &request, 903);
+    pd_wiremap_free(&request);
+    answer refused = wait_answer(903, 5000);
+    CHECK(answer_is(refused, PD_MODULE_FAILURE, PD_FILES_CONTENT_LIMIT));
+    answer_free(&refused);
+
+    /* With the longest path the sandbox accepts, a write at the limit is
+     * still one wire map (what PHP sends; Wire::map refuses anything larger). */
+    char path[4097];
+    memset(path, 'p', 4096);
+    path[4096] = '\0';
+    pd_string data = {0};
+    pd_base64_encode(&data, bytes, max);
+    request = (pd_wiremap){0};
+    pd_wiremap_insert_text(&request, "path", pd_str_c(path));
+    pd_wiremap_insert_text(&request, "data", pd_string_view(&data));
+    size_t encoded_len = 0;
+    uint8_t *encoded_request = pd_wiremap_encode(&request, &encoded_len);
+    CHECK(encoded_request != NULL && encoded_len <= PD_MAX_WIRE_MAP_BYTES);
+    free(encoded_request);
+    pd_wiremap_free(&request);
+    pd_string_free(&data);
+
+    files->free(files);
+    free(bytes);
+    char command[1200];
+    snprintf(command, sizeof command, "rm -rf '%s'", root);
+    CHECK(system(command) == 0);
+    free(sandbox);
+}
+
 static void setup(void) {
     if (!INBOX) {
         INBOX = pd_inbox_new(NULL, NULL);
@@ -1120,6 +1209,8 @@ const pd_test pd_modules_tests[] = {
     {"device_status_and_watch", device_status_and_watch},
     {"serial_jobs_run_in_order_and_survive_the_worker", serial_jobs_run_in_order_and_survive_the_worker},
     {"core_modules_are_created_in_registration_order", core_modules_are_created_in_registration_order},
+    {"file_contents_cross_the_bridge_up_to_the_documented_limit",
+     file_contents_cross_the_bridge_up_to_the_documented_limit},
     {"teardown", teardown_inbox},
 };
 const size_t pd_modules_test_count = sizeof pd_modules_tests / sizeof pd_modules_tests[0];
