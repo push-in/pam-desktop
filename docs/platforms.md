@@ -14,7 +14,7 @@ What this means in practice:
 
 - **Linux is what you can rely on today.**
 - **macOS runs**, with the gaps listed under [macOS](#macos). Expect differences on Apple Silicon and with a GPU, which were not tried.
-- **Windows has never run on a desktop.** A cross build and unit tests under Wine prove that the code agrees with the platform headers, not that it behaves. The first runs are expected to need fixes. [First run on macOS and Windows](first-run-macos-windows.md) is the checklist for those runs and the list of known differences from the GTK backend.
+- **Windows runs in CI, not yet by hand.** Every pull request builds the host on Windows Server 2025 and runs the Win32 backend tests, the end-to-end scripts of the examples that have one (`slack`, `spotify`, `trello`, `vscode`, `webview`) and the PHP install the host does on a machine without PHP. Nobody has yet walked through the examples on a Windows 10 or 11 desktop, so expect gaps outside what those scripts touch. [First run on macOS and Windows](first-run-macos-windows.md) is the checklist for that and the list of known differences from the GTK backend.
 - **The host starts the backend of the system it was built for:** `pam_desktop_gtk_run` on Linux, `pam_desktop_appkit_run` on macOS and `pam_desktop_win32_run` on Windows. The three backends export the same entry point, `int pam_desktop_<backend>_run(const char *application_id, pam_desktop_runtime_config *config)`.
 - **Two things were not verified on Linux either:** the accessibility tree with a real screen reader, and global shortcuts through the Wayland portal. Global shortcuts with X11 key grabs were verified.
 

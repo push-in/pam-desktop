@@ -83,14 +83,14 @@ Assigning to a `#[State]` property schedules a render. The host receives a patch
 | --- | --- | --- |
 | Linux | GTK 4 (`backends/gtk`) | The reference backend. Every example and every feature was run and checked on Linux. |
 | macOS | AppKit (`backends/appkit`) | Run on macOS 26 (x86_64) in a VM without a GPU: core examples, hot reload, input, a real application and a DMG from `pam-desktop build`. Not run on Apple Silicon; blur, media, web views, notifications, printing and drag and drop not verified. |
-| Windows | Win32 + Direct2D/DirectWrite (`backends/win32`) | Cross-built with mingw-w64 against the same backend contract; its tests run under Wine. Not run on a Windows desktop yet: first runs are expected to need fixes. |
+| Windows | Win32 + Direct2D/DirectWrite (`backends/win32`) | Built and run on Windows Server 2025 in CI (MSYS2 MinGW): the Win32 backend tests, the end-to-end scripts of the examples that have one (`slack`, `spotify`, `trello`, `vscode`, `webview`) and the PHP install the host does on a machine without PHP. Also cross-built with mingw-w64 from Linux, with the tests under Wine. Not yet tried by hand on a Windows 10 or 11 desktop. |
 
 <a id="requirements"></a>
 ## <picture><img src=".github/assets/icons/shield.svg" width="22" height="22" alt=""></picture> Requirements
 
 | Requirement | Notes |
 | --- | --- |
-| PHP 8.5 | The `php` executable on `PATH`, or `pam` (the host then runs `pam exec`), or the path in `PAM_DESKTOP_PHP`. On Linux and macOS without any of them, the host installs the PAM runtime, which embeds PHP; on Windows it downloads the official PHP 8.5 build from windows.php.net (not run on Windows yet). |
+| PHP 8.5 | The `php` executable on `PATH`, or `pam` (the host then runs `pam exec`), or the path in `PAM_DESKTOP_PHP`. On Linux and macOS without any of them, the host installs the PAM runtime, which embeds PHP; on Windows it downloads the official PHP 8.5 build from windows.php.net (checked on Windows in CI, `scripts/e2e-windows-php.sh`). |
 | Composer | To install the `pushinbr/pam-desktop` package. |
 | Linux, to run a released host | glibc 2.35 or newer, GTK 4.6 or newer and the GStreamer plugins for media (Ubuntu 22.04, Debian 12, Fedora 36 and later). WebKitGTK 6 (`libwebkitgtk-6.0-4`, Ubuntu 24.04 and later) only for applications that show a `WebView`. The released host is built on Ubuntu 22.04 and uses the GTK features newer than 4.6 when the installed GTK has them. |
 | A C11 compiler and `make` | Only to build the host from a checkout: `make` builds `build/pam-desktop`. No Rust toolchain. |
@@ -160,7 +160,7 @@ Four clones of desktop apps, written only with PAM and PAM Desktop (no web view,
   </tr>
 </table>
 
-Every directory under [`examples/`](examples) is a runnable application that exercises one feature: `slack`, `spotify`, `trello`, `vscode`, `counter`, `showcase`, `controls`, `lists`, `chat`, `navigation`, `motion`, `gestures`, `images`, `media`, `webview`, `canvas`, `shell`, `windows`, `dragdrop`, `text`, `modules`, `links`, `toast`, `errors`, `web-defaults`. What each one shows and how to run them from a checkout: [docs/examples.md](docs/examples.md). Directory and package map: [docs/repository-layout.md](docs/repository-layout.md).
+Every directory under [`examples/`](examples) is a runnable application that exercises one feature: `slack`, `spotify`, `trello`, `vscode`, `counter`, `showcase`, `controls`, `lists`, `chat`, `navigation`, `motion`, `gestures`, `images`, `media`, `webview`, `canvas`, `shell`, `windows`, `dragdrop`, `text`, `modules`, `links`, `toast`, `errors`, `web-defaults`, `terminal`. What each one shows and how to run them from a checkout: [docs/examples.md](docs/examples.md). Directory and package map: [docs/repository-layout.md](docs/repository-layout.md).
 
 <a id="docs"></a>
 ## <picture><img src=".github/assets/icons/book.svg" width="22" height="22" alt=""></picture> Docs

@@ -40,3 +40,4 @@ Every directory under `examples/` is a runnable application that exercises one f
 | `trello` | A Trello board clone: lists, rich cards, drag and drop between lists, inline add, the card detail dialog |
 | `vscode` | A VS Code workbench clone: the project's own tree, tabs, syntax colours from PHP's tokenizer, a minimap, Quick Open, shortcuts |
 | `web-defaults` | Web semantics: a content-sized list, CSS font stacks, thin classic scrollbars, value methods in templates, Chart.js value axes |
+| `terminal` | An SSH shell in a native `<Terminal>`: output and keystrokes stay in the host, PHP hears only the title, size and exit. It logs in only to the server whose host key is `PAM_SSH_FINGERPRINT` ([SSH](ssh.md)) |
