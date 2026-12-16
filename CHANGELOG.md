@@ -55,6 +55,22 @@
   `pushinbr/pam-desktop-*` package that is neither under `packages/*` nor a
   plugin the core points to, tells readers to require one, or names one
   without saying it ships inside `pushinbr/pam-desktop`.
+- **Files: `read`, `write` and `save` state and enforce the real content
+  limit, 768,000 bytes (`Files::MAX_CONTENT_BYTES`).** The documentation
+  promised one mebibyte, but the contents travel base64-encoded inside a
+  one-mebibyte bridge message, so `write` and `save` failed from about
+  786,400 bytes with "Wire values cannot exceed one megabyte", `save()`
+  accepted up to 1 MiB in its own check, and `read` refused files over
+  786,420 bytes with "File exceeds the one MiB bridge limit". PHP and the
+  host now check the same number, which fits next to the longest path the
+  host accepts: `write` and `save` throw an `InvalidArgumentException` with
+  the limit and the size before the call, and the host answers "File
+  contents exceed the bridge limit of 768000 bytes". `read` and `write`
+  take an optional `$failure` closure, like the other `Files` calls, so a
+  missing or oversized file no longer has to be caught in `App::onError()`.
+  A file between 768,000 and 786,420 bytes that `read` returned before is
+  now refused; move such files with `copy`, `move` or `download`, which keep
+  the bytes in the host.
 
 ### Security
 

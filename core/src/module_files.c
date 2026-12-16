@@ -25,9 +25,7 @@ extern char **environ;
 #include "pd_unicode.h"
 
 #define MEBIBYTE ((uint64_t)1024 * 1024)
-#define MAX_BRIDGE_BYTES MEBIBYTE
-#define MAX_READ_BYTES ((uint64_t)((PD_MAX_WIRE_MAP_BYTES - 13) / 4 * 3))
-#define MAX_BRIDGE_BASE64 ((size_t)1398104)
+#define MAX_CONTENT_BASE64 ((PD_FILES_MAX_CONTENT_BYTES + 2) / 3 * 4)
 #define DEFAULT_TRANSFER_BYTES (64 * MEBIBYTE)
 #define MAX_DOWNLOAD_BYTES (256 * MEBIBYTE)
 #define MAX_PICK_BYTES (8 * 1024 * MEBIBYTE)
@@ -46,10 +44,23 @@ extern char **environ;
 #define DOWNLOAD_COMPLETE 2
 #define DOWNLOAD_FAILED 3
 
+/* A wire map entry is a u16 key length, the key, a tag and a u32 length;
+ * the map starts with a u16 count. The largest request carrying content is
+ * `write` with a MAX_PATH_BYTES path, and `save` with its longest title and
+ * name; the `read` reply holds `data` alone. */
+#define WIRE_TEXT_ENTRY(key, value) ((size_t)2 + sizeof(key) - 1 + 1 + 4 + (value))
+_Static_assert(2 + WIRE_TEXT_ENTRY("data", MAX_CONTENT_BASE64) + WIRE_TEXT_ENTRY("path", MAX_PATH_BYTES) <=
+                   PD_MAX_WIRE_MAP_BYTES,
+               "write content and the longest path fit one wire map");
+_Static_assert(2 + WIRE_TEXT_ENTRY("data", MAX_CONTENT_BASE64) + WIRE_TEXT_ENTRY("defaultName", 255) +
+                       WIRE_TEXT_ENTRY("title", 512) <=
+                   PD_MAX_WIRE_MAP_BYTES,
+               "save content, name and title fit one wire map");
+
 #define ESCAPES_SANDBOX "File path escapes sandbox"
 #define INVALID_PATH "Invalid file path"
 #define EMPTY_PATH "File path cannot be empty"
-#define BRIDGE_LIMIT "File exceeds the one MiB bridge limit"
+#define BRIDGE_LIMIT PD_FILES_CONTENT_LIMIT
 #define FALLBACK "File operation failed"
 #define DOWNLOAD_LIMIT "Download exceeds configured size limit"
 #define DOWNLOAD_CANCELLED "Download cancelled"
@@ -893,7 +904,7 @@ static outcome op_read(const sandbox *s, pd_str path) {
         free(file);
         return failed_c(PD_MISSING_FILE);
     }
-    if ((uint64_t)info.st_size > MAX_READ_BYTES) {
+    if ((uint64_t)info.st_size > PD_FILES_MAX_CONTENT_BYTES) {
         free(file);
         return failed_c(BRIDGE_LIMIT);
     }
@@ -902,7 +913,7 @@ static outcome op_read(const sandbox *s, pd_str path) {
     if (input < 0) {
         return failed(io_message());
     }
-    size_t cap = (size_t)MAX_READ_BYTES + 1, len = 0;
+    size_t cap = PD_FILES_MAX_CONTENT_BYTES + 1, len = 0;
     uint8_t *bytes = pd_xmalloc(cap);
     while (len < cap) {
         char *io = NULL;
@@ -918,7 +929,7 @@ static outcome op_read(const sandbox *s, pd_str path) {
         len += (size_t)count;
     }
     pd_close(input);
-    if (len > MAX_READ_BYTES) {
+    if (len > PD_FILES_MAX_CONTENT_BYTES) {
         free(bytes);
         return failed_c(BRIDGE_LIMIT);
     }
@@ -965,7 +976,7 @@ static outcome op_write(const sandbox *s, pd_str path, pd_str data) {
     if (!file) {
         return failed(error);
     }
-    if (data.len > MAX_BRIDGE_BASE64) {
+    if (data.len > MAX_CONTENT_BASE64) {
         free(file);
         return failed_c(BRIDGE_LIMIT);
     }
@@ -975,7 +986,7 @@ static outcome op_write(const sandbox *s, pd_str path, pd_str data) {
         free(file);
         return failed_c("Invalid file payload");
     }
-    if (len > MAX_BRIDGE_BYTES) {
+    if (len > PD_FILES_MAX_CONTENT_BYTES) {
         free(file);
         free(bytes);
         return failed_c(BRIDGE_LIMIT);
@@ -1482,13 +1493,13 @@ bool pd_save_request(const pd_wiremap *request, char **name_out, char **title_ou
     if (!pd_required_text(request, "data", &encoded, error)) {
         return false;
     }
-    if (encoded.len > MAX_BRIDGE_BASE64) {
+    if (encoded.len > MAX_CONTENT_BASE64) {
         return fail_text(error, dup_c(BRIDGE_LIMIT));
     }
     if (!pd_base64_decode(encoded, bytes, len)) {
         return fail_text(error, dup_c("Invalid file payload"));
     }
-    if (*len > MAX_BRIDGE_BYTES) {
+    if (*len > PD_FILES_MAX_CONTENT_BYTES) {
         free(*bytes);
         *bytes = NULL;
         *len = 0;
@@ -1500,7 +1511,7 @@ bool pd_save_request(const pd_wiremap *request, char **name_out, char **title_ou
 }
 
 char *pd_save_selected(const char *path, const uint8_t *bytes, size_t len) {
-    if (len > MAX_BRIDGE_BYTES) {
+    if (len > PD_FILES_MAX_CONTENT_BYTES) {
         return dup_c(BRIDGE_LIMIT);
     }
     struct stat info;
