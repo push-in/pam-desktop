@@ -469,27 +469,11 @@ static void activate(GApplication *application, gpointer data)
         g_timeout_add(5, step, replay);
 }
 
-/* Without a GPU device GTK still probes OpenGL; the same switches as `run`. */
+/* The same switches as `run`: no software GL or Vulkan without a GPU, and
+   no accessibility registration without a session bus. */
 static void skip_gl_and_a11y(void)
 {
-    const char *renderer = g_getenv("GSK_RENDERER");
-    const char *debug = g_getenv("GDK_DEBUG");
-    bool chosen = (renderer && strcmp(renderer, "cairo") != 0) || g_getenv("GDK_DISABLE") ||
-                  (debug && strstr(debug, "gl"));
-    bool gpu = g_file_test("/dev/nvidia0", G_FILE_TEST_EXISTS);
-    GDir *dri = g_dir_open("/dev/dri", 0, NULL);
-    if (dri) {
-        const char *name;
-        while (!gpu && (name = g_dir_read_name(dri)))
-            gpu = g_str_has_prefix(name, "renderD") || g_str_has_prefix(name, "card");
-        g_dir_close(dri);
-    }
-    if (!chosen && !gpu) {
-        char *value = debug && *debug ? g_strdup_printf("%s,gl-disable", debug) : g_strdup("gl-disable");
-        g_setenv("GDK_DEBUG", value, TRUE);
-        g_setenv("GDK_DISABLE", "gl", TRUE);
-        g_free(value);
-    }
+    pgtk_skip_gpu_stacks(gtk_get_minor_version(), pgtk_gpu_device());
     const char *address = g_getenv("DBUS_SESSION_BUS_ADDRESS");
     char *bus = g_build_filename(g_get_user_runtime_dir(), "bus", NULL);
     if (!g_getenv("GTK_A11Y") && !(address && *address) && !g_file_test(bus, G_FILE_TEST_EXISTS))

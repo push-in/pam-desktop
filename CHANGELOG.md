@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Linux without a GPU: no software Vulkan in the host on GTK 4.16 and
+  later.** From GTK 4.16 Vulkan is GTK's default renderer, and the host only
+  turned OpenGL off on machines without a GPU, so GTK drew through Mesa's
+  lavapipe: an idle host kept 92–97 MB PSS instead of 26–27 MB with Cairo
+  (GTK 4.22.4, Xvfb), and every launch printed `Unrecognized value
+  "gl-disable"`. The host now sets `GDK_DISABLE=gl,vulkan` on GTK 4.16 and
+  later and keeps `GDK_DEBUG=gl-disable` for GTK up to 4.14. A display-only
+  DRM device (simpledrm, the bochs or Hyper-V adapter of a virtual machine, a
+  server's BMC) no longer counts as a GPU: only a render node other than vgem,
+  or the NVIDIA device, does. Renderer settings of your own are kept.
+
 ## 2.4.6 - 2026-12-15
 
 ### Security
