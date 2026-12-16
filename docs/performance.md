@@ -64,13 +64,20 @@ hardware composited.
   `PAM_DESKTOP_PHP` names the `php`/`php.exe` binary itself, which ignores
   `PAM_INI_ENTRIES`); settings of your own in `PAM_INI_ENTRIES` still apply
   after them.
-- **No OpenGL probe without a GPU.** On a machine without a DRM device or
-  the NVIDIA device (a virtual machine, a container, a remote or headless
-  session) GTK loaded the system OpenGL stack only to end up drawing with
-  Cairo: Mesa's llvmpipe kept about 60 MB in the host. The host now tells GTK
-  not to probe there (`GDK_DEBUG=gl-disable`, `GDK_DISABLE=gl`). The host went
-  from 93–110 MB to about 40 MB. A GL setting of your own (`GDK_DISABLE`,
-  `GDK_DEBUG=gl-…`) or a GPU renderer in `GSK_RENDERER` is kept.
+- **No software OpenGL or Vulkan without a GPU.** On a machine where no
+  device renders (no DRM render node other than vgem and no NVIDIA device: a
+  virtual machine, a container, a remote or headless session, a server whose
+  only display is its BMC) GTK loaded Mesa's software stacks only to end up
+  drawing with Cairo: llvmpipe for OpenGL and, from GTK 4.16 on, where
+  Vulkan is the default renderer, lavapipe, both on libLLVM. The host now
+  turns them off before GTK starts: `GDK_DISABLE=gl,vulkan` on GTK 4.16 and
+  later, `GDK_DEBUG=gl-disable` up to 4.14 (GTK 4.16 rejects that value with
+  a warning). On GTK 4.22.4 under Xvfb, the counter example's idle host went
+  from 92–97 MB (Vulkan through lavapipe) to 26–27 MB (Cairo) PSS; on GTK 4.14
+  the host went from 93–110 MB to about 40 MB. A renderer or GL setting of
+  your own (`GSK_RENDERER` other than `cairo`, `GDK_DISABLE`, `GDK_DEBUG=gl-…`)
+  is kept. `scripts/test-software-renderer.sh` checks this on a machine
+  without a GPU.
 - **Components are precompiled into the bundle.** `pam-desktop build`
   compiles every `.pam.php` component of the bundled application into its
   prebuilt pack (`pam-prebuilt/components`), so the installed application

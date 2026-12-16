@@ -23,6 +23,72 @@ void test_backend_pictures_shrink_and_drawings_take_the_shown_size(void)
     CHECK(pgtk_decode_side(3000, 0, true) == VECTOR_LIMIT);
 }
 
+/* The renderer switches without a GPU, for GTK 4.14 and 4.16+, and the
+   settings of the user that they keep. The environment is restored: the
+   GTK tests that follow initialize GTK with it. */
+static void gpu_environment(const char *renderer, const char *debug, const char *disable)
+{
+    const char *names[] = {"GSK_RENDERER", "GDK_DEBUG", "GDK_DISABLE"};
+    const char *values[] = {renderer, debug, disable};
+    for (int i = 0; i < 3; i++) {
+        if (values[i])
+            g_setenv(names[i], values[i], TRUE);
+        else
+            g_unsetenv(names[i]);
+    }
+}
+
+static bool gpu_switches(const char *debug, const char *disable)
+{
+    const char *got_debug = g_getenv("GDK_DEBUG");
+    const char *got_disable = g_getenv("GDK_DISABLE");
+    return g_strcmp0(got_debug, debug) == 0 && g_strcmp0(got_disable, disable) == 0;
+}
+
+void test_backend_without_a_gpu_gtk_skips_software_gl_and_vulkan(void)
+{
+    char *saved[3];
+    const char *names[] = {"GSK_RENDERER", "GDK_DEBUG", "GDK_DISABLE"};
+    for (int i = 0; i < 3; i++)
+        saved[i] = g_strdup(g_getenv(names[i]));
+
+    /* GTK 4.16 and later: GDK_DISABLE, nothing in GDK_DEBUG (it warns). */
+    gpu_environment(NULL, NULL, NULL);
+    pgtk_skip_gpu_stacks(16, false);
+    CHECK(gpu_switches(NULL, "gl,vulkan"));
+    gpu_environment(NULL, "interactive", NULL);
+    pgtk_skip_gpu_stacks(22, false);
+    CHECK(gpu_switches("interactive", "gl,vulkan"));
+    /* Cairo asked for explicitly still gets the switches. */
+    gpu_environment("cairo", NULL, NULL);
+    pgtk_skip_gpu_stacks(22, false);
+    CHECK(gpu_switches(NULL, "gl,vulkan"));
+    /* GTK up to 4.14: GDK_DEBUG=gl-disable, after the user's flags. */
+    gpu_environment(NULL, NULL, NULL);
+    pgtk_skip_gpu_stacks(14, false);
+    CHECK(gpu_switches("gl-disable", NULL));
+    gpu_environment(NULL, "interactive", NULL);
+    pgtk_skip_gpu_stacks(6, false);
+    CHECK(gpu_switches("interactive,gl-disable", NULL));
+    /* A GPU, or a choice of the user, changes nothing. */
+    gpu_environment(NULL, NULL, NULL);
+    pgtk_skip_gpu_stacks(22, true);
+    CHECK(gpu_switches(NULL, NULL));
+    gpu_environment("ngl", NULL, NULL);
+    pgtk_skip_gpu_stacks(22, false);
+    CHECK(gpu_switches(NULL, NULL));
+    gpu_environment(NULL, NULL, "vulkan");
+    pgtk_skip_gpu_stacks(22, false);
+    CHECK(gpu_switches(NULL, "vulkan"));
+    gpu_environment(NULL, "gl-glx", NULL);
+    pgtk_skip_gpu_stacks(14, false);
+    CHECK(gpu_switches("gl-glx", NULL));
+
+    gpu_environment(saved[0], saved[1], saved[2]);
+    for (int i = 0; i < 3; i++)
+        g_free(saved[i]);
+}
+
 /* backend.rs assert_classic_scrollbar: a classic (reserved-gutter) thin bar
    is shown only while its content overflows, at Chromium's thin metrics. */
 static void assert_classic_scrollbar(void)

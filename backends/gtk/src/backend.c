@@ -2841,36 +2841,58 @@ void pgtk_style_gutter(GtkScrolledWindow *scrolled, const pam_desktop_decoration
 
 /* ---- environment probes ----------------------------------------------------- */
 
-/* A DRM device (Mesa, the open drivers, nvidia-drm) or the NVIDIA device. */
-static bool gpu_device(void)
+/* A device that renders: a DRM render node (Mesa's hardware drivers,
+   nvidia-drm) or the NVIDIA device. A display-only DRM device (simpledrm,
+   the bochs and Hyper-V adapters of virtual machines, a server's BMC) has a
+   card node but no render node, and vgem's render node draws nothing: GTK
+   ends up on Mesa's software rasterizers there too. */
+bool pgtk_gpu_device(void)
 {
-    bool drm = false;
+    struct stat info;
+    if (stat("/dev/nvidia0", &info) == 0)
+        return true;
+    bool render = false;
     DIR *directory = opendir("/dev/dri");
     if (directory) {
         struct dirent *entry;
-        while (!drm && (entry = readdir(directory)))
-            drm = g_str_has_prefix(entry->d_name, "renderD") || g_str_has_prefix(entry->d_name, "card");
+        while (!render && (entry = readdir(directory))) {
+            if (!g_str_has_prefix(entry->d_name, "renderD"))
+                continue;
+            char *link = g_strdup_printf("/sys/class/drm/%s/device/driver", entry->d_name);
+            char *driver = g_file_read_link(link, NULL);
+            char *name = driver ? g_path_get_basename(driver) : NULL;
+            /* An unreadable /sys (some containers) counts as a GPU, as before. */
+            render = !name || strcmp(name, "vgem") != 0;
+            g_free(name);
+            g_free(driver);
+            g_free(link);
+        }
         closedir(directory);
     }
-    struct stat info;
-    return drm || stat("/dev/nvidia0", &info) == 0;
+    return render;
 }
 
-/* Without a GPU device GTK still probes the system OpenGL stack (llvmpipe:
-   about 60 MB) and then draws with Cairo all the same: the probe is skipped
-   unless a GL setting or renderer was chosen. */
-static void skip_gl_without_gpu(void)
+/* Without a GPU GTK draws with Cairo in the end, but first loads Mesa's
+   software OpenGL (llvmpipe) and, from GTK 4.16 on, where Vulkan is the
+   default renderer, its software Vulkan (lavapipe): libLLVM and 60-80 MB in
+   the host. GTK up to 4.14 skips the GL probe with GDK_DEBUG=gl-disable and
+   never tries Vulkan unless asked; 4.16 reads GDK_DISABLE and warns that
+   gl-disable is not a GDK_DEBUG value. A renderer or GL setting of the user
+   (GSK_RENDERER other than cairo, GDK_DISABLE, GDK_DEBUG=gl-…) is kept. */
+void pgtk_skip_gpu_stacks(unsigned gtk_minor, bool gpu)
 {
     const char *renderer = g_getenv("GSK_RENDERER");
     const char *debug = g_getenv("GDK_DEBUG");
     bool chosen = (renderer && strcmp(renderer, "cairo") != 0) || g_getenv("GDK_DISABLE") != NULL ||
                   (debug && strstr(debug, "gl") != NULL);
-    if (chosen || gpu_device())
+    if (chosen || gpu)
         return;
+    if (gtk_minor >= 16) {
+        g_setenv("GDK_DISABLE", "gl,vulkan", TRUE);
+        return;
+    }
     char *value = debug && *debug ? g_strdup_printf("%s,gl-disable", debug) : g_strdup("gl-disable");
-    /* GTK up to 4.14 reads GDK_DEBUG; GTK 4.16 and later read GDK_DISABLE. */
     g_setenv("GDK_DEBUG", value, TRUE);
-    g_setenv("GDK_DISABLE", "gl", TRUE);
     g_free(value);
 }
 
@@ -3044,7 +3066,7 @@ static void application_activate(GApplication *application, gpointer data)
 /* Runs a PAM Desktop application on GTK until its window closes. */
 int pam_desktop_gtk_run(const char *application_id, pam_desktop_runtime_config *config)
 {
-    skip_gl_without_gpu();
+    pgtk_skip_gpu_stacks(gtk_get_minor_version(), pgtk_gpu_device());
     skip_a11y_without_bus();
     /* One instance per application: a second launch hands its URL over. */
     bool single = pam_desktop_runtime_config_single_instance(config);

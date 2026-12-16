@@ -496,5 +496,10 @@ int pgtk_decode_side(int longest, int limit, bool vector);
 void pgtk_style_scrollbar(GtkScrolledWindow *scrolled, const pam_desktop_scroll_config *config);
 void pgtk_style_gutter(GtkScrolledWindow *scrolled, const pam_desktop_decoration *decoration);
 void pgtk_prepare_display(void);
+/* Whether a device renders (a DRM render node other than vgem, or NVIDIA). */
+bool pgtk_gpu_device(void);
+/* Before gtk_init: without a GPU, keeps GTK off Mesa's software GL and
+   Vulkan (the switches of GTK `gtk_minor`), unless the user chose a renderer. */
+void pgtk_skip_gpu_stacks(unsigned gtk_minor, bool gpu);
 
 #endif
