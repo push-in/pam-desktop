@@ -35,11 +35,11 @@ const char *const pam_php_default_extensions[PAM_PHP_DEFAULT_EXTENSION_COUNT] = 
 /* The pins only decide what may be downloaded. A runtime installed from an
  * older pin stays usable (it is found by its folder and its verified
  * marker), and pam_php_update() offers the newest pin in its place. PHP
- * 8.5.12-1 left the list with 8.5.13, the release of 2026-11-19 that
- * carries PHP's security fixes. */
+ * 8.5.13 left the list with 8.5.14, the release of 2026-12-17 that carries
+ * PHP's JIT and OPcache fixes. */
 const pam_php_pinned pam_php_pinned_archives[] = {
-    {"8.5.13", "php-8.5.13-nts-Win32-vs17-x64.zip",
-     "4ae6c72bc0ca4f6b8f3e9b107874bae0135699f3aabe6c26a1f6103d040eea97"},
+    {"8.5.14", "php-8.5.14-nts-Win32-vs17-x64.zip",
+     "4cebe0d74f4945e2713062466d5d7cd32c50868ea38bc5606fe95360d582d8ae"},
 };
 const size_t pam_php_pinned_count = sizeof pam_php_pinned_archives / sizeof *pam_php_pinned_archives;
 
