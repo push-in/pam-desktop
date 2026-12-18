@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Security
+
+- **`Pam\Desktop\Update\UpdateVerifier`, `SignedUpdateManifest` and
+  `UpdateSlotManager` are now `@internal` and `@deprecated`.** They are a PHP
+  prototype of bundle updates, copied from PAM Native, that PAM Desktop
+  never calls. They have no rollback protection (any signed manifest of
+  another build is approved, so an older release can be replayed) and no
+  channel check, which makes them unsafe for an application to build its own
+  updates on. Application updates are the host's native updater, driven by
+  `Pam\Desktop\Updates`; `docs/updates.md` now says so. Nothing is removed
+  and no signature changes. push-in/pam-team#624
+
 ## 2.4.7 - 2026-12-18
 
 ### Security
