@@ -404,11 +404,15 @@ final class Installers
         self::hardlinkOrCopy($application, Path::join($applications, Path::fileName($application) ?? ''));
         $command = ['pkgbuild', '--root', $root, '--identifier', $package->application->identifier, '--version', $package->application->version];
         if ($package->sign) {
-            array_push($command, '--sign', Packager::requireVariable('PAM_MACOS_INSTALLER_IDENTITY', 'signed PKG builds'));
+            // Only a G2 Developer ID Installer certificate keeps installing
+            // after 2027-02-01 (InstallerIdentity).
+            $identity = InstallerIdentity::resolve(Packager::requireVariable('PAM_MACOS_INSTALLER_IDENTITY', 'signed PKG builds'));
+            array_push($command, '--sign', $identity, '--timestamp');
         }
         $command[] = $output;
         self::runTool($command, 'pkgbuild');
         if ($package->sign) {
+            InstallerIdentity::verifyPackage($output);
             self::notarizeMacos($output);
         }
     }
