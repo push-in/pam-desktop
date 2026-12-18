@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Changed
+
+- **Signed PKG builds check the Developer ID Installer certificate.** From
+  2027-02-01 macOS no longer installs packages signed with a certificate of the
+  previous Developer ID Certification Authority, and nothing checked which
+  authority issued `PAM_MACOS_INSTALLER_IDENTITY`. `pam-desktop build --format
+  pkg --sign` now reads the certificate from the keychain before `pkgbuild` and
+  stops unless the G2 authority issued it; when an old and a new certificate
+  share the name, it signs with the G2 one by its SHA-1 hash. It warns when the
+  certificate expires within 30 days (G2 certificates last one year), passes
+  `--timestamp` to `pkgbuild`, and checks the G2 authority in the chain
+  `pkgutil --check-signature` shows for the built package.
+  `PAM_MACOS_INSTALLER_ALLOW_PREVIOUS_CA=1` builds anyway, with a warning,
+  for packages that are not distributed. See
+  [Installer certificate](docs/distribution.md#installer-certificate).
+  push-in/pam-team#124
+
 ## 2.4.6 - 2026-12-15
 
 ### Security
