@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Windows only (Git Bash): on a machine without PHP, the host installs the
 # pinned official PHP and the application runs on it; a PHP it installed
-# before that is older than the pin (PAM Desktop 2.4.1 installed 8.5.12-1)
+# before that is older than the pin (PAM Desktop 2.4.2 to 2.4.6 installed
+# 8.5.13)
 # is replaced the same way; a current one is used as it is.
 #
 #   PAM_DESKTOP_HOST=build/pam-desktop.exe scripts/e2e-windows-php.sh [example]
@@ -96,9 +97,9 @@ for extension in curl exif fileinfo gd intl mbstring openssl pdo_sqlite sodium s
 done
 echo "default extensions: loaded"
 
-mv "$runtimes/$pinned" "$runtimes/8.5.12-1"
-run "a PHP installed by PAM Desktop 2.4.1 (8.5.12-1)"
-expect "PHP 8.5.12-1"
+mv "$runtimes/$pinned" "$runtimes/8.5.13"
+run "a PHP installed by PAM Desktop 2.4.6 (8.5.13)"
+expect "PHP 8.5.13"
 expect "is older than PHP $pinned"
 expect "installed PHP $pinned at"
 

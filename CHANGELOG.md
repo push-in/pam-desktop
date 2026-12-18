@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Security
+
+- **Windows: PHP 8.5.14.** PAM Desktop pinned PHP 8.5.13, older than PHP's
+  release of 2026-12-17 with its JIT and OPcache fixes; it now pins the
+  official `php-8.5.14-nts-Win32-vs17-x64.zip`, with SHA-256
+  `4cebe0d74f4945e2713062466d5d7cd32c50868ea38bc5606fe95360d582d8ae` (the
+  digest of windows.php.net's `releases.json` and `sha256sum.txt`, checked
+  against the downloaded archive). A PHP 8.5.13 the host installed before is
+  replaced after the same question as a first install (`--yes` or
+  `PAM_DESKTOP_AUTO_INSTALL=1` answer it), with nothing downloaded before the
+  answer. The archive's OpenSSL (`libcrypto-3-x64.dll`) moves from 3.5.9 to
+  3.5.10. push-in/pam-team#867
+
 ## 2.4.6 - 2026-12-15
 
 ### Security
