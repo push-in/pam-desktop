@@ -14,6 +14,20 @@ use function is_array;
 use function is_string;
 use function strlen;
 
+/**
+ * Verifier of the unused PHP bundle-update prototype.
+ *
+ * Nothing in PAM Desktop calls it: application updates are done by the host's
+ * native updater (signed feed bound to the channel and the application id,
+ * newer versions only, feed expiry and replay watermark), driven from PHP by
+ * {@see \Pam\Desktop\Updates}. Do not build an update mechanism on this
+ * class: it accepts any signed manifest whose build differs from the current
+ * one (no rollback protection) and does not check the channel.
+ *
+ * @internal
+ *
+ * @deprecated since 2.4.8, use {@see \Pam\Desktop\Updates} (see docs/updates.md).
+ */
 final class UpdateVerifier
 {
     private const int MAX_MANIFEST_BYTES = 65_536;
