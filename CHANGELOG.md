@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.4.7 - 2026-12-18
+
 ### Security
 
 - **Windows: PHP 8.5.14.** PAM Desktop pinned PHP 8.5.13, older than PHP's
