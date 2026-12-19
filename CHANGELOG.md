@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Security
+
+- **Linux and macOS: the app's data is private to the user.** The data,
+  cache and state directories, `pam-files/` and `pam-databases/` were
+  created `0777` and `storage.json` and the SQLite databases `0666`/`0644`,
+  so with the usual umask 022 another local user could read them wherever
+  the home directory can be entered (common on Debian and shared machines).
+  They are now created `0700` and `0600` whatever the umask (databases,
+  journals and WAL included), and an existing directory of the user's own
+  left `0755` by an older release is tightened to `0700`; parents such as
+  `~/.local/share` and directories of other owners are left alone. The
+  temporary file of an atomic write (`storage.json`, `settings.json`, window
+  state) is opened with `O_EXCL | O_NOFOLLOW`, so a link planted in its
+  place fails the write instead of being followed. Secrets were already
+  private (`SecureStorage`, `0700`/`0600`). Windows is unchanged.
+  push-in/pam-team#193
+
 ## 2.4.7 - 2026-12-18
 
 ### Security

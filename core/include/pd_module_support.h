@@ -155,10 +155,15 @@ pd_copy_status pd_copy_bounded(pd_read_fn read, void *reader, pd_write_fn write,
 
 /* storage.rs `write_atomically`: readers see either the old or the new
  * file (write `<stem>.tmp-<pid>`, sync, rename); parent directories are
- * created. False with errno set on failure. */
+ * created. On POSIX the file is 0600 and the temporary is opened with
+ * O_EXCL | O_NOFOLLOW (a link in its place fails the write). False with
+ * errno set on failure. */
 bool pd_write_atomically(const char *path, const uint8_t *bytes, size_t len);
-/* `fs::create_dir_all` */
+/* `fs::create_dir_all`; on POSIX the directories it creates are 0700. */
 bool pd_create_dir_all(const char *path);
+/* pd_create_dir_all, then (POSIX) an existing `path` owned by the user that
+ * group or others can enter becomes 0700. Other owners are left alone. */
+bool pd_create_private_dir(const char *path);
 /* `fs::read`: the whole file (malloc'd, NUL terminated); false with errno. */
 bool pd_read_file(const char *path, uint8_t **bytes, size_t *len);
 /* `Path::join` for two UTF-8 paths (malloc'd). */

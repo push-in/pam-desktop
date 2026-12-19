@@ -596,7 +596,7 @@ static char *connection(sqlite_module *module, const char *name, sqlite3 **out) 
             return NULL;
         }
     }
-    int code = pam_mkdir_all(module->directory, 0777);
+    int code = pam_mkdir_private(module->directory);
     if (code) return pam_os_error(code);
     char *path = pam_path_join(module->directory, name);
     sqlite3 *db = NULL;

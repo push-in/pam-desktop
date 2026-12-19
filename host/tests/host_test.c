@@ -15,6 +15,7 @@
 #include "module_assumed.h"
 #include "paths.h"
 #include "secure_storage.h"
+#include "sqlite_module.h"
 #include "test.h"
 #include "updater.h"
 #include "util.h"
@@ -457,6 +458,102 @@ static void development_paths_stay_inside_the_project(void) {
     pam_app_paths_free(&paths);
 }
 
+#ifndef _WIN32
+static unsigned mode_of(const char *path) {
+    struct stat status;
+    return stat(path, &status) == 0 ? (unsigned)(status.st_mode & 07777) : 0xffffu;
+}
+
+/* Board #193: data, cache and state are 0700 whatever the umask; a missing
+ * parent is created 0700 (XDG base directory rule), an existing parent keeps
+ * its mode, and a directory an older release left 0755 is tightened. */
+static void app_directories_are_private_to_the_user(void) {
+    mode_t previous = umask(022);
+    char *root = test_directory("private-paths");
+    char *share = pam_path_join(root, "share");
+    char *state_base = pam_path_join(root, "state");
+    CHECK(mkdir(share, 0755) == 0 && mkdir(state_base, 0755) == 0);
+    pam_app_paths paths = {pam_path_join(share, "dev.pam.app"), pam_path_join(root, "cache/dev.pam.app"),
+                           pam_path_join(state_base, "dev.pam.app")};
+    CHECK(mkdir(paths.state, 0755) == 0);
+    CHECK(pam_app_paths_create(&paths) == 0);
+    CHECK(mode_of(paths.data) == 0700);
+    CHECK(mode_of(paths.cache) == 0700);
+    CHECK(mode_of(paths.state) == 0700);
+    char *cache_base = pam_path_join(root, "cache");
+    CHECK(mode_of(cache_base) == 0700);
+    CHECK(mode_of(share) == 0755);
+    CHECK(mode_of(state_base) == 0755);
+    /* Created again over the same tree: nothing changes, nothing fails. */
+    CHECK(pam_app_paths_create(&paths) == 0 && mode_of(paths.data) == 0700 && mode_of(share) == 0755);
+    pam_app_paths_free(&paths);
+    pam_remove_dir_all(root);
+    free(cache_base);
+    free(state_base);
+    free(share);
+    free(root);
+    umask(previous);
+}
+
+/* Only the user's own directory is tightened; a directory of someone else
+ * (here the system's /usr) is not touched and is not an error. */
+static void only_the_users_own_directories_are_tightened(void) {
+    CHECK(pam_private_dir_is_loose(S_IFDIR | 0755, 1000, 1000));
+    CHECK(pam_private_dir_is_loose(S_IFDIR | 0701, 1000, 1000));
+    CHECK(!pam_private_dir_is_loose(S_IFDIR | 0700, 1000, 1000));
+    CHECK(!pam_private_dir_is_loose(S_IFDIR | 0755, 0, 1000));
+    CHECK(!pam_private_dir_is_loose(S_IFREG | 0644, 1000, 1000));
+    struct stat before, after;
+    CHECK(stat("/usr", &before) == 0 && before.st_uid != geteuid());
+    CHECK(pam_mkdir_private("/usr") == 0);
+    CHECK(stat("/usr", &after) == 0 && after.st_mode == before.st_mode);
+}
+
+static bool sqlite_execute(pam_module *module, const char *sql) {
+    pam_wiremap request = {0};
+    pam_wiremap_set_str(&request, "database", "app.sqlite");
+    pam_wiremap_set_str(&request, "arguments", "[]");
+    pam_wiremap_set_str(&request, "sql", sql);
+    pam_buf bytes = {0};
+    pam_wiremap_encode(&request, &bytes);
+    pam_wiremap_free(&request);
+    pam_reply_box *box = pam_reply_box_new();
+    module->call(module, "execute", bytes.data, bytes.length, pam_reply_box_reply(box));
+    pam_buf_free(&bytes);
+    uint8_t status = 0;
+    pam_buf payload = {0};
+    bool ok = pam_reply_box_wait(box, 10000, &status, &payload) && status == PAM_MODULE_SUCCESS;
+    pam_buf_free(&payload);
+    pam_reply_box_free(box);
+    return ok;
+}
+
+/* The databases directory is 0700 (tightened when an older release left it
+ * 0755), and the database and its WAL are 0600, with umask 022. */
+static void databases_are_private_to_the_user(void) {
+    mode_t previous = umask(022);
+    char *data = test_directory("private-sqlite");
+    char *directory = pam_path_join(data, PAM_DATABASES_DIRECTORY);
+    CHECK(pam_mkdir_all(directory, 0755) == 0 && mode_of(directory) == 0755);
+    pam_module *module = pam_sqlite_new(data);
+    CHECK(sqlite_execute(module, "PRAGMA journal_mode=WAL"));
+    CHECK(sqlite_execute(module, "CREATE TABLE t (a INTEGER)"));
+    CHECK(sqlite_execute(module, "INSERT INTO t VALUES (1)"));
+    char *database = pam_path_join(directory, "app.sqlite");
+    char *wal = pam_format("%s-wal", database);
+    CHECK(mode_of(directory) == 0700);
+    CHECK(mode_of(database) == 0600);
+    CHECK(mode_of(wal) == 0600);
+    module->destroy(module);
+    pam_remove_dir_all(data);
+    free(wal);
+    free(database);
+    free(directory);
+    free(data);
+    umask(previous);
+}
+#endif
+
 static void rejects_unsafe_relative_paths(void) {
     /* Rust's Path folds "a//b", "a/" and "a/./b" into normal components,
      * so like it these are accepted; only what escapes is refused. */
@@ -542,6 +639,11 @@ int main(void) {
     RUN(application_ids_are_reverse_dns);
     RUN(development_paths_stay_inside_the_project);
     RUN(rejects_unsafe_relative_paths);
+#ifndef _WIN32
+    RUN(app_directories_are_private_to_the_user);
+    RUN(only_the_users_own_directories_are_tightened);
+    RUN(databases_are_private_to_the_user);
+#endif
 #ifdef __APPLE__
     RUN(macos_keychain_items_are_keyrings);
 #endif

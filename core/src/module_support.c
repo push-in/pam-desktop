@@ -843,7 +843,9 @@ static bool make_directory(const char *path) {
     free(wide);
     return ok;
 #else
-    if (mkdir(path, 0777) == 0) {
+    /* Everything the core creates lives under the app's data or cache
+     * directory: private to the user, whatever the umask (board #193). */
+    if (mkdir(path, 0700) == 0) {
         return true;
     }
     int saved = errno;
@@ -891,6 +893,22 @@ bool pd_create_dir_all(const char *path) {
     bool ok = pd_create_dir_all(parent);
     free(parent);
     return ok && make_directory(path);
+}
+
+bool pd_create_private_dir(const char *path) {
+    if (!pd_create_dir_all(path)) {
+        return false;
+    }
+#if !defined(_WIN32)
+    /* A directory an older release left 0755: tighten it, but only when it
+     * is the user's own (never a shared or foreign parent). Best effort: a
+     * read-only file system keeps working with the old mode. */
+    struct stat info;
+    if (stat(path, &info) == 0 && S_ISDIR(info.st_mode) && info.st_uid == geteuid() && (info.st_mode & 077) != 0) {
+        (void)chmod(path, info.st_mode & 07700);
+    }
+#endif
+    return true;
 }
 
 bool pd_read_file(const char *path, uint8_t **bytes, size_t *len) {
@@ -987,9 +1005,22 @@ bool pd_write_atomically(const char *path, const uint8_t *bytes, size_t len) {
     free(temporary);
     return ok;
 #else
-    int fd = open(temporary, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+    /* 0600 whatever the umask, and never through a link planted where the
+     * temporary goes (board #193). */
+    int flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC;
+    int fd = open(temporary, flags, 0600);
+    struct stat stale;
+    if (fd < 0 && errno == EEXIST && lstat(temporary, &stale) == 0 && S_ISREG(stale.st_mode) &&
+        stale.st_uid == geteuid()) {
+        /* Left by a process that died mid-write with this pid. */
+        if (unlink(temporary) == 0) {
+            fd = open(temporary, flags, 0600);
+        }
+    }
     if (fd < 0) {
+        int saved = errno;
         free(temporary);
+        errno = saved;
         return false;
     }
     size_t written = 0;
