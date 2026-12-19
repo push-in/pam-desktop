@@ -356,6 +356,8 @@ What goes where:
 | Cache | `pam-images-v1/` (image cache), `pam-media-v1/` (media cache). Safe to delete at any time. |
 | State | `settings.json` (appearance and text scale preferences), navigation state, hot reload checkpoints |
 
+On Linux and macOS these directories are private to the user, whatever the umask: the app creates them, and the folders inside them (`pam-files/`, `pam-databases/`, the caches), with mode `0700`, and writes `storage.json`, `settings.json` and the SQLite databases with mode `0600`. A directory an older release left `0755` becomes `0700` the next time the app starts or opens it, if it belongs to the user; parent directories such as `~/.local/share` are not changed. On Windows the profile's ACL already keeps them private.
+
 ## Next steps
 
 - [Components](components.md): the elements you build an interface from.

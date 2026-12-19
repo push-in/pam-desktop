@@ -750,6 +750,20 @@ int pam_mkdir_all(const char *path, unsigned mode) {
     return 0;
 }
 
+bool pam_private_dir_is_loose(unsigned mode, unsigned long owner, unsigned long user) {
+    return (mode & S_IFMT) == S_IFDIR && owner == user && (mode & 077) != 0;
+}
+
+int pam_mkdir_private(const char *path) {
+    int code = pam_mkdir_all(path, 0700);
+    if (code) return code;
+    struct stat status;
+    if (stat(path, &status) == 0 &&
+        pam_private_dir_is_loose((unsigned)status.st_mode, (unsigned long)status.st_uid, (unsigned long)geteuid()))
+        (void)chmod(path, status.st_mode & 07700); /* best effort: a read-only volume keeps the old mode */
+    return 0;
+}
+
 static int remove_tree_at(int parent, const char *name) {
     int directory = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (directory < 0) return errno;
@@ -1056,6 +1070,9 @@ int pam_mkdir_all(const char *path, unsigned mode) {
     }
     return 0;
 }
+
+/* The ACL of the user's profile already keeps AppData private. */
+int pam_mkdir_private(const char *path) { return pam_mkdir_all(path, 0700); }
 
 static int remove_tree(const wchar_t *directory) {
     size_t length = wcslen(directory);
