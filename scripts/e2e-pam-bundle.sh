@@ -62,6 +62,23 @@ pam "$root/packages/desktop/bin/pam-desktop" init "$app" --name "PAM bundle" --i
 pam composer config --working-dir="$app" repositories.framework \
     "{\"type\": \"path\", \"url\": \"$framework\", \"options\": {\"symlink\": true, \"versions\": {\"pushinbr/pam-desktop\": \"2.99.0\"}}}"
 pam composer update --working-dir="$app" --no-interaction --no-progress --quiet
+# The app names GD, so the build keeps it where it is a shared extension
+# (PAM 2.2.28 and older), and the AVIF check below has imageavif().
+cat > "$app/src/Lib/Thumbnail.php" <<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace App\Lib;
+
+final class Thumbnail
+{
+    public static function avif(): bool
+    {
+        return imageavif(imagecreatetruecolor(8, 8), null);
+    }
+}
+PHP
 cat > "$work/clicks.json" <<'JSON'
 [
     {"wait": "#home-increment"},
@@ -140,7 +157,7 @@ for artifact in "$bundle/$launcher" "$installed" "$unpacked"; do
         # The engine is the dynamic executable: the dynamic loader names the file it opened.
         env -i HOME="$work/home" PATH=/usr/bin:/bin LD_DEBUG=libs "$php" "$work/avif.php" >"$work/avif.log" 2>&1 || true
         loaded=$(sed -n "s|.*calling init: \(.*/$avif\)\$|\1|p" "$work/avif.log")
-        loaded=$(readlink -f "${loaded%%$'\n'*}" 2>/dev/null || true)
+        [ -z "$loaded" ] || loaded=$(readlink -f "${loaded%%$'\n'*}" 2>/dev/null || true)
         shipped=$(dirname "$(dirname "$php")")
         case "$loaded" in
             "$shipped"/*) image="$(grep -x -e written -e 'not written' "$work/avif.log" || echo 'no result'), $avif from the bundle" ;;
