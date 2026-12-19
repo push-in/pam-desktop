@@ -181,10 +181,21 @@ are the runtime prelude (`share/pam/runtime/*.php`) on every system; on Linux
 x86_64, whose `bin/pam` is a small front for a static build, also the engine
 (`libexec/pam-engine`) with the libraries `ldd` lists for it, and the ICU data
 (`share/pam/icu`, about 29 MB): without it `intl` is loaded but cannot format,
-and PAM Desktop itself reads the system time zone through `IntlTimeZone`. The
-CLI tooling, the PAM Native SDK and the Android runtimes of the installation
-stay out. An application built this way is about 108 MB unpacked and 37 MB as
-a portable archive on Linux x86_64 (PAM 2.2.28: 93 MB and 34 MB). PAM Desktop
+and PAM Desktop itself reads the system time zone through `IntlTimeZone`. On
+Linux the bundle also carries every shared object of the installation's `lib/`
+(`runtime/php/lib`, about 12 MB with PAM 2.2.34). The engine opens those only when a feature first needs them (`libavif` for
+`imageavif()`, GSSAPI and SASL for curl), so `ldd` does not list them; without
+them the first such call aborts the application on a system that lacks the
+library, or loads the distribution's version instead of the one PAM pins. PAM's
+license and its third-party notices (the licenses of PHP, OpenSSL, PCRE2, ICU
+and the other code the runtime links, which ask for their text next to the
+binary) go to `runtime/php/share/pam/LICENSE` and
+`runtime/php/share/pam/THIRD-PARTY-NOTICES`, so every format built from the
+bundle carries them; a PAM before 2.2.34 has no notices file, and the build
+says so. The CLI tooling, the PAM Native SDK and the Android runtimes of the installation
+stay out. An application built this way is about 119 MB unpacked and 41 MB as
+a portable archive on Linux x86_64 with PAM 2.2.34 (PAM 2.2.28: 93 MB and 34
+MB). PAM Desktop
 2.4.0 and earlier do not know this layout: with PAM 2.2.29 they build bundles
 that do not start.
 
