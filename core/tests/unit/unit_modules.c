@@ -2,14 +2,17 @@
  * modules/channel.rs, modules/storage.rs, modules/system.rs,
  * modules/probe.rs (same names, same assertions), plus module behaviour
  * checks through replies (timers, linking, device, storage). */
+#include <errno.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "pd_core_modules.h"
 #include "pd_i18n.h"
 #include "pd_module_support.h"
+#include "pd_net_modules.h"
 #include "pd_thread.h"
 #include "test.h"
 
@@ -743,6 +746,103 @@ static void atomic_writes_replace_the_file(void) {
     free(directory);
 }
 
+#if !defined(_WIN32)
+static unsigned mode_of(const char *path) {
+    struct stat info;
+    return stat(path, &info) == 0 ? (unsigned)(info.st_mode & 07777) : 0xffffu;
+}
+
+/* Board #193: with umask 022, what the app stores is the user's alone:
+ * storage.json 0600, the data directory and pam-files (and what Files
+ * creates in it) 0700, a pam-files an older release left 0755 tightened,
+ * and the parent the app did not create keeps its 0755. */
+static void app_data_is_private_to_the_user(void) {
+    mode_t previous = umask(022);
+    char *directory = temporary_directory("pam-private-data");
+    remove_tree(directory);
+    CHECK(mkdir(directory, 0755) == 0);
+    char *data = pd_path_join(directory, "data");
+    pd_host_module *storage = pd_storage_module_new(data);
+    pd_wiremap request = {0};
+    pd_wiremap_insert_text(&request, "key", pd_str_c("token"));
+    pd_wiremap_insert_text(&request, "value", pd_str_c("v"));
+    call(storage, "set", &request, 211);
+    answer set = wait_answer(211, 5000);
+    CHECK(answer_is(set, PD_MODULE_SUCCESS, ""));
+    answer_free(&set);
+    storage->free(storage);
+    pd_wiremap_free(&request);
+    char *json = pd_path_join(data, "storage.json");
+    CHECK(mode_of(json) == 0600);
+    CHECK(mode_of(data) == 0700);
+    CHECK(mode_of(directory) == 0755);
+
+    char *files_root = pd_path_join(data, PD_SANDBOX_DIRECTORY);
+    CHECK(mkdir(files_root, 0755) == 0);
+    pd_http no_network = {0};
+    pd_host_module *files = pd_files_module_new(data, directory, no_network);
+    pd_wiremap write = {0};
+    pd_wiremap_insert_text(&write, "path", pd_str_c("notes/today.txt"));
+    pd_wiremap_insert_text(&write, "data", pd_str_c("aGk="));
+    call(files, "write", &write, 212);
+    answer wrote = wait_answer(212, 5000);
+    CHECK(answer_is(wrote, PD_MODULE_SUCCESS, ""));
+    answer_free(&wrote);
+    files->free(files);
+    pd_wiremap_free(&write);
+    char *notes = pd_path_join(files_root, "notes");
+    CHECK(mode_of(files_root) == 0700);
+    CHECK(mode_of(notes) == 0700);
+
+    remove_tree(directory);
+    free(notes);
+    free(files_root);
+    free(json);
+    free(data);
+    free(directory);
+    umask(previous);
+}
+
+/* The temporary of an atomic write is never followed: a link planted where
+ * it goes fails the write and leaves both the link's target and the file
+ * alone. A regular file left there by a crashed process is replaced. */
+static void atomic_writes_never_follow_a_link_at_the_temporary(void) {
+    char *directory = temporary_directory("pam-atomic-link");
+    remove_tree(directory);
+    CHECK(mkdir(directory, 0700) == 0);
+    char *path = pd_path_join(directory, "storage.json");
+    char *victim = pd_path_join(directory, "victim");
+    char leaf[64];
+    snprintf(leaf, sizeof leaf, "storage.tmp-%ld", (long)getpid());
+    char *temporary = pd_path_join(directory, leaf);
+    CHECK(pd_write_atomically(path, (const uint8_t *)"old", 3));
+    CHECK(pd_write_atomically(victim, (const uint8_t *)"victim", 6));
+    CHECK(symlink(victim, temporary) == 0);
+    CHECK(!pd_write_atomically(path, (const uint8_t *)"new", 3));
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    CHECK(pd_read_file(victim, &bytes, &len) && len == 6 && memcmp(bytes, "victim", 6) == 0);
+    free(bytes);
+    CHECK(pd_read_file(path, &bytes, &len) && len == 3 && memcmp(bytes, "old", 3) == 0);
+    free(bytes);
+    struct stat info;
+    CHECK(lstat(temporary, &info) == 0 && S_ISLNK(info.st_mode));
+    CHECK(unlink(temporary) == 0);
+    /* A stale temporary (same pid, an earlier process): replaced. */
+    CHECK(pd_write_atomically(victim, (const uint8_t *)"x", 1));
+    CHECK(rename(victim, temporary) == 0);
+    CHECK(pd_write_atomically(path, (const uint8_t *)"new", 3));
+    CHECK(pd_read_file(path, &bytes, &len) && len == 3 && memcmp(bytes, "new", 3) == 0);
+    free(bytes);
+    CHECK(lstat(temporary, &info) != 0 && errno == ENOENT);
+    remove_tree(directory);
+    free(temporary);
+    free(victim);
+    free(path);
+    free(directory);
+}
+#endif
+
 /* ---- system.rs ------------------------------------------------------------------- */
 
 static void only_safe_schemes_open(void) {
@@ -1108,6 +1208,10 @@ const pd_test pd_modules_tests[] = {
     {"events_answer_module_replies", events_answer_module_replies},
     {"keys_follow_the_sdk_format", keys_follow_the_sdk_format},
     {"atomic_writes_replace_the_file", atomic_writes_replace_the_file},
+#if !defined(_WIN32)
+    {"app_data_is_private_to_the_user", app_data_is_private_to_the_user},
+    {"atomic_writes_never_follow_a_link_at_the_temporary", atomic_writes_never_follow_a_link_at_the_temporary},
+#endif
     {"only_safe_schemes_open", only_safe_schemes_open},
     {"cache_usage_counts_and_clear_keeps_pinned_media", cache_usage_counts_and_clear_keeps_pinned_media},
     {"locale_is_a_bcp47_tag", locale_is_a_bcp47_tag},

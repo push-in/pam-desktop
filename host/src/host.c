@@ -205,7 +205,7 @@ char *pam_php_command(char ***arguments) {
 
 char **pam_opcache_file_cache(const char *directory) {
     if (!pam_utf8_valid((const uint8_t *)directory, strlen(directory)) || strpbrk(directory, "\"\n\r$") ||
-        pam_mkdir_all(directory, 0777) != 0)
+        pam_mkdir_all(directory, 0700) != 0)
         return NULL;
     char **settings = pam_xcalloc(4, sizeof *settings);
     settings[0] = pam_strdup("opcache.enable_cli=1");

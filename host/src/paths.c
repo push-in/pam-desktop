@@ -87,7 +87,7 @@ void pam_app_paths_with_overrides(pam_app_paths *paths) {
 int pam_app_paths_create(const pam_app_paths *paths) {
     const char *directories[] = {paths->data, paths->cache, paths->state};
     for (int index = 0; index < 3; index++) {
-        int code = pam_mkdir_all(directories[index], 0777);
+        int code = pam_mkdir_private(directories[index]);
         if (code) return code;
     }
     return 0;

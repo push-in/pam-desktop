@@ -261,7 +261,7 @@ static bool segments(pd_str path, pd_str **out, size_t *count, const char **erro
 }
 
 static char *canonical_root(const char *root, const char **error) {
-    char *canonical = pd_create_dir_all(root) ? pd_canonicalize(root) : NULL;
+    char *canonical = pd_create_private_dir(root) ? pd_canonicalize(root) : NULL;
     if (!canonical) {
         *error = "Private files directory is unavailable";
     }
