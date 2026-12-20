@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Linux bundles ship the libraries the PAM engine opens on first use.**
+  From PAM 2.2.29, the engine opens some libraries of the installation's
+  `lib/` only when a feature first needs them (`libavif.so.16` for
+  `imageavif()`, `libgssapi_krb5.so.2` and `libsasl2.so.2` for curl's
+  GSSAPI and SASL in 2.2.34). `ldd` does not list them, so `pam desktop
+  build` left them out: on a system without that `libavif` (Ubuntu 22.04,
+  Debian 12, minimal installs) the first AVIF call aborted the application
+  (SIGABRT, no PHP exception), and elsewhere it used the distribution's
+  library instead of the one PAM pins. The bundle now carries every shared
+  object of the PAM installation's `lib/` in `runtime/php/lib`, where the
+  engine looks first (`$ORIGIN/../lib`). With PAM 2.2.34 on x86_64 that adds
+  12.2 MB to the bundle directory, 4 MB to the portable archive and 3 MB to
+  the `.deb` (the skeleton app: 107 → 119 MB, 37 → 41 MB, 29 → 32 MB).
+  `scripts/e2e-pam-bundle.sh` writes an AVIF image with each artifact and
+  checks that the dynamic loader took `libavif` from the bundle.
+- **Bundles carry the PAM runtime's license and third-party notices.** A
+  bundle redistributes PHP, OpenSSL, PCRE2, ICU and the other libraries the
+  PAM runtime links, whose licenses ask for their text next to the binary,
+  but `pam desktop build` left out the `THIRD-PARTY-NOTICES` that PAM ships
+  from 2.2.34. They now go to `runtime/php/share/pam/THIRD-PARTY-NOTICES`
+  (where the bundled `pam --version --verbose` points), with PAM's `LICENSE`
+  in `runtime/php/share/pam/LICENSE`, on every system and in every format.
+  With a PAM before 2.2.34 the build prints a note instead.
+  `scripts/e2e-pam-bundle.sh` compares both files in the portable archive and
+  the `.deb` with the runtime's.
+
 ### Security
 
 - **Linux and macOS: the app's data is private to the user.** The data,
