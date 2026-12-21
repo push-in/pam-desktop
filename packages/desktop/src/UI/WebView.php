@@ -123,10 +123,18 @@ final class WebView extends Element
     }
 
     /**
-     * A message from the main frame. `$url` is the main frame's URL when the
-     * message arrived: check it before trusting the message.
+     * A message from the main frame, posted with
+     * `window.PamNative.postMessage(text)`. The second argument is the origin
+     * of the page that posted it: `https://example.com`, with the port when
+     * it is not the default one (`http://127.0.0.1:8000`), or `null` for
+     * inline HTML. Compare it with the origin you expect before acting on the
+     * message.
      *
-     * @param Closure(string, string): mixed $handler receives the message and the page URL
+     * With `allowedHosts()`, only pages of those hosts (and the inline HTML
+     * of the source) post. A message longer than 1,048,576 characters is
+     * dropped and reported to `onError()`.
+     *
+     * @param Closure(string, string): mixed $handler receives the message and the page origin
      */
     public function onMessage(Closure $handler): self
     {
@@ -135,6 +143,7 @@ final class WebView extends Element
             static function (string $payload) use ($handler): mixed {
                 $values = Wire::decodeMap($payload);
 
+                // The core sends the origin under the wire key `url`, as pam-native-webview does.
                 return $handler((string) ($values['message'] ?? ''), (string) ($values['url'] ?? ''));
             },
         );

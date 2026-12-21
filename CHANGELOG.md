@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Changed
+
+- **`WebView::onMessage` receives the page's origin, not its URL, and
+  `allowedHosts()` also limits who posts.** This matches
+  `pushinbr/pam-native-webview` 0.3.0 on Android and iOS, so one PHP
+  component behaves the same on every surface. The second argument is the
+  origin of the main frame that posted: `https://example.com`, with the port
+  when it is not the default one (`http://127.0.0.1:8000`), or `null` for
+  inline HTML. Paths and query strings no longer reach PHP. With
+  `allowedHosts()`, a page of another host does not post. Neither does a
+  `data:` or `about:` page that a listed site opened. A message longer than
+  1,048,576 characters is reported to `onError` instead of being dropped
+  without a word. **Migration:** compare the origin
+  (`$origin === 'https://example.com'`). A check on a URL prefix such as
+  `str_starts_with($url, 'https://example.com/')` no longer matches and
+  drops every message. The same rules apply on Linux, macOS and Windows: the
+  core applies them to what every backend reports from the main frame.
+
 ### Fixed
 
 - **Linux bundles ship the libraries the PAM engine opens on first use.**

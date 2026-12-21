@@ -36,6 +36,18 @@ bool pd_webview_navigation_allowed(const pd_str *allowed_hosts, size_t count, pd
 bool pd_webview_host_of(pd_str url, pd_string *out);
 /* `blocked_message(url)`, appended to `out`. */
 void pd_webview_blocked_message(pd_str url, pd_string *out);
+/* The serialized origin of a main-frame page, appended to `out`: http and
+ * https give `scheme://host` (lower case, IPv6 in brackets) plus `:port`
+ * when the port is not the scheme's default; every other page (inline HTML
+ * on `about:blank`, `data:`, `file:`) gives the opaque origin `null`. Same
+ * values as pam-native-webview 0.3.0 on Android and iOS. */
+void pd_webview_origin_of(pd_str url, pd_string *out);
+/* Whether a message the main frame posted from `url` reaches PHP. Without
+ * allowed hosts every page posts. With them, an http(s) page posts when its
+ * host is listed (any port, as for navigation), and a page with an opaque
+ * origin only when the view shows inline HTML (`inline_source`): a `data:`
+ * or `about:` page that a listed site opened is not the app's content. */
+bool pd_webview_message_allowed(const pd_str *allowed_hosts, size_t count, pd_str url, bool inline_source);
 
 /* ---- the `WebViews` controller (opaque, pd_controller.h) ------ */
 

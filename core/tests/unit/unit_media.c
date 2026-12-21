@@ -11,6 +11,7 @@
 #include "pd_images.h"
 #include "pd_media.h"
 #include "pd_webview.h"
+#include "harness.h"
 #include "test.h"
 
 /* ---- backdrop.rs ------------------------------------------------------------------------ */
@@ -249,6 +250,161 @@ static void test_the_allow_list_matches_hosts_exactly(void) {
     CHECK(strcmp(PAM_DESKTOP_WEBVIEW_BRIDGE_SCRIPT, PD_WEBVIEW_BRIDGE_SCRIPT) == 0);
 }
 
+static bool origin_is(const char *url, const char *expected) {
+    pd_string origin = {NULL, 0, 0};
+    pd_webview_origin_of(pd_str_c(url), &origin);
+    bool ok = pd_str_eq_c(pd_string_view(&origin), expected);
+    pd_string_free(&origin);
+    return ok;
+}
+
+static void test_a_page_origin_is_serialized_as_on_mobile(void) {
+    CHECK(origin_is("https://Example.com/path?q#f", "https://example.com"));
+    CHECK(origin_is("https://user:pa:ss@example.com:443/x", "https://example.com"));
+    CHECK(origin_is("http://example.com:80/", "http://example.com"));
+    CHECK(origin_is("http://10.0.2.2:8000/app", "http://10.0.2.2:8000"));
+    CHECK(origin_is("HTTPS://example.com:8443", "https://example.com:8443"));
+    CHECK(origin_is("http://[::1]:8080/", "http://[::1]:8080"));
+    CHECK(origin_is("https://[::1]/", "https://[::1]"));
+    CHECK(origin_is("about:blank", "null"));
+    CHECK(origin_is("data:text/html,<p>hi", "null"));
+    CHECK(origin_is("file:///home/a/index.html", "null"));
+    CHECK(origin_is("ftp://example.com/", "null"));
+    CHECK(origin_is("https:///nohost", "null"));
+    CHECK(origin_is("https://example.com:99999/", "null"));
+    CHECK(origin_is("https://example.com:8x/", "null"));
+    CHECK(origin_is("", "null"));
+}
+
+static void test_only_pages_of_allowed_hosts_post_messages(void) {
+    pd_str hosts[1] = {pd_str_c("example.com")};
+    CHECK(pd_webview_message_allowed(NULL, 0, pd_str_c("https://anything.test/"), false));
+    CHECK(pd_webview_message_allowed(NULL, 0, pd_str_c("data:text/html,x"), false));
+    CHECK(pd_webview_message_allowed(hosts, 1, pd_str_c("https://example.com:8443/a"), false));
+    CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("https://evil.test/?example.com"), false));
+    CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("https://sub.example.com/"), true));
+    /* An opaque origin is the app's own inline HTML, not a page a site opened. */
+    CHECK(pd_webview_message_allowed(hosts, 1, pd_str_c("about:blank"), true));
+    CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("about:blank"), false));
+    CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("data:text/html,x"), false));
+}
+
+/* The WebViews controller over one web view node: what PHP's onMessage and
+ * onError receive for a message the backend reports from the main frame. */
+typedef struct web_harness {
+    harness h;
+    pd_controller *views;
+} web_harness;
+
+static void web_harness_init(web_harness *w, const char *source, const char *hosts) {
+    tree_node nodes[2] = {
+        {1, 0, PD_KIND_COLUMN, {0}, {0, 0, 400, 300}},
+        {2, 1, PD_KIND_WEB_VIEW, {0}, {0, 0, 400, 300}},
+    };
+    pm_str(&nodes[1].props, PD_KEY_WEB_VIEW_SOURCE, source);
+    if (hosts) {
+        pm_str(&nodes[1].props, PD_KEY_WEB_VIEW_ALLOWED_HOSTS, hosts);
+    }
+    pm_bool(&nodes[1].props, PD_KEY_ON_WEB_VIEW_MESSAGE, true);
+    pm_bool(&nodes[1].props, PD_KEY_ON_WEB_VIEW_ERROR, true);
+    harness_init(&w->h, nodes, 2);
+    w->views = pd_web_views_new(NULL);
+    SETTLE(&w->h, pd_web_views_on_change, w->views);
+    pd_ctx ctx = harness_ctx(&w->h);
+    pd_web_views_after_commit(w->views, &ctx);
+    pd_out_events_clear(&w->h.events);
+}
+
+static void web_harness_free(web_harness *w) {
+    pd_web_views_free(w->views);
+    harness_free(&w->h);
+}
+
+static void web_post(web_harness *w, const char *message, size_t length, const char *url) {
+    pam_desktop_web_view_event event;
+    memset(&event, 0, sizeof event);
+    event.kind = PAM_DESKTOP_WEB_VIEW_MESSAGE;
+    event.message.ptr = message;
+    event.message.len = length;
+    event.url.ptr = url;
+    event.url.len = strlen(url);
+    pd_ctx ctx = harness_ctx(&w->h);
+    pd_web_views_on_event(w->views, &ctx, 2, &event);
+}
+
+/* The last event is `kind` with `key` = `expected`. */
+static bool web_emitted(const web_harness *w, uint16_t kind, const char *key, const char *expected) {
+    if (w->h.events.len == 0) {
+        return false;
+    }
+    const pd_out_event *last = &w->h.events.items[w->h.events.len - 1];
+    pd_wiremap map = {0};
+    if (last->kind != kind || pd_wiremap_decode(last->payload, last->payload_len, &map) != PD_WIREMAP_OK) {
+        return false;
+    }
+    pd_str text = {0};
+    bool ok = pd_wiremap_text(&map, key, &text) && pd_str_eq_c(text, expected);
+    pd_wiremap_free(&map);
+    return ok;
+}
+
+static void test_on_message_receives_the_origin_not_the_url(void) {
+    web_harness w;
+    web_harness_init(&w, "http://10.0.2.2:8000/app", NULL);
+    web_post(&w, "hello", 5, "http://10.0.2.2:8000/app/page?token=secret#x");
+    CHECK(w.h.events.len == 1);
+    CHECK(web_emitted(&w, PD_EVENT_WEBVIEW_MESSAGE, "message", "hello"));
+    CHECK(web_emitted(&w, PD_EVENT_WEBVIEW_MESSAGE, "url", "http://10.0.2.2:8000"));
+    web_post(&w, "x", 1, "https://example.com:443/");
+    CHECK(web_emitted(&w, PD_EVENT_WEBVIEW_MESSAGE, "url", "https://example.com"));
+    web_harness_free(&w);
+
+    web_harness_init(&w, "<p>inline</p>", NULL);
+    web_post(&w, "hi", 2, "about:blank");
+    CHECK(web_emitted(&w, PD_EVENT_WEBVIEW_MESSAGE, "url", "null"));
+    web_harness_free(&w);
+}
+
+static void test_with_allowed_hosts_only_their_pages_post(void) {
+    web_harness w;
+    web_harness_init(&w, "https://example.com/", "Example.com\nother.test");
+    web_post(&w, "ok", 2, "https://example.com/a");
+    CHECK(w.h.events.len == 1 && web_emitted(&w, PD_EVENT_WEBVIEW_MESSAGE, "url", "https://example.com"));
+    web_post(&w, "evil", 4, "https://evil.test/");
+    web_post(&w, "opened", 6, "data:text/html,<script>post()</script>");
+    web_post(&w, "blank", 5, "about:blank");
+    CHECK(w.h.events.len == 1);
+    web_harness_free(&w);
+
+    /* Inline HTML is the app's own page: it posts with the opaque origin. */
+    web_harness_init(&w, "<p>inline</p>", "example.com");
+    web_post(&w, "inline", 6, "about:blank");
+    CHECK(w.h.events.len == 1 && web_emitted(&w, PD_EVENT_WEBVIEW_MESSAGE, "url", "null"));
+    web_harness_free(&w);
+}
+
+static void test_a_message_over_the_limit_reaches_on_error(void) {
+    size_t length = PD_WEBVIEW_MAX_MESSAGE_CHARS + 1;
+    char *big = pd_xmalloc(length);
+    memset(big, 'a', length);
+    web_harness w;
+    web_harness_init(&w, "https://example.com/", NULL);
+    web_post(&w, big, length - 1, "https://example.com/");
+    CHECK(w.h.events.len == 1 && w.h.events.items[0].kind == PD_EVENT_WEBVIEW_MESSAGE);
+    web_post(&w, big, length, "https://example.com/");
+    CHECK(w.h.events.len == 2);
+    CHECK(web_emitted(&w, PD_EVENT_WEBVIEW_ERROR, "message",
+                      "WebView dropped a page message longer than 1048576 characters"));
+    web_harness_free(&w);
+
+    /* A page that may not post is not reported either. */
+    web_harness_init(&w, "https://example.com/", "example.com");
+    web_post(&w, big, length, "https://evil.test/");
+    CHECK(w.h.events.len == 0);
+    web_harness_free(&w);
+    free(big);
+}
+
 /* ---- images.rs ------------------------------------------------------------------------------- */
 
 static bool picks(const char *set, float scale, float width, const char *expected) {
@@ -454,6 +610,11 @@ const pd_test pd_media_tests[] = {
     {"drawing::the_content_rectangle_fits_the_image", test_the_content_rectangle_fits_the_image},
     {"webview::hosts_are_extracted_without_credentials_or_port", test_hosts_are_extracted_without_credentials_or_port},
     {"webview::the_allow_list_matches_hosts_exactly", test_the_allow_list_matches_hosts_exactly},
+    {"webview::a_page_origin_is_serialized_as_on_mobile", test_a_page_origin_is_serialized_as_on_mobile},
+    {"webview::only_pages_of_allowed_hosts_post_messages", test_only_pages_of_allowed_hosts_post_messages},
+    {"webview::on_message_receives_the_origin_not_the_url", test_on_message_receives_the_origin_not_the_url},
+    {"webview::with_allowed_hosts_only_their_pages_post", test_with_allowed_hosts_only_their_pages_post},
+    {"webview::a_message_over_the_limit_reaches_on_error", test_a_message_over_the_limit_reaches_on_error},
     {"images::source_sets_pick_the_closest_candidate", test_source_sets_pick_the_closest_candidate},
     {"images::data_uris_decode_base64_and_percent_forms", test_data_uris_decode_base64_and_percent_forms},
     {"images::asset_paths_stay_inside_the_bundle", test_asset_paths_stay_inside_the_bundle},
