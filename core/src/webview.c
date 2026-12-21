@@ -172,6 +172,26 @@ bool pd_webview_message_allowed(const pd_str *allowed_hosts, size_t count, pd_st
     return pd_webview_navigation_allowed(allowed_hosts, count, url);
 }
 
+uint8_t *pd_webview_message_payload(pd_str message, pd_str origin, size_t *length) {
+    *length = 0;
+    /* The message alone already over the bound: no copy of it into a map. */
+    if (message.len > PD_MAX_WIRE_MAP_BYTES) {
+        return NULL;
+    }
+    pd_wiremap map = {NULL, 0, 0};
+    pd_wiremap_insert_text(&map, "message", message);
+    pd_wiremap_insert_text(&map, "url", origin);
+    size_t len;
+    uint8_t *payload = pd_wiremap_encode(&map, &len);
+    pd_wiremap_free(&map);
+    if (len > PD_MAX_WIRE_MAP_BYTES) {
+        free(payload);
+        return NULL;
+    }
+    *length = len;
+    return payload;
+}
+
 /* ---- `WebViewState` -------------------------------------------------------------------- */
 
 typedef struct web_state {
@@ -559,21 +579,20 @@ void pd_web_views_on_event(pd_controller *self, pd_ctx *ctx, uint64_t id, const 
         if (!posts) {
             break;
         }
-        if (pd_utf8_char_count(event_str(event->message)) > PD_WEBVIEW_MAX_MESSAGE_CHARS) {
-            emit_error(ctx, id, pd_str_c("WebView dropped a page message longer than 1048576 characters"));
-            break;
-        }
         pd_string origin = {NULL, 0, 0};
         pd_webview_origin_of(event_str(event->url), &origin);
-        pd_wiremap map = {NULL, 0, 0};
-        pd_wiremap_insert_text(&map, "message", event_str(event->message));
-        pd_wiremap_insert_text(&map, "url", pd_string_view(&origin));
         size_t len;
-        uint8_t *payload = pd_wiremap_encode(&map, &len);
+        uint8_t *payload = pd_webview_message_payload(event_str(event->message), pd_string_view(&origin), &len);
+        pd_string_free(&origin);
+        if (!payload) {
+            fprintf(stderr, "[pam-desktop] web view %llu dropped a page message of %zu bytes: with its origin, "
+                    "it does not fit the %zu-byte event\n",
+                    (unsigned long long)id, event_str(event->message).len, PD_MAX_WIRE_MAP_BYTES);
+            emit_error(ctx, id, pd_str_c(PD_WEBVIEW_MESSAGE_TOO_LARGE));
+            break;
+        }
         pd_ctx_emit_if(ctx, id, PD_KEY_ON_WEB_VIEW_MESSAGE, PD_EVENT_WEBVIEW_MESSAGE, payload, len);
         free(payload);
-        pd_wiremap_free(&map);
-        pd_string_free(&origin);
         break;
     }
     }

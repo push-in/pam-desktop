@@ -19,9 +19,6 @@
 extern "C" {
 #endif
 
-/* `MAX_MESSAGE_CHARS`: longest message a page may post. */
-#define PD_WEBVIEW_MAX_MESSAGE_CHARS ((size_t)1048576)
-
 /* `BRIDGE_SCRIPT`, with `__PAM_POST__` where the platform's post function goes. */
 #define PD_WEBVIEW_BRIDGE_TEXT                                                                                  \
     "(function(){if(window.PamNative)return;var post=function(value){__PAM_POST__(String(value));};var "       \
@@ -48,6 +45,15 @@ void pd_webview_origin_of(pd_str url, pd_string *out);
  * origin only when the view shows inline HTML (`inline_source`): a `data:`
  * or `about:` page that a listed site opened is not the app's content. */
 bool pd_webview_message_allowed(const pd_str *allowed_hosts, size_t count, pd_str url, bool inline_source);
+/* The onMessage payload, a wire map of `message` and `url` (the origin), in
+ * a malloc block (free with free()). NULL when the encoded map is larger than
+ * PD_MAX_WIRE_MAP_BYTES, the bound of `Wire::decodeMap` in PHP: the limit is
+ * in UTF-8 bytes of the whole map (keys, origin and header), so a message
+ * PHP would refuse is dropped by the host and reported, never lost in the
+ * worker. */
+uint8_t *pd_webview_message_payload(pd_str message, pd_str origin, size_t *length);
+/* What onError receives for a message pd_webview_message_payload refuses. */
+#define PD_WEBVIEW_MESSAGE_TOO_LARGE "WebView dropped a page message larger than 1048576 bytes"
 
 /* ---- the `WebViews` controller (opaque, pd_controller.h) ------ */
 

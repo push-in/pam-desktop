@@ -2,6 +2,8 @@
     {"wait": "Message: page ready"},
     {"expect": "Message: page ready (null)"},
     {"expect": "Message: bridge secret hidden"},
+    {"wait": "Message: 1048546 bytes (null)"},
+    {"wait": "Error: WebView dropped a page message larger than 1048576 bytes"},
     {"expect": "Error: WebView blocked navigation to blocked.invalid"},
     {"wait": "Message: iframes tried:"},
     {"sleep": 500},

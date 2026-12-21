@@ -52,6 +52,13 @@ final class Web extends Component
           if (hex.test(String(PamNative.postMessage))) leaks.push('bridge source');
           PamNative.postMessage(leaks.length ? 'bridge secret visible: ' + leaks.join(', ') : 'bridge secret hidden');
 
+          // One event carries the message and its origin in at most 1 MiB of
+          // UTF-8: from inline HTML (origin "null") the room is 1048546
+          // bytes. The first fits; the second is 2 bytes over, in fewer
+          // characters, and reaches onError instead.
+          PamNative.postMessage('x'.repeat(1048546));
+          PamNative.postMessage('\u00e9'.repeat(524274));
+
           // Iframes of another origin try every way to post to PHP, then tell
           // this page (window.postMessage) what they tried.
           var probe = '<script>var tried = [];'
@@ -103,7 +110,8 @@ final class Web extends Component
                     $this->record('Error: '.$message);
                 })
                 ->onMessage(function (string $message, string $origin): void {
-                    $this->record("Message: {$message} ({$origin})");
+                    $text = strlen($message) > 200 ? strlen($message).' bytes' : $message;
+                    $this->record("Message: {$text} ({$origin})");
                 })
                 ->style(new Style(flexGrow: 1, borderRadius: 16, backgroundColor: 0xFF12161C)),
             Row::make(
@@ -122,7 +130,7 @@ final class Web extends Component
 
     private function record(string $event): void
     {
-        $this->events = array_slice([...$this->events, $event], -8);
+        $this->events = array_slice([...$this->events, $event], -10);
     }
 }
 
