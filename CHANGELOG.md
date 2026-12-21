@@ -12,9 +12,7 @@
   when it is not the default one (`http://127.0.0.1:8000`), or `null` for
   inline HTML. Paths and query strings no longer reach PHP. With
   `allowedHosts()`, a page of another host does not post. Neither does a
-  `data:` or `about:` page that a listed site opened. A message longer than
-  1,048,576 characters is reported to `onError` instead of being dropped
-  without a word. **Migration:** compare the origin
+  `data:` or `about:` page that a listed site opened. **Migration:** compare the origin
   (`$origin === 'https://example.com'`). A check on a URL prefix such as
   `str_starts_with($url, 'https://example.com/')` no longer matches and
   drops every message. The same rules apply on Linux, macOS and Windows: the
@@ -22,6 +20,18 @@
 
 ### Fixed
 
+- **A large `WebView` message reaches `onMessage` or `onError`, never
+  neither.** The host counted its 1,048,576 limit in characters,
+  while PHP accepts an event of at most 1,048,576 bytes for the message and
+  its origin together. A message inside the documented limit but over that
+  bound (1,048,576 ASCII characters, 600,000 accented ones, 300,000 emoji)
+  made `Wire::decodeMap` throw in the worker: the message was lost, nothing
+  reached `onError`, and each one went to the `App::onError` listeners. The
+  host now measures the encoded event in bytes, logs a message that does
+  not fit and reports `WebView dropped a page message larger than 1048576
+  bytes` to `onError`. The room for the message is 1,048,546 bytes from
+  inline HTML and less from a longer origin
+  ([docs/media-and-web.md](docs/media-and-web.md#bridge)).
 - **Linux bundles ship the libraries the PAM engine opens on first use.**
   From PAM 2.2.29, the engine opens some libraries of the installation's
   `lib/` only when a feature first needs them (`libavif.so.16` for

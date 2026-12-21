@@ -383,26 +383,88 @@ static void test_with_allowed_hosts_only_their_pages_post(void) {
     web_harness_free(&w);
 }
 
+/* A page message of `count` copies of `unit`, posted from `url`. */
+static void web_post_repeated(web_harness *w, const char *unit, size_t count, const char *url) {
+    size_t width = strlen(unit), length = width * count;
+    char *message = pd_xmalloc(length ? length : 1);
+    for (size_t i = 0; i < count; i++) {
+        memcpy(message + i * width, unit, width);
+    }
+    web_post(w, message, length, url);
+    free(message);
+}
+
+/* The bound is PHP's Wire::decodeMap one: 1 MiB of the encoded map, in
+ * bytes. The map is a u16 count, then per entry a u16 key length, the key,
+ * a tag byte and a u32 text length: 26 bytes plus the origin around the
+ * message. */
+static void test_the_message_payload_is_bounded_in_bytes_of_the_map(void) {
+    CHECK(PD_MAX_WIRE_MAP_BYTES == 1048576);
+    const char *origin = "https://example.com";
+    size_t fits = PD_MAX_WIRE_MAP_BYTES - 26 - strlen(origin);
+    char *big = pd_xmalloc(fits + 1);
+    memset(big, 'a', fits + 1);
+    size_t len = 0;
+    uint8_t *payload = pd_webview_message_payload((pd_str){big, fits}, pd_str_c(origin), &len);
+    CHECK(payload && len == PD_MAX_WIRE_MAP_BYTES);
+    pd_wiremap map = {0};
+    pd_str text = {0};
+    CHECK(payload && pd_wiremap_decode(payload, len, &map) == PD_WIREMAP_OK);
+    CHECK(pd_wiremap_text(&map, "message", &text) && text.len == fits);
+    CHECK(pd_wiremap_text(&map, "url", &text) && pd_str_eq_c(text, origin));
+    pd_wiremap_free(&map);
+    free(payload);
+
+    len = 7;
+    CHECK(pd_webview_message_payload((pd_str){big, fits + 1}, pd_str_c(origin), &len) == NULL && len == 0);
+    /* A longer origin leaves less room for the message. */
+    CHECK(pd_webview_message_payload((pd_str){big, fits}, pd_str_c("https://example.com:8443"), &len) == NULL);
+    free(big);
+}
+
+/* The QA's cases (push-in/pam-team#760): every message the host lets
+ * through decodes in PHP, and the rest reach onError instead of being lost
+ * in the worker. With the `https://example.com` origin, the room for the
+ * message is 1048576 - 45 = 1048531 bytes, whatever the characters. */
 static void test_a_message_over_the_limit_reaches_on_error(void) {
-    size_t length = PD_WEBVIEW_MAX_MESSAGE_CHARS + 1;
-    char *big = pd_xmalloc(length);
-    memset(big, 'a', length);
+    const char *url = "https://example.com/";
     web_harness w;
-    web_harness_init(&w, "https://example.com/", NULL);
-    web_post(&w, big, length - 1, "https://example.com/");
-    CHECK(w.h.events.len == 1 && w.h.events.items[0].kind == PD_EVENT_WEBVIEW_MESSAGE);
-    web_post(&w, big, length, "https://example.com/");
-    CHECK(w.h.events.len == 2);
-    CHECK(web_emitted(&w, PD_EVENT_WEBVIEW_ERROR, "message",
-                      "WebView dropped a page message longer than 1048576 characters"));
+    web_harness_init(&w, url, NULL);
+    struct {
+        const char *unit;
+        size_t count;
+        bool delivered;
+    } cases[] = {
+        {"a", 1048531, true},          /* ASCII, at the limit */
+        {"a", 1048532, false},         /* one byte over */
+        {"a", 1048576, false},         /* 1,048,576 characters: the old limit let it through */
+        {"\xc3\xa9", 524265, true},   /* é: 1048530 bytes */
+        {"\xc3\xa9", 600000, false},  /* é: 600,000 characters, 1.2 MB */
+        {"\xf0\x9f\x98\x80", 262132, true},  /* emoji: 1048528 bytes */
+        {"\xf0\x9f\x98\x80", 262133, false}, /* emoji: 1048532 bytes */
+        {"\xf0\x9f\x98\x80", 300000, false}, /* emoji: 300,000 characters */
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        size_t before = w.h.events.len;
+        web_post_repeated(&w, cases[i].unit, cases[i].count, url);
+        CHECK(w.h.events.len == before + 1);
+        if (cases[i].delivered) {
+            const pd_out_event *last = &w.h.events.items[w.h.events.len - 1];
+            CHECK(last->kind == PD_EVENT_WEBVIEW_MESSAGE && last->payload_len <= PD_MAX_WIRE_MAP_BYTES);
+            CHECK(web_emitted(&w, PD_EVENT_WEBVIEW_MESSAGE, "url", "https://example.com"));
+        } else {
+            CHECK(web_emitted(&w, PD_EVENT_WEBVIEW_ERROR, "message", PD_WEBVIEW_MESSAGE_TOO_LARGE));
+        }
+    }
+    CHECK(pd_str_eq_c(pd_str_c(PD_WEBVIEW_MESSAGE_TOO_LARGE),
+                      "WebView dropped a page message larger than 1048576 bytes"));
     web_harness_free(&w);
 
     /* A page that may not post is not reported either. */
-    web_harness_init(&w, "https://example.com/", "example.com");
-    web_post(&w, big, length, "https://evil.test/");
+    web_harness_init(&w, url, "example.com");
+    web_post_repeated(&w, "a", 1048576, "https://evil.test/");
     CHECK(w.h.events.len == 0);
     web_harness_free(&w);
-    free(big);
 }
 
 /* ---- images.rs ------------------------------------------------------------------------------- */
@@ -614,6 +676,7 @@ const pd_test pd_media_tests[] = {
     {"webview::only_pages_of_allowed_hosts_post_messages", test_only_pages_of_allowed_hosts_post_messages},
     {"webview::on_message_receives_the_origin_not_the_url", test_on_message_receives_the_origin_not_the_url},
     {"webview::with_allowed_hosts_only_their_pages_post", test_with_allowed_hosts_only_their_pages_post},
+    {"webview::the_message_payload_is_bounded_in_bytes_of_the_map", test_the_message_payload_is_bounded_in_bytes_of_the_map},
     {"webview::a_message_over_the_limit_reaches_on_error", test_a_message_over_the_limit_reaches_on_error},
     {"images::source_sets_pick_the_closest_candidate", test_source_sets_pick_the_closest_candidate},
     {"images::data_uris_decode_base64_and_percent_forms", test_data_uris_decode_base64_and_percent_forms},

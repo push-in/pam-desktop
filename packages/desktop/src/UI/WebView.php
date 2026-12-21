@@ -131,8 +131,9 @@ final class WebView extends Element
      * message.
      *
      * With `allowedHosts()`, only pages of those hosts (and the inline HTML
-     * of the source) post. A message longer than 1,048,576 characters is
-     * dropped and reported to `onError()`.
+     * of the source) post. A message travels with its origin in one event of
+     * at most 1,048,576 bytes of UTF-8; a larger one is dropped by the host
+     * and reported to `onError()`.
      *
      * @param Closure(string, string): mixed $handler receives the message and the page origin
      */
