@@ -1,6 +1,7 @@
 /* webview.rs: the navigation policy and the web view controller. */
 #include "pd_webview.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -84,6 +85,91 @@ void pd_webview_blocked_message(pd_str url, pd_string *out) {
     if (!pd_webview_host_of(url, out)) {
         pd_string_push(out, "unknown host", 12);
     }
+}
+
+void pd_webview_origin_of(pd_str url, pd_string *out) {
+    pd_str view = pd_mu_trim(url);
+    const char *sep = pd_mu_find(view, "://", 3);
+    size_t scheme_len = sep ? (size_t)(sep - view.ptr) : 0;
+    bool https = scheme_len == 5 && pd_mu_ascii_lower(view.ptr[4]) == 's';
+    bool web = (scheme_len == 4 || https) && pd_mu_ascii_lower(view.ptr[0]) == 'h' &&
+               pd_mu_ascii_lower(view.ptr[1]) == 't' && pd_mu_ascii_lower(view.ptr[2]) == 't' &&
+               pd_mu_ascii_lower(view.ptr[3]) == 'p';
+    pd_string host = {NULL, 0, 0};
+    if (!web || !pd_webview_host_of(view, &host)) {
+        pd_string_free(&host);
+        pd_string_push(out, "null", 4);
+        return;
+    }
+    /* The port follows the host: the authority ends at '/', '?' or '#', and
+     * credentials end at its last '@'. */
+    const char *authority = sep + 3;
+    const char *end = view.ptr + view.len;
+    const char *stop = authority;
+    while (stop < end && *stop != '/' && *stop != '?' && *stop != '#') {
+        stop++;
+    }
+    for (const char *c = stop; c > authority; c--) {
+        if (c[-1] == '@') {
+            authority = c;
+            break;
+        }
+    }
+    const char *port = NULL;
+    if (authority < stop && *authority == '[') {
+        const char *close = memchr(authority, ']', (size_t)(stop - authority));
+        port = close && close + 1 < stop && close[1] == ':' ? close + 2 : NULL;
+    } else {
+        const char *colon = memchr(authority, ':', (size_t)(stop - authority));
+        port = colon ? colon + 1 : NULL;
+    }
+    unsigned long number = 0;
+    bool has_port = false;
+    if (port) {
+        for (const char *c = port; c < stop; c++) {
+            if (*c < '0' || *c > '9' || number > 65535) {
+                pd_string_free(&host);
+                pd_string_push(out, "null", 4);
+                return;
+            }
+            number = number * 10 + (unsigned long)(*c - '0');
+            has_port = true;
+        }
+        if (number > 65535) {
+            pd_string_free(&host);
+            pd_string_push(out, "null", 4);
+            return;
+        }
+    }
+    pd_string_push(out, https ? "https://" : "http://", https ? 8 : 7);
+    bool ipv6 = memchr(host.ptr, ':', host.len) != NULL;
+    if (ipv6) {
+        pd_string_push(out, "[", 1);
+    }
+    pd_string_push_str(out, pd_string_view(&host));
+    if (ipv6) {
+        pd_string_push(out, "]", 1);
+    }
+    if (has_port && number != (https ? 443ul : 80ul)) {
+        char digits[8];
+        int n = snprintf(digits, sizeof digits, ":%lu", number);
+        pd_string_push(out, digits, (size_t)n);
+    }
+    pd_string_free(&host);
+}
+
+bool pd_webview_message_allowed(const pd_str *allowed_hosts, size_t count, pd_str url, bool inline_source) {
+    if (count == 0) {
+        return true;
+    }
+    pd_string origin = {NULL, 0, 0};
+    pd_webview_origin_of(url, &origin);
+    bool opaque = pd_str_eq_c(pd_string_view(&origin), "null");
+    pd_string_free(&origin);
+    if (opaque) {
+        return inline_source;
+    }
+    return pd_webview_navigation_allowed(allowed_hosts, count, url);
 }
 
 /* ---- `WebViewState` -------------------------------------------------------------------- */
@@ -462,17 +548,33 @@ void pd_web_views_on_event(pd_controller *self, pd_ctx *ctx, uint64_t id, const 
         pd_string_free(&message);
         break;
     }
-    case PAM_DESKTOP_WEB_VIEW_MESSAGE:
-        if (pd_utf8_char_count(event_str(event->message)) <= PD_WEBVIEW_MAX_MESSAGE_CHARS) {
-            pd_wiremap map = {NULL, 0, 0};
-            pd_wiremap_insert_text(&map, "message", event_str(event->message));
-            pd_wiremap_insert_text(&map, "url", event_str(event->url));
-            size_t len;
-            uint8_t *payload = pd_wiremap_encode(&map, &len);
-            pd_ctx_emit_if(ctx, id, PD_KEY_ON_WEB_VIEW_MESSAGE, PD_EVENT_WEBVIEW_MESSAGE, payload, len);
-            free(payload);
-            pd_wiremap_free(&map);
+    case PAM_DESKTOP_WEB_VIEW_MESSAGE: {
+        /* Backends report only the main frame's messages, with the URL it
+         * shows; PHP gets that page's origin, never the URL. */
+        bool inline_source = p->has_pushed && p->pushed.source_kind == PAM_DESKTOP_WEB_SOURCE_HTML;
+        pd_str *hosts = p->has_pushed ? host_views(&p->pushed) : NULL;
+        bool posts = pd_webview_message_allowed(hosts, p->has_pushed ? p->pushed.host_count : 0,
+                                                event_str(event->url), inline_source);
+        free(hosts);
+        if (!posts) {
+            break;
         }
+        if (pd_utf8_char_count(event_str(event->message)) > PD_WEBVIEW_MAX_MESSAGE_CHARS) {
+            emit_error(ctx, id, pd_str_c("WebView dropped a page message longer than 1048576 characters"));
+            break;
+        }
+        pd_string origin = {NULL, 0, 0};
+        pd_webview_origin_of(event_str(event->url), &origin);
+        pd_wiremap map = {NULL, 0, 0};
+        pd_wiremap_insert_text(&map, "message", event_str(event->message));
+        pd_wiremap_insert_text(&map, "url", pd_string_view(&origin));
+        size_t len;
+        uint8_t *payload = pd_wiremap_encode(&map, &len);
+        pd_ctx_emit_if(ctx, id, PD_KEY_ON_WEB_VIEW_MESSAGE, PD_EVENT_WEBVIEW_MESSAGE, payload, len);
+        free(payload);
+        pd_wiremap_free(&map);
+        pd_string_free(&origin);
         break;
+    }
     }
 }

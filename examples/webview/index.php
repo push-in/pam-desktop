@@ -102,8 +102,8 @@ final class Web extends Component
                 ->onError(function (string $message): void {
                     $this->record('Error: '.$message);
                 })
-                ->onMessage(function (string $message, string $url): void {
-                    $this->record("Message: {$message}");
+                ->onMessage(function (string $message, string $origin): void {
+                    $this->record("Message: {$message} ({$origin})");
                 })
                 ->style(new Style(flexGrow: 1, borderRadius: 16, backgroundColor: 0xFF12161C)),
             Row::make(
