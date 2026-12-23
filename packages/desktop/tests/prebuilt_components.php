@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Pam\Desktop\Internal\PamPhpCompiler;
+use Pam\Desktop\Internal\PamPhpComponent;
 use Pam\Desktop\Internal\TemplateRenderer;
 
 // Components precompiled into the bundle (build time) are relocatable and
@@ -47,6 +48,9 @@ final class Badge extends Component
     .badge { padding: 4px; }
     .badge-active { background-color: #1B7A4E; }
     .badge-label { color: #FFFFFF; }
+    @media (prefers-color-scheme: dark) {
+        .badge-label { color: #EEEEEE; }
+    }
 </style>
 PAM;
 file_put_contents($prebuiltRoot.'/src/Components/Badge.pam.php', $prebuiltSource);
@@ -60,6 +64,39 @@ $assert(
         && !str_contains($prebuiltText, $prebuiltRoot),
     'Prebuilt components must be written as one pack file with project-relative identities.',
 );
+// The same project in another directory (the CLI builds in a fresh
+// workspace each time) compiles to the same scope id in a dev run and packs
+// to the same bytes (push-in/pam-team#267).
+// The scope ids of the component's sheet and of its nested `@media` sheet.
+$scopeIdOf = static function (PamPhpComponent $component): string {
+    $styles = json_decode((string) ($component->template->attributes['__pamStyles'] ?? ''), true);
+
+    return is_array($styles) && is_string($styles['scopeId'] ?? null)
+        ? $styles['scopeId'].' '.(string) ($styles['queries'][0]['styles']['scopeId'] ?? '')
+        : '';
+};
+$badgeScopeIds = substr(hash('sha256', 'src/Components/Badge.pam.php'), 0, 16).' '
+    .substr(hash('sha256', 'src/Components/Badge.pam.php @media (prefers-color-scheme: dark)'), 0, 16);
+$elsewhereBase = sys_get_temp_dir().'/pam-desktop-prebuilt-elsewhere-'.getmypid();
+$elsewhere = $elsewhereBase.'/workspace/app';
+exec('rm -rf '.escapeshellarg($elsewhereBase));
+mkdir($elsewhere.'/src/Components', 0o755, true);
+foreach (['composer.json', 'src/app.css', 'src/Components/Badge.pam.php'] as $projectFile) {
+    copy($prebuiltRoot.'/'.$projectFile, $elsewhere.'/'.$projectFile);
+}
+try {
+    $devComponent = PamPhpCompiler::compileDirectory($elsewhere.'/src', $elsewhereBase.'/.cache')[0] ?? null;
+    PamPhpCompiler::prebuild($elsewhere, $elsewhere.'/src');
+    $packPath = '/'.PamPhpCompiler::PREBUILT_DIRECTORY.'/'.PamPhpCompiler::PREBUILT_PACK;
+    $assert(
+        $devComponent !== null
+            && $scopeIdOf($devComponent) === $badgeScopeIds
+            && hash_file('sha256', $elsewhere.$packPath) === hash_file('sha256', $prebuiltRoot.$packPath),
+        'A component must get the same scope id and prebuilt pack bytes from any project directory.',
+    );
+} finally {
+    exec('rm -rf '.escapeshellarg($elsewhereBase));
+}
 exec('cp -R '.escapeshellarg($prebuiltRoot).' '.escapeshellarg($prebuiltCopy));
 $installedCache = $prebuiltCopy.'/.cache';
 $installedComponents = PamPhpCompiler::compileDirectory($prebuiltCopy.'/src', $installedCache);
@@ -74,6 +111,11 @@ $assert(
         && (glob($installedCache.'/*') ?: []) === []
         && $slashes($installedComponent->template->children[0]->source) === $prebuiltCopy.'/src/Components/Badge.pam.php',
     'A relocated bundle must boot from its prebuilt components without compiling them.',
+);
+$assert(
+    $installedComponent !== null
+        && $scopeIdOf($installedComponent) === $badgeScopeIds,
+    'An installed bundle must keep the scope id of a dev run.',
 );
 $installedElement = TemplateRenderer::render($installedComponent->template, null, ['active' => true, 'label' => 'Ok']);
 PamPhpCompiler::materializePrebuilt($installedComponent->classFile);

@@ -105,6 +105,11 @@ final class Packager
         TARGET="$DATA_HOME/pam-desktop/apps/@APP_ID@"
         TEMPORARY="${TARGET}.install-$$"
         BACKUP="${TARGET}.previous-$$"
+        NEWLINE=$(printf '\nx')
+        case "$TARGET" in *"${NEWLINE%x}"*)
+            echo "install.sh: $DATA_HOME has a line break, which a desktop entry cannot hold" >&2
+            exit 1 ;;
+        esac
         mkdir -p "$(dirname -- "$TARGET")" "$BIN_HOME" "$DATA_HOME/applications" "$DATA_HOME/icons/hicolor/@ICON_THEME@/apps"
         rm -rf "$TEMPORARY" "$BACKUP"
         cp -a "$BUNDLE" "$TEMPORARY"
@@ -115,9 +120,18 @@ final class Packager
         fi
         rm -rf "$BACKUP"
         ln -sfn "$TARGET/bin/@EXECUTABLE@" "$BIN_HOME/@EXECUTABLE@"
+        # Exec= quotes the path as the Desktop Entry Specification asks: `"`,
+        # `` ` ``, `$` and `\` escaped inside the quotes, then every `\`
+        # doubled by the string escape, and `%` written `%%`. GLib (2.88) looks
+        # the program up before it expands `%%`, so GNOME cannot start one whose
+        # path has a `%`: the link in BIN_HOME still does.
+        case "$TARGET" in *%*)
+            echo "install.sh: warning: GLib-based launchers do not start a program whose path has a %; run $BIN_HOME/@EXECUTABLE@" >&2 ;;
+        esac
+        EXEC=$(printf '%s\n' "$TARGET/bin/@EXECUTABLE@" | sed -e 's/\\/\\\\\\\\/g' -e 's/["`$]/\\\\&/g' -e 's/%/%%/g')
         while IFS= read -r line; do
             if [ "$line" = "Exec=@PAM_EXEC@ %u" ]; then
-                printf 'Exec=%s %%u\n' "$TARGET/bin/@EXECUTABLE@"
+                printf 'Exec="%s" %%u\n' "$EXEC"
             else
                 printf '%s\n' "$line"
             fi

@@ -156,10 +156,10 @@ final class Manifest
         }
         self::validateText($name, 'name', 80, false);
 
-        $version = $this->numberOrString('version', 'version must be a string or a number') ?? self::DEFAULT_VERSION;
+        $version = $this->numberOrString('version') ?? self::DEFAULT_VERSION;
         self::validateVersion($version);
 
-        $build = $this->numberOrString('build', 'build must be a string or a number') ?? '';
+        $build = $this->numberOrString('build') ?? '';
         self::validateText($build, 'build', 64, true);
 
         $entry = $this->string('entry') ?? self::DEFAULT_ENTRY;
@@ -327,16 +327,26 @@ final class Manifest
     }
 
     /** @throws ToolingError */
-    private function numberOrString(string $key, string $error): ?string
+    /**
+     * A string, or a whole number as its digits. A decimal number is refused:
+     * JSON drops its trailing zeros, so `1.10` would ship as version 1.1, older
+     * than 1.9 to the update feed (push-in/pam-team#267).
+     *
+     * @throws ToolingError
+     */
+    private function numberOrString(string $key): ?string
     {
         $value = $this->document->get($key);
         if ($value === null || is_string($value)) {
             return $value;
         }
-        if (is_int($value) || is_float($value) || $value instanceof JsonBigInt) {
+        if (is_int($value) || $value instanceof JsonBigInt) {
             return Json::numberText($value);
         }
-        throw new ToolingError($error);
+        if (is_float($value)) {
+            throw new ToolingError("{$key} must be a string, not the number ".Json::numberText($value).': quote it ("1.10" stays 1.10, the number 1.10 reads as 1.1)');
+        }
+        throw new ToolingError("{$key} must be a string or a whole number");
     }
 
     /**
