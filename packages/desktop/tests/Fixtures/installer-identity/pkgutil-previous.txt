@@ -1,0 +1,22 @@
+Package "Example.pkg":
+   Status: signed by a developer certificate issued by Apple for distribution
+   Signed with a trusted timestamp on: 2026-12-18 11:40:12 +0000
+   Certificate Chain:
+    1. Developer ID Installer: Example Corp (ABCDE12345)
+       Expires: 2027-12-18 11:31:06 +0000
+       SHA256 Fingerprint:
+           3F 0B D6 8B B2 1E 00 9D EE 19 26 19 44 41 CF 72 39 75 1A D4 B1 4A
+           72 DA E4 5A EE F4 05 52 B6 BB
+       ------------------------------------------------------------------------
+    2. Developer ID Certification Authority
+       Expires: 2027-02-01 22:12:15 +0000
+       SHA256 Fingerprint:
+           7A FC 9D 01 A6 2F 03 A2 DE 96 37 93 6D 4A FE 68 09 0D 2D E1 8D 03
+           F2 9C 88 CF B0 B1 BA 63 58 7F
+       ------------------------------------------------------------------------
+    3. Apple Root CA
+       Expires: 2035-02-09 21:40:36 +0000
+       SHA256 Fingerprint:
+           B0 B1 73 0E CB C7 FF 45 05 14 2C 49 F1 29 5E 6E DA 6B CA ED 7E 2C
+           68 C5 BE 91 B5 A1 10 01 F0 24
+

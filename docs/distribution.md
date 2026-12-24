@@ -328,7 +328,7 @@ environment, outside the project.
 | Variable | Use |
 | --- | --- |
 | `PAM_MACOS_SIGNING_IDENTITY` | Developer ID identity for `codesign` (hardened runtime, timestamp) of the bundled binaries, the `.app` and the DMG |
-| `PAM_MACOS_INSTALLER_IDENTITY` | installer identity for `pkgbuild --sign` |
+| `PAM_MACOS_INSTALLER_IDENTITY` | Developer ID Installer identity for `pkgbuild --sign` (timestamp), by name or SHA-1 hash; see [Installer certificate](#installer-certificate) |
 | `PAM_MACOS_NOTARY_PROFILE` | optional `notarytool` keychain profile: the DMG and the PKG are notarized and stapled |
 | `PAM_WINDOWS_CERTIFICATE_SHA1` | thumbprint of the Authenticode certificate for `signtool` (SHA-256, RFC 3161 timestamp) of every `.exe` and `.dll`, the MSIX and the MSI |
 | `PAM_WINDOWS_TIMESTAMP_URL` | timestamp server, DigiCert by default |
@@ -337,6 +337,44 @@ environment, outside the project.
 Missing credentials stop the build before it starts. Linux artifacts are not
 signed by the build: their integrity is the per-file manifest and the
 separately signed update feed described in [Signed updates](updates.md).
+
+### Installer certificate
+
+From February 1, 2027, macOS no longer installs a `.pkg` signed with a
+Developer ID Installer certificate of the previous "Developer ID Certification
+Authority" (whose own certificate expires that day); only certificates of the
+G2 authority keep installing ([Apple's notice](https://developer.apple.com/news/?id=w4atic4c)).
+Both authorities have the same name, and a team can hold an old and a new
+certificate with the same name, so a signed PKG build checks the certificate
+itself:
+
+- before `pkgbuild`, it reads the certificates of the keychain search list
+  (`security find-certificate -a -p`) that carry the name, or the SHA-1 hash,
+  in `PAM_MACOS_INSTALLER_IDENTITY`. Only one issued by the G2 authority
+  (issuer `Developer ID Certification Authority`, unit `G2`) is used; when
+  several carry the name, the G2 one valid the longest is passed to `pkgbuild`
+  by its SHA-1 hash, and the build says which. A certificate of the previous
+  authority, or of any other issuer, stops the build;
+- G2 certificates are valid for one year: the build warns, with the date, when
+  the certificate expires within 30 days, and stops when it has expired;
+- after `pkgbuild`, `pkgutil --check-signature` must show the G2 authority in
+  the package's chain (by its SHA-256 fingerprint), and a trusted timestamp.
+
+To check a certificate yourself:
+
+```sh
+security find-certificate -c "Developer ID Installer: Example Corp (ABCDE12345)" -p \
+  | openssl x509 -noout -issuer -enddate
+pkgutil --check-signature Example.pkg
+```
+
+The issuer must end in `OU=G2`. If it does not, create a new Developer ID
+Installer certificate in your Apple Developer account (it comes from the G2
+authority) and re-sign every package you distribute. Reading the certificate
+needs PHP's `openssl` extension, which PAM's runtime has.
+`PAM_MACOS_INSTALLER_ALLOW_PREVIOUS_CA=1` lets a build go on with another
+certificate, with a warning, for packages that are not distributed (a test
+certificate, for example).
 
 ## Integrity and reproducibility
 
