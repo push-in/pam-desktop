@@ -373,11 +373,11 @@ $this->socket->close();
 
 ## SSH
 
-The `ssh` module keeps SSH sessions in the host: remote commands, SFTP with uploads and downloads, local port forwarding and interactive shells whose output can go straight to a native terminal without PHP. The PHP API is the package `pushinbr/pam-desktop-ssh`; see its [README](../packages/ssh/README.md). The methods, events, limits and the terminal hub are described in [SSH](ssh.md). It is always built into the host (`host/modules/ssh`).
+The `ssh` module keeps SSH sessions in the host: remote commands, SFTP with uploads and downloads, local port forwarding and interactive shells whose output can go straight to a native terminal without PHP. The PHP API, namespace `Pam\DesktopSsh`, ships inside `pushinbr/pam-desktop`: nothing else to require; see its [README](../packages/ssh/README.md). The methods, events, limits and the terminal hub are described in [SSH](ssh.md). It is always built into the host (`host/modules/ssh`).
 
 ## Printing
 
-The `printing` module prints text documents through the print dialog of the system (GTK with Cairo and Pango, `NSPrintOperation` on macOS, the Windows print dialog with GDI spooling on a worker thread). The PHP API is the package `pushinbr/pam-desktop-printing`; see its [README](../packages/desktop-printing/README.md). Verified on Linux with Print to File; not run on macOS or Windows, and not tested on a physical printer.
+The `printing` module prints text documents through the print dialog of the system (GTK with Cairo and Pango, `NSPrintOperation` on macOS, the Windows print dialog with GDI spooling on a worker thread). The PHP API, namespace `Pam\DesktopPrinting`, ships inside `pushinbr/pam-desktop`: nothing else to require; see its [README](../packages/desktop-printing/README.md). Verified on Linux with Print to File; not run on macOS or Windows, and not tested on a physical printer.
 
 ## Timers
 
@@ -627,8 +627,11 @@ PAM Desktop shares its component syntax with PAM Native, the mobile sibling. Cap
 Their class names are still known, so that shared code fails with a clear message. Using one, for example `Pam\Desktop\System\Location`, throws a `Pam\Desktop\Plugin\PluginException`:
 
 ```text
-Pam\Desktop\System\Location is not part of PAM Desktop: it belongs to the optional package
-pushinbr/pam-desktop-location (Pam\Desktop\Location\Location), which is not installed.
+Pam\Desktop\System\Location is not part of PAM Desktop: it is a mobile capability that PAM Desktop
+does not provide, and nothing defines Pam\Desktop\Location\Location.
 ```
+
+No package adds these capabilities to PAM Desktop. If your application defines the class the
+message names (here `Pam\Desktop\Location\Location`), the old name becomes an alias of it.
 
 A few calls of the shared API exist but have nothing to do on a desktop and answer with a fixed value: permission checks report "granted", and haptics and vibration succeed without effect.

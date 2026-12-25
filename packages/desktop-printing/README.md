@@ -2,6 +2,8 @@
 
 Native text documents and receipts. GTK uses its print dialog and Cairo/Pango, macOS uses AppKit's print panel and native text layout, and Windows uses the system print dialog and GDI. No browser or HTML renderer is involved.
 
+It ships inside `pushinbr/pam-desktop` (namespace `Pam\DesktopPrinting`): nothing else to require.
+
 ```php
 use Pam\DesktopPrinting\Printing;
 use Pam\DesktopPrinting\PrintResult;

@@ -1037,7 +1037,7 @@ void pd_runtime_call_typed(pd_runtime *runtime, uint64_t request, uint16_t opera
         break;
     }
     case 19:
-        pd_reply_failure(reply, "Sensors moved to the pushinbr/pam-desktop-sensors plugin");
+        pd_reply_failure(reply, "Sensors are a mobile capability that PAM Desktop does not provide");
         break;
     default:
         pd_reply_failuref(reply, "Unknown native operation %u", (unsigned)operation);

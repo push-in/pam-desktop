@@ -6,4 +6,4 @@ namespace Pam\Desktop\Navigation;
 
 use Pam\Desktop\Plugin\MovedToPlugin;
 
-MovedToPlugin::alias(DrawerStatusBarAnimation::class, \Pam\Desktop\Drawer\DrawerStatusBarAnimation::class, 'pushinbr/pam-desktop-drawer');
+MovedToPlugin::alias(DrawerStatusBarAnimation::class, \Pam\Desktop\Drawer\DrawerStatusBarAnimation::class);

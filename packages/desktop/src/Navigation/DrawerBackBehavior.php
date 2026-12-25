@@ -6,4 +6,4 @@ namespace Pam\Desktop\Navigation;
 
 use Pam\Desktop\Plugin\MovedToPlugin;
 
-MovedToPlugin::alias(DrawerBackBehavior::class, \Pam\Desktop\Drawer\DrawerBackBehavior::class, 'pushinbr/pam-desktop-drawer');
+MovedToPlugin::alias(DrawerBackBehavior::class, \Pam\Desktop\Drawer\DrawerBackBehavior::class);
