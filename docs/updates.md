@@ -195,6 +195,19 @@ The native module behind this API is `updates`, with the methods `state`,
 `check`, `download`, `install` and the long poll `next`. Operations run one at
 a time on a worker thread of the host, never on the interface thread.
 
+### `Pam\Desktop\Update\` is not an application API
+
+The classes in the `Pam\Desktop\Update\` namespace (`UpdateVerifier`,
+`SignedUpdateManifest`, `UpdateSlotManager` and their enums) are a PHP
+prototype of bundle updates that PAM Desktop never calls. They are marked
+`@internal` and `@deprecated` and stay only for compatibility within 2.x. Do not
+build an update mechanism on them: `UpdateVerifier::evaluate()` approves any
+signed manifest whose build differs from the current one, so an older signed
+release can be replayed, and it has no way to check the channel. Updating an
+application is the host's job, through `Updates` above: the host checks the
+feed signature, the channel and the application id, accepts newer versions
+only, and refuses expired or replayed feeds.
+
 ## Installation
 
 Downloads are staged beside the installed bundle, so the swap is a rename on

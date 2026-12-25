@@ -9,6 +9,20 @@ use RuntimeException;
 use function is_int;
 use function is_string;
 
+/**
+ * Bundle slots of the unused PHP bundle-update prototype.
+ *
+ * Nothing in PAM Desktop calls it: application updates are done by the host's
+ * native updater (signed feed bound to the channel and the application id,
+ * newer versions only, feed expiry and replay watermark), driven from PHP by
+ * {@see \Pam\Desktop\Updates}. Do not build an update mechanism on this
+ * class: it accepts any signed manifest whose build differs from the current
+ * one (no rollback protection) and does not check the channel.
+ *
+ * @internal
+ *
+ * @deprecated since 2.4.8, use {@see \Pam\Desktop\Updates} (see docs/updates.md).
+ */
 final class UpdateSlotManager
 {
     private const int MAX_BUNDLE_BYTES = 268_435_456;
