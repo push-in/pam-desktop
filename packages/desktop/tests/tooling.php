@@ -99,6 +99,16 @@ $write = static function (string $directory, array $document) use ($toolingDirec
 $application = Manifest::read($write('manifest-ok', ['applicationId' => 'com.example.app', 'name' => 'App', 'version' => 2, 'urlSchemes' => ['app-link']]))->application();
 $assert($application->version === '2' && $application->publisher === 'App' && $application->category === 'utility' && $application->executable() === 'app', 'shipping fills defaults');
 $assert($application->urlSchemes === ['app-link'], 'url schemes are kept');
+// A decimal version or build loses its trailing zeros in JSON (1.10 is 1.1):
+// refused, while a whole number keeps its digits (push-in/pam-team#267).
+foreach (['version' => ['1.10', '1.1'], 'build' => ['2.0', '2.0']] as $numberKey => [$numberText, $numberShown]) {
+    $numberProject = "{$toolingDirectory}/manifest-decimal-{$numberKey}";
+    @mkdir($numberProject, 0o700, true);
+    file_put_contents("{$numberProject}/pam-desktop.json", "{\"applicationId\": \"com.example.app\", \"name\": \"App\", \"{$numberKey}\": {$numberText}}\n");
+    $throws(static fn () => Manifest::read($numberProject)->application(), "{$numberKey} must be a string, not the number {$numberShown}: quote it (\"1.10\" stays 1.10, the number 1.10 reads as 1.1)");
+}
+$throws(static fn () => Manifest::read($write('manifest-version-bool', ['applicationId' => 'com.example.app', 'name' => 'App', 'version' => true]))->application(), 'version must be a string or a whole number');
+$assert(Manifest::read($write('manifest-version-text', ['applicationId' => 'com.example.app', 'name' => 'App', 'version' => '1.10', 'build' => 42]))->application()->version === '1.10', 'a quoted version keeps its digits');
 $throws(static fn () => Manifest::read($write('manifest-id', ['applicationId' => 'App', 'name' => 'X']))->application(), 'applicationId "App" must be a lowercase reverse-DNS name of at most 155 bytes whose segments begin with a letter and contain letters, digits or dashes');
 $throws(static fn () => Manifest::read($write('manifest-https', ['applicationId' => 'com.example.app', 'name' => 'X', 'updates' => ['endpoint' => 'http://example.com/a', 'publicKey' => str_repeat('a', 64)]]))->application(), 'updates.endpoint must be an HTTPS URL without credentials or fragment');
 
@@ -226,6 +236,57 @@ $signed = array_map(static fn (string $path): string => (string) $slashes(substr
 $assert($signed === ['bin/app', 'bin/pam-desktop', 'lib/libhost.so', 'runtime/php/bin/pam', 'runtime/php/ext/intl.so', 'runtime/php/lib/libgcc_s.so.1', 'runtime/php/libexec/pam-engine'], 'only code is signed, not the PHP sources and data of a PAM runtime: '.implode(', ', $signed));
 $assert(Cli::handles(['build']) && Cli::handles([]) && !Cli::handles(['dev']) && !Cli::handles(['run']) && !Cli::handles(['apply-update']), 'only dev, run and apply-update reach the host');
 $assert(str_starts_with(Cli::usage('2.3.1'), "PAM Desktop 2.3.1\n\nusage:\n"), 'the usage names the version');
+
+// ---- install.sh of the portable archive: Exec= of the desktop entry ----------------------------
+// A data directory with a space, `%`, `$`, `"`, `` ` `` and `\` gets a quoted,
+// escaped Exec= path (Desktop Entry Specification), so `gio launch` and the
+// URL scheme work (but for the `%`, which GLib cannot start: a warning); one
+// with a line break is refused (push-in/pam-team#267).
+if (PHP_OS_FAMILY !== 'Windows') {
+    $installer = str_replace(
+        ['@APP_ID@', '@EXECUTABLE@', '@ICON_THEME@', '@ICON_EXTENSION@'],
+        ['com.example.quoted', 'quoted', '256x256', 'png'],
+        (string) (new ReflectionClassConstant(Packager::class, 'PORTABLE_INSTALLER'))->getValue(),
+    );
+    $portable = "{$toolingDirectory}/portable-bundle";
+    foreach (['bin/quoted' => "#!/bin/sh\n", 'share/icons/hicolor/256x256/apps/com.example.quoted.png' => 'png',
+        'share/applications/com.example.quoted.desktop.in' => "[Desktop Entry]\nName=Quoted\nExec=@PAM_EXEC@ %u\nTerminal=false\n",
+        'install.sh' => $installer] as $relative => $contents) {
+        @mkdir(dirname("{$portable}/{$relative}"), 0o755, true);
+        file_put_contents("{$portable}/{$relative}", $contents);
+    }
+    $runInstaller = static function (string $dataHome) use ($portable, $toolingDirectory): array {
+        $environment = ['PATH' => (string) getenv('PATH'), 'HOME' => "{$toolingDirectory}/portable-home",
+            'XDG_DATA_HOME' => $dataHome, 'XDG_BIN_HOME' => "{$toolingDirectory}/portable-home/bin"];
+        $process = proc_open(['sh', "{$portable}/install.sh"], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $portable, $environment);
+        $output = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        return [proc_close($process), $output];
+    };
+    $dataHome = "{$toolingDirectory}/my data 100% \$HOME \"q\" `b` back\\slash";
+    [$status, $output] = $runInstaller($dataHome);
+    $assert(
+        $status === 0 && str_contains($output, 'warning: GLib-based launchers do not start a program whose path has a %'),
+        "install.sh installs into a data directory with special characters, warning about the %: {$output}",
+    );
+    $executable = "{$dataHome}/pam-desktop/apps/com.example.quoted/bin/quoted";
+    $quoted = str_replace('%', '%%', str_replace('\\', '\\\\', strtr($executable, ['\\' => '\\\\', '"' => '\\"', '`' => '\\`', '$' => '\\$'])));
+    $entry = (string) @file_get_contents("{$dataHome}/applications/com.example.quoted.desktop");
+    $assert(
+        $entry === "[Desktop Entry]\nName=Quoted\nExec=\"{$quoted}\" %u\nTerminal=false\n",
+        "install.sh quotes and escapes the Exec= path: {$entry}",
+    );
+    [$status, $output] = $runInstaller("{$toolingDirectory}/line\nbreak");
+    $assert(
+        $status !== 0 && str_contains($output, 'has a line break, which a desktop entry cannot hold')
+            && !is_dir("{$toolingDirectory}/line\nbreak"),
+        "install.sh refuses a data directory with a line break: {$output}",
+    );
+    $toolingRemove($dataHome);
+    $toolingRemove($portable);
+    $toolingRemove("{$toolingDirectory}/portable-home");
+}
 
 // ---- PE images: imports and the launcher icon --------------------------------------------
 /** A minimal PE32+ image with one section holding an import and a delay-load table. */

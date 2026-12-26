@@ -4,6 +4,26 @@
 
 ### Fixed
 
+- **Linux portable archives and `.deb` packages are reproducible again.** The
+  scope id of a component's scoped CSS hashed the component's absolute path,
+  and `pam desktop build` compiles in a fresh workspace each time
+  (`.pam-desktop-build-<pid>-<random>`), so the component pack, and with it
+  `manifest.json` and both archives, changed on every build. The id (and the
+  style IR's source map, whose fingerprint the pack keeps) now derives from
+  the project-relative path: three builds in a row, or a build of a copy of
+  the project elsewhere, give one SHA-256, and a dev run gets the same ids as
+  the bundle.
+- **`install.sh` quotes the program in the desktop entry.** With a space in
+  `XDG_DATA_HOME` (or the home directory), `Exec=` held the bare path, so
+  `gio launch` refused the entry and the URL scheme did not register. The
+  path is now quoted and escaped as the Desktop Entry Specification asks
+  (`"`, `` ` ``, `$`, `\`, `%`). A data directory with a line break is
+  refused; one with a `%` installs with a warning, since GLib-based launchers
+  cannot start such a path.
+- **A decimal `version` or `build` in `pam-desktop.json` stops the build.**
+  `"version": 1.10` shipped as version 1.1, older than 1.9 to the update
+  feed. `pam desktop build` now asks for a string; whole numbers keep working.
+
 - **Linux bundles ship the libraries the PAM engine opens on first use.**
   From PAM 2.2.29, the engine opens some libraries of the installation's
   `lib/` only when a feature first needs them (`libavif.so.16` for

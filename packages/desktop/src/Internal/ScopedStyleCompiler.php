@@ -114,6 +114,15 @@ final class ScopedStyleCompiler
     /** @var ?array<string, true> stylesheet files read while collecting */
     private static ?array $importedFiles = null;
 
+    /**
+     * The outermost stylesheet being compiled: its name and the identity its
+     * scope id hashes. Nested sheets (`@media`, `@container`) are named after
+     * it (`<component> @media …`) and hash the same identity plus that suffix.
+     *
+     * @var ?array{string, string}
+     */
+    private static ?array $scopeOuter = null;
+
     public static function compile(
         string $source,
         string $name,
@@ -121,6 +130,10 @@ final class ScopedStyleCompiler
     ): array
     {
         $source = self::resolveImports($source, $name);
+        $outermost = self::$scopeOuter === null;
+        if ($outermost) {
+            self::$scopeOuter = [$name, self::scopeIdentity($name)];
+        }
         self::$compileDepth++;
         try {
             return self::compileResolved($source, $name, $scope);
@@ -135,6 +148,9 @@ final class ScopedStyleCompiler
             );
         } finally {
             self::$compileDepth--;
+            if ($outermost) {
+                self::$scopeOuter = null;
+            }
         }
     }
 
@@ -340,7 +356,7 @@ final class ScopedStyleCompiler
         }
         $sheet = [
             'scope' => $scope->value,
-            'scopeId' => substr(hash('sha256', $name), 0, 16),
+            'scopeId' => self::scopeId($name),
             'classes' => $classes,
             'tags' => $tags,
             'classCascade' => $classCascade,
@@ -363,7 +379,10 @@ final class ScopedStyleCompiler
             'queries' => $language2['queries'],
             'keyframes' => $language2['keyframes'],
         ];
-        $compiledIr = StyleIrCompiler::compile($sheet, $irSource, $name);
+        // The source map names the project-relative path: the IR's
+        // fingerprint, kept in the bundle, must not depend on where the
+        // project was built (push-in/pam-team#267).
+        $compiledIr = StyleIrCompiler::compile($sheet, $irSource, self::scopeName($name));
 
         return [
             ...$sheet,
@@ -559,6 +578,12 @@ final class ScopedStyleCompiler
 
     private static function projectRoot(string $directory): string
     {
+        return self::composerRoot($directory) ?? $directory;
+    }
+
+    /** The nearest directory from $directory up that holds composer.json. */
+    private static function composerRoot(string $directory): ?string
+    {
         $current = $directory;
         while (true) {
             if (is_file($current.DIRECTORY_SEPARATOR.'composer.json')) {
@@ -566,10 +591,51 @@ final class ScopedStyleCompiler
             }
             $parent = dirname($current);
             if ($parent === $current) {
-                return $directory;
+                return null;
             }
             $current = $parent;
         }
+    }
+
+    /**
+     * The id of a scoped stylesheet: a hash of its component's path relative
+     * to the project root (the directory holding composer.json), with `/`
+     * separators, as the bundle's prebuilt components are keyed, followed by
+     * the at-rule of a nested sheet. A dev run and a bundle built in any
+     * directory give the same id, and two builds of a project the same bytes
+     * (push-in/pam-team#267).
+     */
+    private static function scopeId(string $name): string
+    {
+        return substr(hash('sha256', self::scopeName($name)), 0, 16);
+    }
+
+    /**
+     * What a sheet's scope id hashes and its style IR's source map names:
+     * the project-relative component path, plus the at-rule of a nested sheet.
+     */
+    private static function scopeName(string $name): string
+    {
+        [$outerName, $outerIdentity] = self::$scopeOuter ?? [$name, self::scopeIdentity($name)];
+
+        return str_starts_with($name, $outerName)
+            ? $outerIdentity.substr($name, strlen($outerName))
+            : self::scopeIdentity($name);
+    }
+
+    /**
+     * A component file's project-relative path; the name itself for a
+     * component outside a Composer project or a name that is no file.
+     */
+    private static function scopeIdentity(string $name): string
+    {
+        $path = is_file($name) ? realpath($name) : false;
+        if (!is_string($path)) {
+            return $name;
+        }
+        $root = self::composerRoot(dirname($path));
+
+        return $root === null ? $name : str_replace(DIRECTORY_SEPARATOR, '/', self::relative($path, $root));
     }
 
     private static function relative(string $path, string $root): string

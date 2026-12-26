@@ -36,7 +36,7 @@ Every distribution field is optional:
 | --- | --- | --- |
 | `applicationId` | `dev.pam.desktop.app-<folder>` | lowercase reverse-DNS name of at most 155 bytes; each segment starts with a letter and holds letters, digits or dashes |
 | `name` | the folder name | 1 to 80 bytes of printable text |
-| `version` | `0.0.0` | starts with a digit; at most 64 letters, digits, `.`, `+`, `-`, `~` |
+| `version` | `0.0.0` | a string (or a whole number) that starts with a digit; at most 64 letters, digits, `.`, `+`, `-`, `~`; a decimal number such as `1.10` is refused, since JSON reads it as 1.1 |
 | `build` | none | at most 64 bytes of printable text |
 | `entry` | `index.php` | the script `run`, `dev` and the bundle start; a path inside the project |
 | `description` | empty | at most 256 bytes of printable text |
@@ -357,7 +357,8 @@ are not accepted.
 File modes are normalized (directories, what sits in a `bin` or `libexec`
 directory and `.sh` files 0755, everything else 0644). Linux portable archives also fix the order of
 entries, ownership, timestamps (`SOURCE_DATE_EPOCH`, zero by default) and the
-gzip header: the same inputs give the same bytes. Build Linux artifacts on the
+gzip header: the same inputs give the same bytes, wherever the project sits
+(component style ids derive from project-relative paths). Build Linux artifacts on the
 oldest distribution you support, since the bundled PHP libraries and the host
 depend on its C library, and run an installation, launch and update test
 there.
@@ -379,19 +380,17 @@ and SSH are always built in. See
 
 ## Verified on Linux
 
-Release host (the Rust host of that date, built in release mode), built and packaged on Ubuntu 24.04
-(x86_64) with the PAM runtime as PHP, on 2026-11-08. The test application was
-a real point-of-sale application (an `index.php`, ~2 MB of PHP and templates,
-four Composer packages, a link scheme for OAuth). Everything below ran in a
-throwaway Ubuntu 24.04 container without network access to anything but a
-local test server.
+Measured on 2026-12-23 with the C host (pam-desktop `main` after 2.4.7, with
+reproducible component packs) on Ubuntu 26.04.1 (x86_64), with PAM 2.2.42 as
+PHP. The test application is a new `pam init --template desktop` project;
+windows ran under Xvfb (software GL).
 
 | Format | Result |
 | --- | --- |
-| `directory` | 123 MiB: host 11 MiB, PHP 9.4 MiB, PHP libraries 86 MiB (ICU data alone 29 MiB, `gd` with its AVIF/HEIF codecs about 30 MiB), application 15 MiB |
-| `portable` | 42 MiB `.tar.gz`; `install.sh` installs per user, registers the desktop entry, the icon and the scheme (`gio mime x-scheme-handler/<scheme>` names the entry) |
-| `deb` | 32 MiB; `apt install ./<package>.deb` on a minimal Ubuntu 24.04 pulled 101 packages (33 MiB download, GTK 4 and its recommendations); `Installed-Size` 120 MiB; `desktop-file-validate` clean |
-| `appimage` | 39 MiB, built with the official `appimagetool` (it needs `file` on `PATH`); runs with `APPIMAGE_EXTRACT_AND_RUN=1` where FUSE is missing |
+| `directory` | 98.8 MiB: host and launchers 4.6 MiB, PAM runtime 81 MiB, application 12.8 MiB |
+| `portable` | 34.9 MiB `.tar.gz`; three builds in a row, and a build of a copy of the project in another directory, gave one SHA-256; `install.sh` installs per user and registers the desktop entry, the icon and the scheme, with `gio launch` working from a data directory with spaces, quotes or `$` in its path |
+| `deb` | 27.1 MiB, `Installed-Size` 101,076 KiB, reproducible like the archive; `desktop-file-validate` clean |
+| `appimage` | not exercised in this run (no `appimagetool`) |
 | `rpm` | not exercised (no `rpmbuild` on the build machine) |
 
 Checked in the bundle: no `.git`, `.env*`, `tests`, `target`, build caches or
@@ -403,16 +402,23 @@ and a Composer `path` package ships the whole directory it points at, minus
 the trees listed above (`crates`, `docs`, `examples`, `tests`, nested
 `vendor`), so its README, CHANGELOG, CI files and scripts come along.
 
-The installed application never writes below `/opt`: compiled templates go to
-`~/.cache/<applicationId>` and state to `~/.local/state/<applicationId>`.
+Where the installed application writes: state goes to
+`~/.local/state/<applicationId>` and caches (OPcache, components edited after
+the build) to `~/.cache/<applicationId>`. The precompiled components ship as
+one pack file, unpacked at the first start: beside the pack
+(`app/pam-prebuilt/components/.<pack id>/`, with the component cache in
+`app/.pam-desktop/components`) when the bundle is writable, as after
+`install.sh`, and to `~/.local/state/<applicationId>/prebuilt-components/`
+when it is not (the `.deb` under `/opt`, an AppImage). Those directories are
+not in `manifest.json`; an update leaves them behind with the old bundle, and
+the state copy of an old pack is removed at the first start of the new one.
 
 Links: with the `.deb` installed, `gio open '<scheme>://…'` started the closed
 application and delivered the link (cold start), and `xdg-open '<scheme>://…'`
 with the application open handed the link to the running process, which
 stayed the only one (`singleInstance`).
 
-Cold start of the installed `.deb` under Xvfb (software GL), from the launcher
-to the window on screen and to the first screen painted, median of 10 runs
-with a warm template cache: 249 ms and 377 ms. The very first start, which
-fills `~/.cache`, took 599 ms and 768 ms. Resident memory after start: host
-185 MiB (with Mesa's software renderer), PHP worker 55 MiB.
+Start of the portable bundle under Xvfb, from the launcher to the window on
+screen: 546 ms the first time (empty `~/.cache`, the component pack unpacked),
+220 to 330 ms after that, writable or read-only. Resident memory five seconds
+after start: host 149 MiB (with Mesa's software renderer), PHP worker 34 MiB.
