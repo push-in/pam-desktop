@@ -51,7 +51,7 @@ Every payload is a WireMap. Byte values (`bytes`, `stdout`, `stderr`) use the op
 - **Transfers.** Up to 16 requests of 32 KiB are in flight. A download is written to `<localPath>.part` and renamed when complete; a failed or cancelled one removes it.
 - **Forwards** listen only on a loopback address (`127.0.0.1`, `::1`, `localhost`) unless `allowNonLoopback` is set.
 
-Limits: 16 sessions open or connecting, and per session 8 commands running, 8 shells, 16 forwards, 4 transfers; 64 connections per forward. The SFTP subsystem is opened at the first SFTP call and reused by every later one.
+Limits: 16 sessions open or connecting (a session frees its place when `disconnect` returns, while it still says goodbye to the server for at most two seconds; up to 16 closing sessions are kept on top of that, a connect past them is refused like the 17th), and per session 8 commands running, 8 shells, 16 forwards, 4 transfers; 64 connections per forward. The SFTP subsystem is opened at the first SFTP call and reused by every later one.
 
 ## Events
 

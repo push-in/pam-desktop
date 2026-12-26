@@ -1193,6 +1193,76 @@ static void test_require_known_host_key(void)
     pam_terminal_hub_free(hub);
 }
 
+/* A disconnected session gives its place back at once (board #514): 16
+ * sessions, a disconnect of each, then 17 connects right away: 16 open and
+ * the 17th is refused, in each of 10 waves, while the closing sessions are still
+ * saying goodbye. Threads stay bounded by SSH_MAX_THREADS. */
+static void test_session_slots(void)
+{
+    const char *port = getenv("PAM_SSH_TEST_PORT");
+    const char *key_path = getenv("PAM_SSH_TEST_KEY");
+    if (!port || !key_path) {
+        fprintf(stderr, "a_disconnected_session_frees_its_place_at_once: skipped (no server)\n");
+        return;
+    }
+    server s = {getenv("PAM_SSH_TEST_HOST") ? getenv("PAM_SSH_TEST_HOST") : "127.0.0.1",
+                getenv("PAM_SSH_TEST_USER") ? getenv("PAM_SSH_TEST_USER") : "pam", NULL, atoll(port),
+                read_file(key_path, NULL)};
+    CHECK(s.key != NULL, "%s", key_path);
+    if (!s.key)
+        return;
+    pam_terminal_hub *hub = pam_terminal_hub_new();
+    pam_module m = pam_ssh_module_new(hub);
+    char *ids[SSH_MAX_SESSIONS + 1] = {0};
+    int refusals = 0;
+    for (int wave = 0; wave < 10; wave++) {
+        pam_reply_receiver *receivers[SSH_MAX_SESSIONS + 1];
+        pam_wiremap *request = credentials_request(&s);
+        for (int i = 0; i <= SSH_MAX_SESSIONS; i++)
+            receivers[i] = send_call(&m, "connect", request);
+        pam_wiremap_free(request);
+        int opened = 0, refused = 0;
+        for (int i = 0; i <= SSH_MAX_SESSIONS; i++) {
+            answer a = wait_for(receivers[i], 30000);
+            pam_reply_receiver_free(receivers[i]);
+            if (a.answered && a.status == PAM_MODULE_SUCCESS) {
+                const char *error = NULL;
+                pam_wiremap *result = pam_wiremap_decode(a.payload, a.length, &error);
+                ids[opened++] = result ? text_of(result, "id") : NULL;
+                pam_wiremap_free(result);
+            } else if (a.answered && a.length == strlen("ssh: session limit reached") &&
+                       memcmp(a.payload, "ssh: session limit reached", a.length) == 0) {
+                refused++;
+            } else {
+                CHECK(false, "wave %d: %.*s", wave, a.answered ? (int)a.length : 9,
+                      a.answered ? (char *)a.payload : "no answer");
+            }
+            free(a.payload);
+        }
+        CHECK(opened == SSH_MAX_SESSIONS && refused == 1, "wave %d: %d opened, %d refused", wave, opened,
+              refused);
+        refusals += refused;
+        CHECK(stats_of(&m).threads <= SSH_MAX_THREADS, "wave %d: %zu threads", wave,
+              (size_t)stats_of(&m).threads);
+        for (int i = 0; i < opened; i++) {
+            if (ids[i]) {
+                pam_wiremap *map = session_map(ids[i]);
+                pam_wiremap_free(call_ok(&m, "disconnect", map));
+                pam_wiremap_free(map);
+            }
+            free(ids[i]);
+            ids[i] = NULL;
+        }
+        CHECK(stats_of(&m).active == 0, "wave %d: %zu active after the disconnects", wave,
+              (size_t)stats_of(&m).active);
+    }
+    CHECK(refusals == 10, "%d refusals in 10 waves", refusals);
+    CHECK(threads_stop(&m), "session threads end after the goodbyes");
+    free(s.key);
+    m.destroy(m.self);
+    pam_terminal_hub_free(hub);
+}
+
 /* Every key of the manifest authenticates (or fails as written). */
 static void keys_against_server(pam_module *m, const server *s)
 {
@@ -1964,6 +2034,7 @@ int main(int argc, char **argv)
         {"a_refused_connection_fails_and_the_runtime_stops_again", test_refused},
         {"a_server_that_never_answers_times_out", test_never_answers},
         {"require_known_host_key_stops_before_authentication", test_require_known_host_key},
+        {"a_disconnected_session_frees_its_place_at_once", test_session_slots},
         {"end_to_end_against_openssh", test_end_to_end},
     };
     int passed = 0, total = 0;
