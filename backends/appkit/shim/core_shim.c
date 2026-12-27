@@ -524,7 +524,10 @@ bool pam_desktop_webview_navigation_allowed(const pam_desktop_str_list *allowed_
     lower[len] = 0;
     bool allowed = strncmp(lower, "about:", 6) == 0 || strncmp(lower, "data:", 5) == 0;
     if (!allowed) {
-        char *host = host_of(lower);
+        /* blob: passes as the page that made it; no other scheme passes. */
+        const char *web = strncmp(lower, "blob:", 5) == 0 ? lower + 5 : lower;
+        bool http = strncmp(web, "http://", 7) == 0 || strncmp(web, "https://", 8) == 0;
+        char *host = http ? host_of(web) : NULL;
         for (size_t i = 0; host && i < allowed_hosts->count && !allowed; i++)
             allowed = strlen(host) == allowed_hosts->items[i].len &&
                       memcmp(host, allowed_hosts->items[i].ptr, allowed_hosts->items[i].len) == 0;
@@ -534,9 +537,25 @@ bool pam_desktop_webview_navigation_allowed(const pam_desktop_str_list *allowed_
     return allowed;
 }
 
+/* `inline_page`: pd_webview_inline_page, the about:blank inline HTML loads on. */
+static bool inline_page(const char *url)
+{
+    static const char blank[] = "about:blank";
+    for (size_t i = 0; i < sizeof blank - 1; i++)
+        if (((url[i] >= 'A' && url[i] <= 'Z') ? url[i] + 32 : url[i]) != blank[i])
+            return false;
+    const char *rest = url + sizeof blank - 1;
+    if (*rest == '#' || *rest == '?')
+        return true;
+    while (*rest == ' ' || (*rest >= '\t' && *rest <= '\r'))
+        rest++;
+    return *rest == 0;
+}
+
 /* `page_covered`: the rule of pd_webview_message_allowed. Only http(s) pages
    with a host have an origin; any other page (about:, data:, blob:, file:)
-   is covered only when the view shows inline HTML. */
+   is covered only when the view shows inline HTML and the page is that
+   inline document (about:blank). */
 bool pam_desktop_webview_page_covered(const pam_desktop_str_list *allowed_hosts, const char *url, bool inline_source)
 {
     if (allowed_hosts->count == 0)
@@ -553,6 +572,6 @@ bool pam_desktop_webview_page_covered(const pam_desktop_str_list *allowed_hosts,
         free(host);
     }
     if (!web)
-        return inline_source;
+        return inline_source && inline_page(url);
     return pam_desktop_webview_navigation_allowed(allowed_hosts, url);
 }

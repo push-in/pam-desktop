@@ -26,7 +26,9 @@ extern "C" {
 extern const char PD_WEBVIEW_BRIDGE_SCRIPT[];
 
 /* `navigation_allowed(allowed_hosts, url)`: an empty list allows
- * everything; `about:` and `data:` always pass. */
+ * everything; `about:` and `data:` always pass. With a list, an http(s) URL
+ * passes when its host is listed, and so does a `blob:` URL made by such a
+ * page; no other scheme passes, whatever host follows its "://". */
 bool pd_webview_navigation_allowed(const pd_str *allowed_hosts, size_t count, pd_str url);
 /* `host_of(url)`: the lower-cased host without credentials or port,
  * appended to `out`; false for None. */
@@ -39,11 +41,17 @@ void pd_webview_blocked_message(pd_str url, pd_string *out);
  * on `about:blank`, `data:`, `file:`) gives the opaque origin `null`. Same
  * values as pam-native-webview 0.3.0 on Android and iOS. */
 void pd_webview_origin_of(pd_str url, pd_string *out);
+/* Whether `url` is the page inline HTML loads on: `about:blank` (any case,
+ * with or without a query or fragment). The three backends load inline HTML
+ * with no base URL, so that is its URL in WebKitGTK, WKWebView and WebView2. */
+bool pd_webview_inline_page(pd_str url);
 /* Whether a message the main frame posted from `url` reaches PHP. Without
  * allowed hosts every page posts. With them, an http(s) page posts when its
  * host is listed (any port, as for navigation), and a page with an opaque
- * origin only when the view shows inline HTML (`inline_source`): a `data:`
- * or `about:` page that a listed site opened is not the app's content. */
+ * origin only when the view shows inline HTML (`inline_source`) and the page
+ * is that inline document (`pd_webview_inline_page`): a `blob:` or `data:`
+ * page a listed site opened, even after the inline page navigated to that
+ * site, is not the app's content. */
 bool pd_webview_message_allowed(const pd_str *allowed_hosts, size_t count, pd_str url, bool inline_source);
 /* The onMessage payload, a wire map of `message` and `url` (the origin), in
  * a malloc block (free with free()). NULL when the encoded map is larger than

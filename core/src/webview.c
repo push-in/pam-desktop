@@ -67,8 +67,15 @@ bool pd_webview_navigation_allowed(const pd_str *allowed_hosts, size_t count, pd
     pd_str view = pd_str_c(lower);
     bool allowed = pd_mu_starts_with(view, "about:") || pd_mu_starts_with(view, "data:");
     if (!allowed) {
+        /* A blob: URL carries the origin that made it: it passes as that
+         * page would. Any other scheme with a listed host after "://"
+         * (file:, ftp:, an app's protocol handler) is not a web page. */
+        if (pd_mu_starts_with(view, "blob:")) {
+            view = pd_str_make(view.ptr + 5, view.len - 5);
+        }
         pd_string host = {NULL, 0, 0};
-        if (pd_webview_host_of(view, &host)) {
+        bool web = pd_mu_starts_with(view, "http://") || pd_mu_starts_with(view, "https://");
+        if (web && pd_webview_host_of(view, &host)) {
             for (size_t i = 0; i < count && !allowed; i++) {
                 allowed = pd_str_eq(pd_string_view(&host), allowed_hosts[i]);
             }
@@ -77,6 +84,21 @@ bool pd_webview_navigation_allowed(const pd_str *allowed_hosts, size_t count, pd
     }
     free(lower);
     return allowed;
+}
+
+bool pd_webview_inline_page(pd_str url) {
+    pd_str view = pd_mu_trim(url);
+    static const char blank[] = "about:blank";
+    size_t n = sizeof blank - 1;
+    if (view.len < n) {
+        return false;
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (pd_mu_ascii_lower(view.ptr[i]) != blank[i]) {
+            return false;
+        }
+    }
+    return view.len == n || view.ptr[n] == '#' || view.ptr[n] == '?';
 }
 
 void pd_webview_blocked_message(pd_str url, pd_string *out) {
@@ -167,7 +189,7 @@ bool pd_webview_message_allowed(const pd_str *allowed_hosts, size_t count, pd_st
     bool opaque = pd_str_eq_c(pd_string_view(&origin), "null");
     pd_string_free(&origin);
     if (opaque) {
-        return inline_source;
+        return inline_source && pd_webview_inline_page(url);
     }
     return pd_webview_navigation_allowed(allowed_hosts, count, url);
 }

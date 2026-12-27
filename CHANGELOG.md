@@ -18,6 +18,12 @@
   `str_starts_with($url, 'https://example.com/')` no longer matches and
   drops every message. The same rules apply on Linux, macOS and Windows: the
   core applies them to what every backend reports from the main frame.
+  Inline HTML posts only while the view shows it: after it navigates to a
+  listed site, a `blob:` or `data:` page that site opens has the same `null`
+  origin but neither posts nor gets the script. With `allowedHosts()`,
+  navigation matches the list only for `https` and `http` URLs (and a
+  `blob:` URL made by such a page): `file://<listed host>/…` or another
+  scheme followed by a listed host is now refused.
 
 ### Fixed
 

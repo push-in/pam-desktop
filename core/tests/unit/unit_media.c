@@ -235,6 +235,18 @@ static void test_the_allow_list_matches_hosts_exactly(void) {
     CHECK(!pd_webview_navigation_allowed(hosts, 1, pd_str_c("https://sub.example.com/")));
     CHECK(!pd_webview_navigation_allowed(hosts, 1, pd_str_c("https://evil.test/?example.com")));
     CHECK(!pd_webview_navigation_allowed(hosts, 1, pd_str_c("mailto:a@example.com")));
+    /* Only a web page has a host: the same host after another scheme's
+     * "://" (a file share, an app's protocol handler) does not pass. */
+    CHECK(pd_webview_navigation_allowed(hosts, 1, pd_str_c("HTTPS://example.com/x")));
+    CHECK(!pd_webview_navigation_allowed(hosts, 1, pd_str_c("file://example.com/x")));
+    CHECK(!pd_webview_navigation_allowed(hosts, 1, pd_str_c("foo://example.com/x")));
+    CHECK(!pd_webview_navigation_allowed(hosts, 1, pd_str_c("search-ms://example.com/")));
+    CHECK(!pd_webview_navigation_allowed(hosts, 1, pd_str_c("ftp://example.com/")));
+    /* A blob: URL passes as the page that made it. */
+    CHECK(pd_webview_navigation_allowed(hosts, 1, pd_str_c("blob:https://example.com/7f3c")));
+    CHECK(!pd_webview_navigation_allowed(hosts, 1, pd_str_c("blob:https://evil.test/7f3c")));
+    CHECK(!pd_webview_navigation_allowed(hosts, 1, pd_str_c("blob:null/7f3c")));
+    CHECK(!pd_webview_navigation_allowed(hosts, 1, pd_str_c("blob:file://example.com/x")));
     pd_string message = {NULL, 0, 0};
     pd_webview_blocked_message(pd_str_c("https://evil.test/x"), &message);
     CHECK(pd_str_eq_c(pd_string_view(&message), "WebView blocked navigation to evil.test"));
@@ -287,6 +299,25 @@ static void test_only_pages_of_allowed_hosts_post_messages(void) {
     CHECK(pd_webview_message_allowed(hosts, 1, pd_str_c("about:blank"), true));
     CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("about:blank"), false));
     CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("data:text/html,x"), false));
+    /* A view that starts on inline HTML may navigate to a listed site, which
+     * opens a page with an opaque origin: that page is not the inline one. */
+    CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("blob:https://example.com/7f3c"), true));
+    CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("data:text/html,x"), true));
+    CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("about:srcdoc"), true));
+    CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("file:///tmp/x.html"), true));
+    CHECK(pd_webview_message_allowed(hosts, 1, pd_str_c(" ABOUT:BLANK#top "), true));
+    CHECK(pd_webview_message_allowed(hosts, 1, pd_str_c("about:blank?x"), true));
+    CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("about:blankx"), true));
+}
+
+static void test_the_inline_page_is_about_blank(void) {
+    CHECK(pd_webview_inline_page(pd_str_c("about:blank")));
+    CHECK(pd_webview_inline_page(pd_str_c("About:Blank")));
+    CHECK(pd_webview_inline_page(pd_str_c("about:blank#a")));
+    CHECK(!pd_webview_inline_page(pd_str_c("about:blan")));
+    CHECK(!pd_webview_inline_page(pd_str_c("about:blank/x")));
+    CHECK(!pd_webview_inline_page(pd_str_c("blob:null/about:blank")));
+    CHECK(!pd_webview_inline_page(pd_str_c("")));
 }
 
 /* The backends ask before running the app's injected script: only a page
@@ -306,6 +337,11 @@ static void test_the_injected_script_runs_only_on_covered_pages(void) {
     /* The app's own inline HTML is covered, even with allowed hosts. */
     CHECK(pam_desktop_webview_page_covered(&list, "about:blank", true));
     CHECK(!pam_desktop_webview_page_covered(&list, "http://127.0.0.1/", true));
+    /* Inline HTML that navigated to a listed site: the blob: or data: page
+     * the site opens is not the inline document. */
+    CHECK(!pam_desktop_webview_page_covered(&list, "blob:http://localhost:8765/45249dcc", true));
+    CHECK(!pam_desktop_webview_page_covered(&list, "data:text/html,x", true));
+    CHECK(pam_desktop_webview_page_covered(&list, "http://localhost:8765/blob.html", true));
 }
 
 /* The WebViews controller over one web view node: what PHP's onMessage and
@@ -693,6 +729,7 @@ const pd_test pd_media_tests[] = {
     {"webview::the_allow_list_matches_hosts_exactly", test_the_allow_list_matches_hosts_exactly},
     {"webview::a_page_origin_is_serialized_as_on_mobile", test_a_page_origin_is_serialized_as_on_mobile},
     {"webview::only_pages_of_allowed_hosts_post_messages", test_only_pages_of_allowed_hosts_post_messages},
+    {"webview::the_inline_page_is_about_blank", test_the_inline_page_is_about_blank},
     {"webview::the_injected_script_runs_only_on_covered_pages", test_the_injected_script_runs_only_on_covered_pages},
     {"webview::on_message_receives_the_origin_not_the_url", test_on_message_receives_the_origin_not_the_url},
     {"webview::with_allowed_hosts_only_their_pages_post", test_with_allowed_hosts_only_their_pages_post},
