@@ -68,6 +68,8 @@ final class WebView extends Element
     /**
      * A script evaluated after every page load, and at once when it changes
      * on a loaded page. To run the same script again, make the text differ.
+     * With allowedHosts(), only a page that may post gets it: a page of a
+     * listed host or the view's own inline HTML.
      */
     public function injectedJavaScript(string $script): self
     {

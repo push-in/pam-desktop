@@ -83,6 +83,12 @@ uint32_t pam_desktop_spacer_map_paragraph_index(const pam_desktop_spacer_map *ma
 extern const char PAM_DESKTOP_WEBVIEW_BRIDGE_SCRIPT[];
 /* `navigation_allowed(allowed_hosts, url)` (`url` NUL-terminated). */
 bool pam_desktop_webview_navigation_allowed(const pam_desktop_str_list *allowed_hosts, const char *url);
+/* Whether the main-frame page at `url` gets the app's injected script
+ * (`url` NUL-terminated; `inline_source`: the view shows inline HTML). The
+ * rule of who may post (pd_webview_message_allowed): a page that may not
+ * post, of another host or a `blob:`/`data:` page a listed site opened,
+ * does not run the app's script either, as in pam-native-webview 0.3.0. */
+bool pam_desktop_webview_page_covered(const pam_desktop_str_list *allowed_hosts, const char *url, bool inline_source);
 
 #ifdef __cplusplus
 }

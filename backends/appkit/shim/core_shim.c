@@ -533,3 +533,26 @@ bool pam_desktop_webview_navigation_allowed(const pam_desktop_str_list *allowed_
     free(lower);
     return allowed;
 }
+
+/* `page_covered`: the rule of pd_webview_message_allowed. Only http(s) pages
+   with a host have an origin; any other page (about:, data:, blob:, file:)
+   is covered only when the view shows inline HTML. */
+bool pam_desktop_webview_page_covered(const pam_desktop_str_list *allowed_hosts, const char *url, bool inline_source)
+{
+    if (allowed_hosts->count == 0)
+        return true;
+    while (*url == ' ' || (*url >= '\t' && *url <= '\r'))
+        url++;
+    char scheme[9] = {0};
+    for (size_t i = 0; i < 8 && url[i]; i++)
+        scheme[i] = (char)((url[i] >= 'A' && url[i] <= 'Z') ? url[i] + 32 : url[i]);
+    bool web = strncmp(scheme, "http://", 7) == 0 || strncmp(scheme, "https://", 8) == 0;
+    if (web) {
+        char *host = host_of(url);
+        web = host != NULL;
+        free(host);
+    }
+    if (!web)
+        return inline_source;
+    return pam_desktop_webview_navigation_allowed(allowed_hosts, url);
+}

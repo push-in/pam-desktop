@@ -289,6 +289,25 @@ static void test_only_pages_of_allowed_hosts_post_messages(void) {
     CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("data:text/html,x"), false));
 }
 
+/* The backends ask before running the app's injected script: only a page
+ * that may post gets it, the rule of pd_webview_message_allowed. */
+static void test_the_injected_script_runs_only_on_covered_pages(void) {
+    pam_desktop_str abi_hosts[1] = {{"localhost", 9}};
+    pam_desktop_str_list list = {abi_hosts, 1};
+    pam_desktop_str_list none = {NULL, 0};
+    CHECK(pam_desktop_webview_page_covered(&none, "https://anything.test/", false));
+    CHECK(pam_desktop_webview_page_covered(&none, "blob:http://localhost:8765/7f3c", false));
+    CHECK(pam_desktop_webview_page_covered(&list, "http://LOCALHOST:8765/page.html", false));
+    CHECK(!pam_desktop_webview_page_covered(&list, "http://127.0.0.1:8765/page.html", false));
+    /* A page a listed site opened has an opaque origin: not the app's content. */
+    CHECK(!pam_desktop_webview_page_covered(&list, "blob:http://localhost:8765/7f3c", false));
+    CHECK(!pam_desktop_webview_page_covered(&list, "data:text/html,x", false));
+    CHECK(!pam_desktop_webview_page_covered(&list, "about:blank", false));
+    /* The app's own inline HTML is covered, even with allowed hosts. */
+    CHECK(pam_desktop_webview_page_covered(&list, "about:blank", true));
+    CHECK(!pam_desktop_webview_page_covered(&list, "http://127.0.0.1/", true));
+}
+
 /* The WebViews controller over one web view node: what PHP's onMessage and
  * onError receive for a message the backend reports from the main frame. */
 typedef struct web_harness {
@@ -674,6 +693,7 @@ const pd_test pd_media_tests[] = {
     {"webview::the_allow_list_matches_hosts_exactly", test_the_allow_list_matches_hosts_exactly},
     {"webview::a_page_origin_is_serialized_as_on_mobile", test_a_page_origin_is_serialized_as_on_mobile},
     {"webview::only_pages_of_allowed_hosts_post_messages", test_only_pages_of_allowed_hosts_post_messages},
+    {"webview::the_injected_script_runs_only_on_covered_pages", test_the_injected_script_runs_only_on_covered_pages},
     {"webview::on_message_receives_the_origin_not_the_url", test_on_message_receives_the_origin_not_the_url},
     {"webview::with_allowed_hosts_only_their_pages_post", test_with_allowed_hosts_only_their_pages_post},
     {"webview::the_message_payload_is_bounded_in_bytes_of_the_map", test_the_message_payload_is_bounded_in_bytes_of_the_map},

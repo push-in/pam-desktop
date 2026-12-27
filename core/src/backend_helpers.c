@@ -290,13 +290,26 @@ uint32_t pam_desktop_spacer_map_paragraph_index(const pam_desktop_spacer_map *ma
     return pd_spacer_map_paragraph_index(&inner, layout);
 }
 
-bool pam_desktop_webview_navigation_allowed(const pam_desktop_str_list *allowed_hosts, const char *url) {
+/* The hosts as core strings, in a malloc block (free with free()). */
+static pd_str *webview_hosts(const pam_desktop_str_list *allowed_hosts) {
     pd_str *hosts = pd_xmalloc(sizeof(pd_str) * (allowed_hosts->count ? allowed_hosts->count : 1));
     for (size_t i = 0; i < allowed_hosts->count; i++) {
         const pam_desktop_str *s = &allowed_hosts->items[i];
         hosts[i] = pd_str_make(s->ptr ? s->ptr : "", s->ptr ? s->len : 0);
     }
+    return hosts;
+}
+
+bool pam_desktop_webview_navigation_allowed(const pam_desktop_str_list *allowed_hosts, const char *url) {
+    pd_str *hosts = webview_hosts(allowed_hosts);
     bool allowed = pd_webview_navigation_allowed(hosts, allowed_hosts->count, pd_str_c(url));
     free(hosts);
     return allowed;
+}
+
+bool pam_desktop_webview_page_covered(const pam_desktop_str_list *allowed_hosts, const char *url, bool inline_source) {
+    pd_str *hosts = webview_hosts(allowed_hosts);
+    bool covered = pd_webview_message_allowed(hosts, allowed_hosts->count, pd_str_c(url), inline_source);
+    free(hosts);
+    return covered;
 }

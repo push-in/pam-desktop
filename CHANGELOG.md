@@ -12,7 +12,8 @@
   when it is not the default one (`http://127.0.0.1:8000`), or `null` for
   inline HTML. Paths and query strings no longer reach PHP. With
   `allowedHosts()`, a page of another host does not post. Neither does a
-  `data:` or `about:` page that a listed site opened. **Migration:** compare the origin
+  `data:`, `about:` or `blob:` page that a listed site opened, and none of
+  these pages gets `injectedJavaScript()`. **Migration:** compare the origin
   (`$origin === 'https://example.com'`). A check on a URL prefix such as
   `str_starts_with($url, 'https://example.com/')` no longer matches and
   drops every message. The same rules apply on Linux, macOS and Windows: the

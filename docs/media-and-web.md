@@ -253,6 +253,8 @@ Before this release the second argument was the main frame's URL. A check on a U
 
 The application talks to the page through `injectedJavaScript($script)`. The script is evaluated after every page load, and at once when its text changes on a loaded page. To run the same script again, make the text differ. The sample above pushes a counter into the page each time the state changes.
 
+With `allowedHosts()`, the script runs only on a page that may post (see [Bridge](#bridge)): a page of a listed host, or the view's own inline HTML. A `blob:`, `data:` or `about:` page that a listed site opened does not get it, so state the script carries never reaches a page the application did not choose. Without hosts, every page gets it.
+
 ### Allowed hosts
 
 `allowedHosts(...$hosts)` limits navigation to those hosts, in the main frame and in iframes alike: exact matches, no wildcards. A navigation to another host is refused and reported through `onError` as "WebView blocked navigation to <host>". An iframe of a third party (an ad, a widget, a video) is blocked too, so list every host the page embeds. Without hosts, every page is allowed. `about:` and `data:` URLs always pass.
