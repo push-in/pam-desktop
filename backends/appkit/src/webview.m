@@ -89,6 +89,11 @@ static NSString *address(WKWebView *view) { return view.URL.absoluteString ?: @"
     /* Every frame is restricted, iframes included, as on Linux and Windows. */
     if (!action.targetFrame) {
         policy = WKNavigationActionPolicyCancel;
+    } else if (action.shouldPerformDownload) {
+        /* The view never downloads (`<a download>`, `data:`, `blob:`), as on
+           Linux and Windows; the application is told (push-in/pam-team#1379). */
+        [self emitKind:PAM_DESKTOP_WEB_VIEW_FAILED message:@"WebView blocked a download" url:nil];
+        policy = WKNavigationActionPolicyCancel;
     } else {
         NSString *url = action.request.URL.absoluteString ?: @"";
         if ([self allowed:url]) {
@@ -99,6 +104,20 @@ static NSString *address(WKWebView *view) { return view.URL.absoluteString ?: @"
         }
     }
     decision(policy, preferences);
+}
+
+/* A response the view cannot show (an attachment, an unknown type) is not
+   downloaded either. */
+- (void)webView:(WKWebView *)view
+    decidePolicyForNavigationResponse:(WKNavigationResponse *)response
+                      decisionHandler:(void (^)(WKNavigationResponsePolicy))decision
+{
+    if (response.canShowMIMEType) {
+        decision(WKNavigationResponsePolicyAllow);
+        return;
+    }
+    [self emitKind:PAM_DESKTOP_WEB_VIEW_FAILED message:@"WebView blocked a download" url:nil];
+    decision(WKNavigationResponsePolicyCancel);
 }
 
 - (void)webView:(WKWebView *)view didStartProvisionalNavigation:(WKNavigation *)navigation { loaded = false; }

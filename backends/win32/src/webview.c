@@ -205,6 +205,7 @@ enum handler_kind {
     H_GOT_FOCUS,
     H_LOST_FOCUS,
     H_MOVE_FOCUS,
+    H_DOWNLOAD,
 };
 
 static void execute(ICoreWebView2 *webview, const char *script)
@@ -380,6 +381,7 @@ static const GUID *handler_iid(int kind)
     case H_PROCESS_FAILED: return &PD_IID_ICoreWebView2ProcessFailedEventHandler;
     case H_GOT_FOCUS:
     case H_LOST_FOCUS: return &PD_IID_ICoreWebView2FocusChangedEventHandler;
+    case H_DOWNLOAD: return &PD_IID_ICoreWebView2DownloadStartingEventHandler;
     default: return &PD_IID_ICoreWebView2MoveFocusRequestedEventHandler;
     }
 }
@@ -578,6 +580,17 @@ static HRESULT STDMETHODCALLTYPE handler_event(void *self, void *sender, void *a
     case H_PERMISSION:
         if (arguments)
             return WV(ICoreWebView2PermissionRequestedEventArgs, arguments, SetState, PERMISSION_STATE_DENY);
+        break;
+    /* The view never downloads, as on Linux and macOS (push-in/pam-team#1379):
+       without this, WebView2 saves to Downloads and offers "Open" in its
+       flyout. */
+    case H_DOWNLOAD:
+        if (arguments) {
+            HRESULT hr = WV(ICoreWebView2DownloadStartingEventArgs, arguments, SetCancel, TRUE);
+            if (app)
+                report(app, h->id, PAM_DESKTOP_WEB_VIEW_FAILED, "WebView blocked a download", NULL);
+            return hr;
+        }
         break;
     /* A crashed renderer leaves a blank page: the application is told. */
     case H_PROCESS_FAILED:
@@ -895,6 +908,16 @@ static void controller_ready(w32_app *app, node_id id, HWND container, ICoreWebV
     add_handler(webview, page->add_NewWindowRequested, H_NEW_WINDOW, id);
     add_handler(webview, page->add_PermissionRequested, H_PERMISSION, id);
     add_handler(webview, page->add_ProcessFailed, H_PROCESS_FAILED, id);
+    /* DownloadStarting needs ICoreWebView2_4 (WebView2 Runtime 92+). Without
+       it, an outdated runtime, downloads keep WebView2's default. */
+    void *webview4 = NULL;
+    if (SUCCEEDED(WV(ICoreWebView2, webview, QueryInterface, &PD_IID_ICoreWebView2_4, &webview4)) && webview4) {
+        const pd_ICoreWebView2_4_Vtbl *page4 = *(const pd_ICoreWebView2_4_Vtbl *const *)webview4;
+        add_handler(webview4, page4->add_DownloadStarting, H_DOWNLOAD, id);
+        RELEASE(webview4);
+    } else {
+        fprintf(stderr, "pam-desktop: WebView2 Runtime without ICoreWebView2_4: downloads are not blocked\n");
+    }
     add_handler(controller, control->add_GotFocus, H_GOT_FOCUS, id);
     add_handler(controller, control->add_LostFocus, H_LOST_FOCUS, id);
     add_handler(controller, control->add_MoveFocusRequested, H_MOVE_FOCUS, id);
