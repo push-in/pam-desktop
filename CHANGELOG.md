@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- **SSH: a disconnected session frees its place at once.** The session
+  counted against the limit of 16 until its thread had said goodbye to the
+  server and freed the connection, after `disconnect()` had already returned
+  in PHP, so reconnecting near the limit failed with `ssh: session limit
+  reached` (52 refusals instead of 10 in 10 waves of 17 connects). The place
+  is now given back when the host takes the disconnect; at most 16 sessions
+  may be closing at the same time.
 - **Linux portable archives and `.deb` packages are reproducible again.** The
   scope id of a component's scoped CSS hashed the component's absolute path,
   and `pam desktop build` compiles in a fresh workspace each time

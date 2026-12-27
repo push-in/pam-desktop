@@ -92,6 +92,7 @@ struct ssh_conn {
     bool queue_closed;
     ssh_socket wake[2]; /* [0] read end, [1] write end */
     atomic_bool stop;
+    atomic_bool holds_permit; /* counts in shared->active (ssh_conn_drop_permit) */
     atomic_size_t counters[4];
 
     /* ---- owned by the session thread ---- */

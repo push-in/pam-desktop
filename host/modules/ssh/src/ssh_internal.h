@@ -27,6 +27,9 @@
 
 /* mod.rs */
 #define SSH_MAX_SESSIONS 16
+/* session threads alive, the closing ones (disconnected, still saying
+ * goodbye for at most two seconds) included */
+#define SSH_MAX_THREADS (2 * SSH_MAX_SESSIONS)
 #define SSH_MAX_EXECS 8
 #define SSH_MAX_SHELLS 8
 #define SSH_MAX_FORWARDS 16
@@ -246,6 +249,10 @@ bool ssh_conn_post(ssh_conn *conn, ssh_cmd *cmd);
 void ssh_conn_wake(ssh_conn *conn);
 /* Connection::stop: the session says goodbye and offers the closed event. */
 void ssh_conn_stop(ssh_conn *conn);
+/* Gives the session's place in SSH_MAX_SESSIONS back, once: on disconnect, so
+ * a connect right after it is not refused while the session says goodbye, or
+ * at the end of its thread. */
+void ssh_conn_drop_permit(ssh_conn *conn);
 
 /* session.c: `connect` (validates, then starts the session thread) */
 void ssh_session_connect(ssh_shared *shared, const pam_wiremap *data, pam_reply *reply);

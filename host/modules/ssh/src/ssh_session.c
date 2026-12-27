@@ -253,6 +253,12 @@ void ssh_conn_stop(ssh_conn *conn)
     ssh_conn_wake(conn);
 }
 
+void ssh_conn_drop_permit(ssh_conn *conn)
+{
+    if (atomic_exchange(&conn->holds_permit, false))
+        ssh_permit_release(&conn->shared->active);
+}
+
 /* ---- libssh2 helpers ------------------------------------------------------- */
 
 bool ssh_would_block(ssh_conn *conn, int rc)
@@ -1241,7 +1247,7 @@ static void *session_thread(void *argument)
         pam_reply_failure(reply, err.text);
         close_queue(conn);
         free_session(conn);
-        ssh_permit_release(&shared->active);
+        ssh_conn_drop_permit(conn);
         ssh_events_set_waker(conn->events, NULL, NULL);
         atomic_fetch_sub(&shared->threads, 1);
         ssh_conn_release(conn);
@@ -1313,7 +1319,7 @@ static void *session_thread(void *argument)
     pthread_mutex_unlock(&shared->lock);
     free_session(conn);
     ssh_events_set_waker(conn->events, NULL, NULL);
-    ssh_permit_release(&shared->active);
+    ssh_conn_drop_permit(conn);
     atomic_fetch_sub(&shared->threads, 1);
     ssh_conn_release(conn);
     return NULL;
@@ -1332,6 +1338,14 @@ void ssh_session_connect(ssh_shared *shared, const pam_wiremap *data, pam_reply 
         pam_reply_failure(reply, "ssh: session limit reached");
         return;
     }
+    if (atomic_load(&shared->threads) >= SSH_MAX_THREADS) {
+        /* as many sessions closing as open: the app reconnects faster than
+         * servers take goodbyes */
+        ssh_permit_release(&shared->active);
+        ssh_options_clear(&options);
+        pam_reply_failure(reply, "ssh: session limit reached");
+        return;
+    }
     ssh_conn *conn = calloc(1, sizeof(*conn));
     ssh_events *events = ssh_events_new();
     if (!conn || !events || !ssh_wake_open(conn->wake)) {
@@ -1343,6 +1357,7 @@ void ssh_session_connect(ssh_shared *shared, const pam_wiremap *data, pam_reply 
         return;
     }
     atomic_init(&conn->references, 1);
+    atomic_init(&conn->holds_permit, true);
     pthread_mutex_init(&conn->lock, NULL);
     conn->sock = SSH_NO_SOCKET;
     conn->options = options;
@@ -1365,7 +1380,7 @@ void ssh_session_connect(ssh_shared *shared, const pam_wiremap *data, pam_reply 
         atomic_fetch_sub(&shared->threads, 1);
         conn->connect_reply = NULL;
         ssh_events_set_waker(events, NULL, NULL);
-        ssh_permit_release(&shared->active);
+        ssh_conn_drop_permit(conn);
         ssh_conn_release(conn);
         pam_reply_failure(reply, "ssh: runtime unavailable");
     }

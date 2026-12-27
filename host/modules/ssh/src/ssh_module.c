@@ -223,8 +223,10 @@ static void disconnect(ssh_shared *shared, const pam_wiremap *data, pam_reply *r
     }
     pthread_mutex_unlock(&shared->lock);
     if (slot) {
-        if (live)
-            ssh_conn_stop(live); /* says goodbye and offers the closed event */
+        if (live) {
+            ssh_conn_drop_permit(live); /* no longer open: its place is free */
+            ssh_conn_stop(live);        /* says goodbye and offers the closed event */
+        }
         else
             ssh_events_stop(events);
         ssh_conn_release(live);

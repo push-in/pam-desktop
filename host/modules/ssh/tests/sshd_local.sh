@@ -40,6 +40,8 @@ UsePAM no
 StrictModes no
 AllowUsers $(id -un)
 LogLevel DEBUG
+# test_session_slots opens 17 at once; the default 10:30:100 drops some
+MaxStartups 128:30:256
 CONFIG
     # OpenSSH 9.8 and later penalise a source whose connections end without
     # authenticating, and the tests make such connections on purpose.
