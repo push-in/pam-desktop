@@ -124,6 +124,14 @@
   updates on. Application updates are the host's native updater, driven by
   `Pam\Desktop\Updates`; `docs/updates.md` now says so. Nothing is removed
   and no signature changes. push-in/pam-team#624
+- **Release: host archives are attested in a job of their own.** The build
+  jobs, which run apt, MSYS2, the toolchains and `make`, no longer get an
+  OIDC token. A new `attest` job, which checks nothing out, downloads the
+  archives, requires exactly one archive and its `.sha256` per target,
+  checks every checksum and attests them; publishing waits for it. A
+  compromised build tool can no longer request a provenance attestation of
+  `push-in/pam-desktop` for a file of its choosing. The archives, their
+  names and `gh attestation verify` are unchanged. push-in/pam-team#217
 
 ## 2.4.7 - 2026-12-18
 

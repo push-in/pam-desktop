@@ -336,11 +336,12 @@ Runs when a tag `v*` is pushed:
 
 1. Fails unless the tag is the version in `host/src/host.h` (`PAM_DESKTOP_VERSION`) and the `HOST_VERSION` of `packages/desktop/bin/pam-desktop`.
 2. Builds the host with `make` (release flags) for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin` and `x86_64-apple-darwin`, and with `make windows` in MSYS2 for `x86_64-pc-windows-msvc` (mingw-w64 GCC) and `aarch64-pc-windows-msvc` (llvm-mingw); the Windows archives keep the `msvc` names the launcher downloads. The Linux hosts are built on Ubuntu 22.04 (glibc 2.35, GTK 4.6), the oldest supported system, and the build fails if a host needs a newer glibc.
-3. Packs each one with `scripts/package-host.sh` and attests the archive and its checksum.
+3. Packs each one with `scripts/package-host.sh`.
 4. Runs the checks of `ci.yml` beside the builds.
-5. Once the checks and every build passed, publishes `pam-desktop-<version>-<target>.tar.gz` and its `.sha256` on the GitHub release of the tag. These are the files `vendor/bin/pam-desktop` downloads.
+5. Once every build passed, the `attest` job downloads the archives, requires exactly one archive and its `.sha256` per target, checks every checksum and attests the archives and their checksums.
+6. Once the checks and the attestations passed, publishes `pam-desktop-<version>-<target>.tar.gz` and its `.sha256` on the GitHub release of the tag. These are the files `vendor/bin/pam-desktop` downloads.
 
-The workflow token is read-only. Only the build jobs get OIDC and the attestations permission, to attest their archives, and only the publish job may write the release. No checkout keeps the token. Every action is pinned by commit, and Dependabot (`.github/dependabot.yml`) keeps the pins current.
+The workflow token is read-only. Only the `attest` job gets OIDC and the attestations permission, and it checks nothing out and runs no code of the repository, of apt, MSYS2 or a toolchain: a compromised build tool cannot attest a file of its choosing. Only the publish job may write the release. No checkout keeps the token. Every action is pinned by commit, and Dependabot (`.github/dependabot.yml`) keeps the pins current.
 
 ### Packing a host by hand
 

@@ -15,9 +15,11 @@ on:
         description: "The tag to release (vX.Y.Z)"
         required: true
 
-# Read-only by default. Only build gets OIDC and attestations (it attests the
-# archives it packs), and only publish may write the release: the checks, the
-# toolchains, make and MSYS2 run with a read-only token and no OIDC.
+# Read-only by default. Only attest gets OIDC and attestations, and only
+# publish may write the release. The checks, apt, MSYS2, the toolchains and
+# make run with a read-only token and no OIDC: a compromised build tool cannot
+# request a provenance attestation of this repository for a file of its
+# choosing (push-in/pam-team#217).
 permissions:
   contents: read
 
@@ -54,10 +56,6 @@ jobs:
     needs: version
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -125,11 +123,6 @@ jobs:
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) scripts/package-host.sh \
             "${{ matrix.binary }}" dist \
             "${{ needs.version.outputs.version }}" "${{ matrix.target }}"
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: |
-            dist/*.tar.gz
-            dist/*.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pam-desktop-${{ matrix.target }}
@@ -137,9 +130,53 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  attest:
+    name: Attest the archives
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    # The only job with OIDC and attestations. It checks nothing out and runs
+    # no code of this repository or of a build tool: it downloads the build
+    # artifacts, requires exactly one archive and its checksum per target of
+    # the build matrix, checks every checksum and attests the files.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: pam-desktop-*
+          path: dist
+          merge-multiple: true
+      - name: One archive and its checksum per target, and nothing else
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          expected=$(
+            for target in \
+              x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu \
+              aarch64-apple-darwin x86_64-apple-darwin \
+              x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
+              printf 'pam-desktop-%s-%s.tar.gz\n' "${VERSION}" "${target}"
+              printf 'pam-desktop-%s-%s.tar.gz.sha256\n' "${VERSION}" "${target}"
+            done | LC_ALL=C sort
+          )
+          found=$(cd dist && find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort)
+          if [ "${found}" != "${expected}" ]; then
+            echo "::error::the build artifacts are not one archive and its checksum per target"
+            diff <(printf '%s\n' "${expected}") <(printf '%s\n' "${found}") || true
+            exit 1
+          fi
+          (cd dist && sha256sum --check --strict -- *.sha256)
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.sha256
+
   publish:
     name: Publish the release
-    needs: [checks, build]
+    needs: [checks, build, attest]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
