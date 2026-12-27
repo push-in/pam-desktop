@@ -1,0 +1,5 @@
+[
+    {"wait": "Host modules"},
+    {"expect": "768000 bytes written and read back"},
+    {"expect": "File contents exceed the bridge limit of 768000 bytes (768001 given)."}
+]

@@ -106,12 +106,12 @@ Files::list('notes', function (array $files): void {
 });
 ```
 
-File contents cross the bridge only in `read` and `write`, one mebibyte at most. Everything else (copies, downloads, imports) moves bytes inside the host and hands PHP a `FileReference` with `path`, `name`, `mimeType` and `size`. `FileReference::uri()` returns a `pam-file:///` URI that `Image` and `MediaPlayer` accept as a source.
+File contents cross the bridge only in `read`, `write` and `save`, at most 768,000 bytes (`Files::MAX_CONTENT_BYTES`, 750 KiB). The bytes travel base64-encoded inside a bridge message of one mebibyte, next to the path, so the limit is below 1 MiB. `write` and `save` throw an `InvalidArgumentException` with the limit and the size before anything reaches the host; `read` of a larger file fails with "File contents exceed the bridge limit of 768000 bytes". Everything else (copies, downloads, imports) has no such limit: it moves bytes inside the host and hands PHP a `FileReference` with `path`, `name`, `mimeType` and `size`. `FileReference::uri()` returns a `pam-file:///` URI that `Image` and `MediaPlayer` accept as a source.
 
 | Call | Success | Failure |
 | --- | --- | --- |
-| `read($path, $callback)` | `string` | Thrown (`RuntimeException`) |
-| `write($path, $contents, $callback)` | `$callback()` | Thrown |
+| `read($path, $callback, $failure)` | `string` | Failure closure; without one, thrown (`RuntimeException`) |
+| `write($path, $contents, $callback, $failure)` | `$callback()` | Failure closure; without one, thrown |
 | `list($directory, $callback)` | `list<FileReference>` | Thrown |
 | `delete($path, $callback)` | `$callback()` | Thrown |
 | `exists($path, $callback, $failure)` | `bool`; directories report `false` | Failure closure. Only an invalid path fails. |
@@ -128,7 +128,7 @@ Typical failure messages are "File does not exist", "Destination already exists"
 
 ### Saving a file chosen by the user
 
-`Files::save($contents, $defaultName, $completed, $failure, $title)` opens the native save dialog and writes `$contents` (at most 1 MiB) where the user chose. It is the one call that writes outside the sandbox, and only to the path picked in the dialog.
+`Files::save($contents, $defaultName, $completed, $failure, $title)` opens the native save dialog and writes `$contents` (at most `Files::MAX_CONTENT_BYTES`, 768,000 bytes) where the user chose. It is the one call that writes outside the sandbox, and only to the path picked in the dialog.
 
 ```php
 Files::save($csv, 'report.csv', function (bool $saved): void {

@@ -55,6 +55,13 @@ char *pd_url_origin(const pd_url *url);
 #define PD_SANDBOX_DIRECTORY "pam-files"
 #define PD_IMPORTS_DIRECTORY "imports"
 #define PD_MISSING_FILE "File does not exist"
+/* The most file content that `read`, `write` and `save` move across the
+ * bridge. The bytes travel as base64 inside one wire map, so the limit is
+ * what fits next to the longest path, not one mebibyte (module_files.c
+ * checks the arithmetic). Files::MAX_CONTENT_BYTES on the PHP side and
+ * docs/modules.md state the same number. */
+#define PD_FILES_MAX_CONTENT_BYTES ((size_t)768000)
+#define PD_FILES_CONTENT_LIMIT "File contents exceed the bridge limit of 768000 bytes"
 
 /* `mime_for_name` / `mime_for_path` (static strings). */
 const char *pd_mime_for_name(pd_str name);
