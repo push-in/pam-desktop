@@ -125,6 +125,8 @@ typedef struct {
     char token[PGTK_WEB_TOKEN_LEN + 1];
     char *script;
     bool javascript;
+    /* The view shows inline HTML (its source is not a URL). */
+    bool inline_source;
     /* A main-frame page finished and nothing new started since. */
     bool loaded;
 } Shared;
@@ -178,6 +180,17 @@ static void evaluate(const WebKit *webkit, GObject *view, const char *script)
 {
     if (script[0])
         webkit->evaluate_javascript(view, script, -1, NULL, NULL, NULL, NULL, NULL);
+}
+
+/* The app's script runs only on a page that may post: not on another host's
+   page, nor on a blob: or data: page a listed site opened. */
+static void evaluate_if_covered(Shared *shared, GObject *view, const char *script)
+{
+    char *url = uri_of(view);
+    pam_desktop_str_list hosts = {shared->allowed_hosts, shared->allowed_count};
+    if (pam_desktop_webview_page_covered(&hosts, url, shared->inline_source))
+        evaluate(shared->webkit, view, script);
+    g_free(url);
 }
 
 static void push_web(Shared *shared, pam_desktop_web_view_event_kind kind, const char *message, const char *url)
@@ -274,7 +287,7 @@ static void load_changed(GObject *view, int load_event, gpointer data)
             return;
         shared->loaded = true;
         if (shared->javascript)
-            evaluate(shared->webkit, view, shared->script);
+            evaluate_if_covered(shared, view, shared->script);
         char *url = uri_of(view);
         push_web(shared, PAM_DESKTOP_WEB_VIEW_LOADED, "", url);
         g_free(url);
@@ -431,6 +444,7 @@ void pgtk_web_apply(PgtkWebHost *host, const pam_desktop_web_view_state *state)
     bool source_changed = !host->has_state || host->source_kind != state->source_kind ||
                           strcmp(host->source, state->source.ptr) != 0;
     if (source_changed) {
+        shared->inline_source = state->source_kind == PAM_DESKTOP_WEB_SOURCE_HTML;
         switch (state->source_kind) {
         case PAM_DESKTOP_WEB_SOURCE_NONE: stop(host); break;
         case PAM_DESKTOP_WEB_SOURCE_URL:
@@ -443,7 +457,7 @@ void pgtk_web_apply(PgtkWebHost *host, const pam_desktop_web_view_state *state)
             break;
         }
     } else if (script_changed && shared->loaded && state->javascript) {
-        evaluate(webkit, host->view, state->injected_script.ptr);
+        evaluate_if_covered(shared, host->view, state->injected_script.ptr);
     }
     if (!host->has_state || host->scroll_enabled != state->scroll_enabled) {
         webkit->remove_all_style_sheets(host->content);

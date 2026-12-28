@@ -136,6 +136,9 @@ uint32_t pam_desktop_spacer_map_paragraph_index(const pam_desktop_spacer_map *ma
 extern const char PAM_DESKTOP_WEBVIEW_BRIDGE_SCRIPT[];
 /* `webview::navigation_allowed(allowed_hosts, url)`. */
 bool pam_desktop_webview_navigation_allowed(const pam_desktop_str_list *allowed_hosts, const char *url);
+/* `page_covered(allowed_hosts, url, inline_source)`: whether the page gets
+   the app's injected script (the rule of who may post). */
+bool pam_desktop_webview_page_covered(const pam_desktop_str_list *allowed_hosts, const char *url, bool inline_source);
 
 
 /* ---- AppKit additions (stage 8) ------------------------------------------- */

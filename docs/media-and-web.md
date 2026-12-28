@@ -225,7 +225,7 @@ On Linux the host loads WebKitGTK 6 (`libwebkitgtk-6.0.so.4`) the first time a `
 
 ### Bridge
 
-A page sends text to the application with `window.PamNative.postMessage(text)`. The application receives it in `onMessage`, together with the URL of the page:
+A page sends text to the application with `window.PamNative.postMessage(text)`. The application receives it in `onMessage`, together with the origin of the page that posted it:
 
 ```php
 WebView::make(<<<'HTML'
@@ -236,20 +236,28 @@ WebView::make(<<<'HTML'
     </script>
     HTML)
     ->injectedJavaScript("window.setCount({$this->count});")
-    ->onMessage(function (string $message, string $url): void {
+    ->onMessage(function (string $message, string $origin): void {
         $this->status = "Message: {$message}";
     });
 ```
 
-Only the main frame can post. An iframe has no `PamNative`, and what it posts to the engine's own handler (`window.webkit.messageHandlers.pam` on Linux and macOS) is dropped, so an iframe of another origin (an ad, a widget, a `data:` or sandboxed frame) never reaches `onMessage`. An iframe of the page's own origin can still call `parent.PamNative.postMessage`, as any script of the page can. `$url` is the URL of the main frame when the message arrived, so check it before acting on a message: with no allowed hosts, the main frame can be any page the user navigated to. A message may hold up to 1,048,576 characters.
+Only the main frame can post. An iframe has no `PamNative`, and what it posts to the engine's own handler (`window.webkit.messageHandlers.pam` on Linux and macOS) is dropped, so an iframe of another origin (an ad, a widget, a `data:` or sandboxed frame) never reaches `onMessage`. An iframe of the page's own origin can still call `parent.PamNative.postMessage`, as any script of the page can. `$origin` is the origin of the main frame when the message arrived: `https://example.com`, with the port when it is not the default one (`http://127.0.0.1:8000`), or `null` for inline HTML and other pages without a web origin. It is never a URL, so paths and query strings stay out of PHP. Compare it with the origin you expect before acting on a message: with no allowed hosts, the main frame can be any page the user navigated to.
+
+With `allowedHosts()`, only pages of those hosts post (any port, as for navigation). Inline HTML still posts, with the `null` origin, while the view shows it (its page is `about:blank`). A `blob:` or `data:` page that a listed site opened does not, even when the view started on inline HTML and navigated to that site. These are the same values and rules as `pushinbr/pam-native-webview` 0.3.0 on Android and iOS, so one component works on every surface.
+
+A message reaches PHP in one bridge event of at most 1 MiB (1,048,576 bytes), which holds the message as UTF-8 and its origin. The room for the message is that bound minus 26 bytes and the length of the origin: 1,048,546 bytes from inline HTML (`null`), 1,048,531 from `https://example.com`. In characters, that is about a million for ASCII, half as many for accented Latin text (2 bytes each) and a quarter for emoji (4 bytes each). A larger message is dropped by the host, which logs it and reports `WebView dropped a page message larger than 1048576 bytes` to `onError`. Send large data in pieces, or keep it in the page and send a reference.
+
+Before this release the second argument was the main frame's URL. A check on a URL prefix, such as `str_starts_with($url, 'https://example.com/')`, no longer matches: compare the origin instead (`$origin === 'https://example.com'`).
 
 ### Injected script
 
 The application talks to the page through `injectedJavaScript($script)`. The script is evaluated after every page load, and at once when its text changes on a loaded page. To run the same script again, make the text differ. The sample above pushes a counter into the page each time the state changes.
 
+With `allowedHosts()`, the script runs only on a page that may post (see [Bridge](#bridge)): a page of a listed host, or the view's own inline HTML while it is on screen. A `blob:` or `data:` page that a listed site opened does not get it, also after inline HTML navigated to that site, so state the script carries never reaches a page the application did not choose. Without hosts, every page gets it.
+
 ### Allowed hosts
 
-`allowedHosts(...$hosts)` limits navigation to those hosts, in the main frame and in iframes alike: exact matches, no wildcards. A navigation to another host is refused and reported through `onError` as "WebView blocked navigation to <host>". An iframe of a third party (an ad, a widget, a video) is blocked too, so list every host the page embeds. Without hosts, every page is allowed. `about:` and `data:` URLs always pass.
+`allowedHosts(...$hosts)` limits navigation to those hosts, in the main frame and in iframes alike: exact matches, no wildcards. A navigation to another host is refused and reported through `onError` as "WebView blocked navigation to <host>". An iframe of a third party (an ad, a widget, a video) is blocked too, so list every host the page embeds. Without hosts, every page is allowed. `about:` and `data:` URLs always pass, and so does a `blob:` URL made by a page of a listed host. Only `https` and `http` URLs are matched against the list: another scheme with a listed host after `://` (`file:`, `ftp:`, an application's protocol handler) is refused.
 
 A page that neither finishes nor fails within 30 seconds is stopped and reported through `onError`.
 

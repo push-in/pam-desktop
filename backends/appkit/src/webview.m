@@ -32,6 +32,8 @@ static NSString *address(WKWebView *view) { return view.URL.absoluteString ?: @"
     /* Evaluated after every page finish. */
     NSString *script;
     bool javascript;
+    /* The view shows inline HTML (its source is not a URL). */
+    bool inline_source;
     /* A main-frame page finished and nothing new started since. */
     bool loaded;
 }
@@ -56,16 +58,28 @@ static NSString *address(WKWebView *view) { return view.URL.absoluteString ?: @"
         [self emitKind:PAM_DESKTOP_WEB_VIEW_FAILED message:error.localizedDescription url:nil];
 }
 
-- (bool)allowed:(NSString *)url
+- (bool)allowed:(NSString *)url covering:(bool)covering
 {
     NSUInteger count = allowed_hosts.count;
     pam_desktop_str *items = calloc(count + 1, sizeof *items);
     for (NSUInteger i = 0; i < count; i++)
         items[i] = pab_str(allowed_hosts[i]);
     pam_desktop_str_list list = {items, count};
-    bool allowed = pam_desktop_webview_navigation_allowed(&list, url.UTF8String ?: "");
+    const char *text = url.UTF8String ?: "";
+    bool allowed = covering ? pam_desktop_webview_page_covered(&list, text, inline_source)
+                            : pam_desktop_webview_navigation_allowed(&list, text);
     free(items);
     return allowed;
+}
+
+- (bool)allowed:(NSString *)url { return [self allowed:url covering:false]; }
+
+/* The app's script runs only on a page that may post: not on another host's
+   page, nor on a blob: or data: page a listed site opened. */
+- (void)evaluate:(NSString *)source onPage:(WKWebView *)view
+{
+    if ([self allowed:address(view) covering:true])
+        evaluate(view, source ?: @"");
 }
 
 /* Permission prompts (camera, microphone) are denied. */
@@ -107,7 +121,7 @@ static NSString *address(WKWebView *view) { return view.URL.absoluteString ?: @"
 {
     loaded = true;
     if (javascript)
-        evaluate(view, script ?: @"");
+        [self evaluate:script onPage:view];
     [self emitKind:PAM_DESKTOP_WEB_VIEW_LOADED message:nil url:address(view)];
 }
 
@@ -287,6 +301,7 @@ static NSString *address(WKWebView *view) { return view.URL.absoluteString ?: @"
             current = source;
         }
         if (has_source) {
+            delegate->inline_source = kind == PAM_DESKTOP_WEB_SOURCE_HTML;
             switch (kind) {
             case PAM_DESKTOP_WEB_SOURCE_NONE: [page stopLoading]; break;
             case PAM_DESKTOP_WEB_SOURCE_URL: {
@@ -305,7 +320,7 @@ static NSString *address(WKWebView *view) { return view.URL.absoluteString ?: @"
                 break;
             }
         } else if (script_changed && delegate->loaded && next->javascript) {
-            evaluate(page, ns_string(next->injected_script));
+            [delegate evaluate:ns_string(next->injected_script) onPage:page];
         }
     }
     if (has_state)

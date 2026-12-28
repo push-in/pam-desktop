@@ -218,6 +218,20 @@ static void execute(ICoreWebView2 *webview, const char *script)
     IUnknown_Release((IUnknown *)handler);
 }
 
+/* The app's script runs only on a page that may post: not on another host's
+   page, nor on a blob: or data: page a listed site opened. */
+static void execute_if_covered(ICoreWebView2 *webview, const pam_desktop_web_view_state *state)
+{
+    char *url = source_of(webview);
+    bool inline_source = state->source_kind == PAM_DESKTOP_WEB_SOURCE_HTML;
+    if (pam_desktop_webview_page_covered(&state->allowed_hosts, url, inline_source)) {
+        char *script = cstr(state->injected_script);
+        execute(webview, script);
+        free(script);
+    }
+    free(url);
+}
+
 static void lock_scroll(ICoreWebView2 *webview, bool scroll_enabled)
 {
     execute(webview, scroll_enabled ? SCROLL_LOCK "(false);" : SCROLL_LOCK "(true);");
@@ -529,11 +543,8 @@ static HRESULT navigation_completed(w32_app *app, node_id id, ICoreWebView2 *web
     if (wanted) {
         if (!wanted->value.scroll_enabled)
             lock_scroll(webview, false);
-        if (wanted->value.javascript) {
-            char *script = cstr(wanted->value.injected_script);
-            execute(webview, script);
-            free(script);
-        }
+        if (wanted->value.javascript)
+            execute_if_covered(webview, &wanted->value);
         state_free(wanted);
     }
     char *url = source_of(webview);
@@ -991,11 +1002,8 @@ static void synchronize(w32_app *app, node_id id)
         }
     } else if (loaded) {
         bool script_changed = p && !str_same(p->injected_script, w->injected_script);
-        if (script_changed && w->javascript) {
-            char *script = cstr(w->injected_script);
-            execute(webview, script);
-            free(script);
-        }
+        if (script_changed && w->javascript)
+            execute_if_covered(webview, w);
         if (p && p->scroll_enabled != w->scroll_enabled)
             lock_scroll(webview, w->scroll_enabled);
     }

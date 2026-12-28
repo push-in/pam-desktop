@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### Changed
+
+- **`WebView::onMessage` receives the page's origin, not its URL, and
+  `allowedHosts()` also limits who posts.** This matches
+  `pushinbr/pam-native-webview` 0.3.0 on Android and iOS, so one PHP
+  component behaves the same on every surface. The second argument is the
+  origin of the main frame that posted: `https://example.com`, with the port
+  when it is not the default one (`http://127.0.0.1:8000`), or `null` for
+  inline HTML. Paths and query strings no longer reach PHP. With
+  `allowedHosts()`, a page of another host does not post. Neither does a
+  `data:`, `about:` or `blob:` page that a listed site opened, and none of
+  these pages gets `injectedJavaScript()`. **Migration:** compare the origin
+  (`$origin === 'https://example.com'`). A check on a URL prefix such as
+  `str_starts_with($url, 'https://example.com/')` no longer matches and
+  drops every message. The same rules apply on Linux, macOS and Windows: the
+  core applies them to what every backend reports from the main frame.
+  Inline HTML posts only while the view shows it: after it navigates to a
+  listed site, a `blob:` or `data:` page that site opens has the same `null`
+  origin but neither posts nor gets the script. With `allowedHosts()`,
+  navigation matches the list only for `https` and `http` URLs (and a
+  `blob:` URL made by such a page): `file://<listed host>/…` or another
+  scheme followed by a listed host is now refused.
+
 ### Fixed
 
 - **SSH: a disconnected session frees its place at once.** The session
@@ -11,6 +34,18 @@
   reached` (52 refusals instead of 10 in 10 waves of 17 connects). The place
   is now given back when the host takes the disconnect; at most 16 sessions
   may be closing at the same time.
+- **A large `WebView` message reaches `onMessage` or `onError`, never
+  neither.** The host counted its 1,048,576 limit in characters,
+  while PHP accepts an event of at most 1,048,576 bytes for the message and
+  its origin together. A message inside the documented limit but over that
+  bound (1,048,576 ASCII characters, 600,000 accented ones, 300,000 emoji)
+  made `Wire::decodeMap` throw in the worker: the message was lost, nothing
+  reached `onError`, and each one went to the `App::onError` listeners. The
+  host now measures the encoded event in bytes, logs a message that does
+  not fit and reports `WebView dropped a page message larger than 1048576
+  bytes` to `onError`. The room for the message is 1,048,546 bytes from
+  inline HTML and less from a longer origin
+  ([docs/media-and-web.md](docs/media-and-web.md#bridge)).
 - **Linux portable archives and `.deb` packages are reproducible again.** The
   scope id of a component's scoped CSS hashed the component's absolute path,
   and `pam desktop build` compiles in a fresh workspace each time

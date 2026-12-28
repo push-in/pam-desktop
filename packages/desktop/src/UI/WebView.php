@@ -68,6 +68,9 @@ final class WebView extends Element
     /**
      * A script evaluated after every page load, and at once when it changes
      * on a loaded page. To run the same script again, make the text differ.
+     * With allowedHosts(), only a page that may post gets it: a page of a
+     * listed host or the view's own inline HTML while it is on screen, never
+     * a blob: or data: page that a listed site opened.
      */
     public function injectedJavaScript(string $script): self
     {
@@ -86,7 +89,9 @@ final class WebView extends Element
 
     /**
      * Limits navigation to these hosts (exact match, no wildcards), in the
-     * main frame and in iframes. With no hosts, every page is allowed.
+     * main frame and in iframes. Only https and http URLs match a host;
+     * about:, data: and a listed page's blob: URLs also pass. With no hosts,
+     * every page is allowed.
      */
     public function allowedHosts(string ...$hosts): self
     {
@@ -123,10 +128,19 @@ final class WebView extends Element
     }
 
     /**
-     * A message from the main frame. `$url` is the main frame's URL when the
-     * message arrived: check it before trusting the message.
+     * A message from the main frame, posted with
+     * `window.PamNative.postMessage(text)`. The second argument is the origin
+     * of the page that posted it: `https://example.com`, with the port when
+     * it is not the default one (`http://127.0.0.1:8000`), or `null` for
+     * inline HTML. Compare it with the origin you expect before acting on the
+     * message.
      *
-     * @param Closure(string, string): mixed $handler receives the message and the page URL
+     * With `allowedHosts()`, only pages of those hosts (and the inline HTML
+     * of the source, while the view shows it) post. A message travels with its origin in one event of
+     * at most 1,048,576 bytes of UTF-8; a larger one is dropped by the host
+     * and reported to `onError()`.
+     *
+     * @param Closure(string, string): mixed $handler receives the message and the page origin
      */
     public function onMessage(Closure $handler): self
     {
@@ -135,6 +149,7 @@ final class WebView extends Element
             static function (string $payload) use ($handler): mixed {
                 $values = Wire::decodeMap($payload);
 
+                // The core sends the origin under the wire key `url`, as pam-native-webview does.
                 return $handler((string) ($values['message'] ?? ''), (string) ($values['url'] ?? ''));
             },
         );

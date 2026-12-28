@@ -11,6 +11,7 @@
 #include "pd_images.h"
 #include "pd_media.h"
 #include "pd_webview.h"
+#include "harness.h"
 #include "test.h"
 
 /* ---- backdrop.rs ------------------------------------------------------------------------ */
@@ -234,6 +235,18 @@ static void test_the_allow_list_matches_hosts_exactly(void) {
     CHECK(!pd_webview_navigation_allowed(hosts, 1, pd_str_c("https://sub.example.com/")));
     CHECK(!pd_webview_navigation_allowed(hosts, 1, pd_str_c("https://evil.test/?example.com")));
     CHECK(!pd_webview_navigation_allowed(hosts, 1, pd_str_c("mailto:a@example.com")));
+    /* Only a web page has a host: the same host after another scheme's
+     * "://" (a file share, an app's protocol handler) does not pass. */
+    CHECK(pd_webview_navigation_allowed(hosts, 1, pd_str_c("HTTPS://example.com/x")));
+    CHECK(!pd_webview_navigation_allowed(hosts, 1, pd_str_c("file://example.com/x")));
+    CHECK(!pd_webview_navigation_allowed(hosts, 1, pd_str_c("foo://example.com/x")));
+    CHECK(!pd_webview_navigation_allowed(hosts, 1, pd_str_c("search-ms://example.com/")));
+    CHECK(!pd_webview_navigation_allowed(hosts, 1, pd_str_c("ftp://example.com/")));
+    /* A blob: URL passes as the page that made it. */
+    CHECK(pd_webview_navigation_allowed(hosts, 1, pd_str_c("blob:https://example.com/7f3c")));
+    CHECK(!pd_webview_navigation_allowed(hosts, 1, pd_str_c("blob:https://evil.test/7f3c")));
+    CHECK(!pd_webview_navigation_allowed(hosts, 1, pd_str_c("blob:null/7f3c")));
+    CHECK(!pd_webview_navigation_allowed(hosts, 1, pd_str_c("blob:file://example.com/x")));
     pd_string message = {NULL, 0, 0};
     pd_webview_blocked_message(pd_str_c("https://evil.test/x"), &message);
     CHECK(pd_str_eq_c(pd_string_view(&message), "WebView blocked navigation to evil.test"));
@@ -247,6 +260,266 @@ static void test_the_allow_list_matches_hosts_exactly(void) {
     CHECK(pam_desktop_webview_navigation_allowed(&list, "  https://EXAMPLE.com/ "));
     CHECK(!pam_desktop_webview_navigation_allowed(&list, "https://evil.test/"));
     CHECK(strcmp(PAM_DESKTOP_WEBVIEW_BRIDGE_SCRIPT, PD_WEBVIEW_BRIDGE_SCRIPT) == 0);
+}
+
+static bool origin_is(const char *url, const char *expected) {
+    pd_string origin = {NULL, 0, 0};
+    pd_webview_origin_of(pd_str_c(url), &origin);
+    bool ok = pd_str_eq_c(pd_string_view(&origin), expected);
+    pd_string_free(&origin);
+    return ok;
+}
+
+static void test_a_page_origin_is_serialized_as_on_mobile(void) {
+    CHECK(origin_is("https://Example.com/path?q#f", "https://example.com"));
+    CHECK(origin_is("https://user:pa:ss@example.com:443/x", "https://example.com"));
+    CHECK(origin_is("http://example.com:80/", "http://example.com"));
+    CHECK(origin_is("http://10.0.2.2:8000/app", "http://10.0.2.2:8000"));
+    CHECK(origin_is("HTTPS://example.com:8443", "https://example.com:8443"));
+    CHECK(origin_is("http://[::1]:8080/", "http://[::1]:8080"));
+    CHECK(origin_is("https://[::1]/", "https://[::1]"));
+    CHECK(origin_is("about:blank", "null"));
+    CHECK(origin_is("data:text/html,<p>hi", "null"));
+    CHECK(origin_is("file:///home/a/index.html", "null"));
+    CHECK(origin_is("ftp://example.com/", "null"));
+    CHECK(origin_is("https:///nohost", "null"));
+    CHECK(origin_is("https://example.com:99999/", "null"));
+    CHECK(origin_is("https://example.com:8x/", "null"));
+    CHECK(origin_is("", "null"));
+}
+
+static void test_only_pages_of_allowed_hosts_post_messages(void) {
+    pd_str hosts[1] = {pd_str_c("example.com")};
+    CHECK(pd_webview_message_allowed(NULL, 0, pd_str_c("https://anything.test/"), false));
+    CHECK(pd_webview_message_allowed(NULL, 0, pd_str_c("data:text/html,x"), false));
+    CHECK(pd_webview_message_allowed(hosts, 1, pd_str_c("https://example.com:8443/a"), false));
+    CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("https://evil.test/?example.com"), false));
+    CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("https://sub.example.com/"), true));
+    /* An opaque origin is the app's own inline HTML, not a page a site opened. */
+    CHECK(pd_webview_message_allowed(hosts, 1, pd_str_c("about:blank"), true));
+    CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("about:blank"), false));
+    CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("data:text/html,x"), false));
+    /* A view that starts on inline HTML may navigate to a listed site, which
+     * opens a page with an opaque origin: that page is not the inline one. */
+    CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("blob:https://example.com/7f3c"), true));
+    CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("data:text/html,x"), true));
+    CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("about:srcdoc"), true));
+    CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("file:///tmp/x.html"), true));
+    CHECK(pd_webview_message_allowed(hosts, 1, pd_str_c(" ABOUT:BLANK#top "), true));
+    CHECK(pd_webview_message_allowed(hosts, 1, pd_str_c("about:blank?x"), true));
+    CHECK(!pd_webview_message_allowed(hosts, 1, pd_str_c("about:blankx"), true));
+}
+
+static void test_the_inline_page_is_about_blank(void) {
+    CHECK(pd_webview_inline_page(pd_str_c("about:blank")));
+    CHECK(pd_webview_inline_page(pd_str_c("About:Blank")));
+    CHECK(pd_webview_inline_page(pd_str_c("about:blank#a")));
+    CHECK(!pd_webview_inline_page(pd_str_c("about:blan")));
+    CHECK(!pd_webview_inline_page(pd_str_c("about:blank/x")));
+    CHECK(!pd_webview_inline_page(pd_str_c("blob:null/about:blank")));
+    CHECK(!pd_webview_inline_page(pd_str_c("")));
+}
+
+/* The backends ask before running the app's injected script: only a page
+ * that may post gets it, the rule of pd_webview_message_allowed. */
+static void test_the_injected_script_runs_only_on_covered_pages(void) {
+    pam_desktop_str abi_hosts[1] = {{"localhost", 9}};
+    pam_desktop_str_list list = {abi_hosts, 1};
+    pam_desktop_str_list none = {NULL, 0};
+    CHECK(pam_desktop_webview_page_covered(&none, "https://anything.test/", false));
+    CHECK(pam_desktop_webview_page_covered(&none, "blob:http://localhost:8765/7f3c", false));
+    CHECK(pam_desktop_webview_page_covered(&list, "http://LOCALHOST:8765/page.html", false));
+    CHECK(!pam_desktop_webview_page_covered(&list, "http://127.0.0.1:8765/page.html", false));
+    /* A page a listed site opened has an opaque origin: not the app's content. */
+    CHECK(!pam_desktop_webview_page_covered(&list, "blob:http://localhost:8765/7f3c", false));
+    CHECK(!pam_desktop_webview_page_covered(&list, "data:text/html,x", false));
+    CHECK(!pam_desktop_webview_page_covered(&list, "about:blank", false));
+    /* The app's own inline HTML is covered, even with allowed hosts. */
+    CHECK(pam_desktop_webview_page_covered(&list, "about:blank", true));
+    CHECK(!pam_desktop_webview_page_covered(&list, "http://127.0.0.1/", true));
+    /* Inline HTML that navigated to a listed site: the blob: or data: page
+     * the site opens is not the inline document. */
+    CHECK(!pam_desktop_webview_page_covered(&list, "blob:http://localhost:8765/45249dcc", true));
+    CHECK(!pam_desktop_webview_page_covered(&list, "data:text/html,x", true));
+    CHECK(pam_desktop_webview_page_covered(&list, "http://localhost:8765/blob.html", true));
+}
+
+/* The WebViews controller over one web view node: what PHP's onMessage and
+ * onError receive for a message the backend reports from the main frame. */
+typedef struct web_harness {
+    harness h;
+    pd_controller *views;
+} web_harness;
+
+static void web_harness_init(web_harness *w, const char *source, const char *hosts) {
+    tree_node nodes[2] = {
+        {1, 0, PD_KIND_COLUMN, {0}, {0, 0, 400, 300}},
+        {2, 1, PD_KIND_WEB_VIEW, {0}, {0, 0, 400, 300}},
+    };
+    pm_str(&nodes[1].props, PD_KEY_WEB_VIEW_SOURCE, source);
+    if (hosts) {
+        pm_str(&nodes[1].props, PD_KEY_WEB_VIEW_ALLOWED_HOSTS, hosts);
+    }
+    pm_bool(&nodes[1].props, PD_KEY_ON_WEB_VIEW_MESSAGE, true);
+    pm_bool(&nodes[1].props, PD_KEY_ON_WEB_VIEW_ERROR, true);
+    harness_init(&w->h, nodes, 2);
+    w->views = pd_web_views_new(NULL);
+    SETTLE(&w->h, pd_web_views_on_change, w->views);
+    pd_ctx ctx = harness_ctx(&w->h);
+    pd_web_views_after_commit(w->views, &ctx);
+    pd_out_events_clear(&w->h.events);
+}
+
+static void web_harness_free(web_harness *w) {
+    pd_web_views_free(w->views);
+    harness_free(&w->h);
+}
+
+static void web_post(web_harness *w, const char *message, size_t length, const char *url) {
+    pam_desktop_web_view_event event;
+    memset(&event, 0, sizeof event);
+    event.kind = PAM_DESKTOP_WEB_VIEW_MESSAGE;
+    event.message.ptr = message;
+    event.message.len = length;
+    event.url.ptr = url;
+    event.url.len = strlen(url);
+    pd_ctx ctx = harness_ctx(&w->h);
+    pd_web_views_on_event(w->views, &ctx, 2, &event);
+}
+
+/* The last event is `kind` with `key` = `expected`. */
+static bool web_emitted(const web_harness *w, uint16_t kind, const char *key, const char *expected) {
+    if (w->h.events.len == 0) {
+        return false;
+    }
+    const pd_out_event *last = &w->h.events.items[w->h.events.len - 1];
+    pd_wiremap map = {0};
+    if (last->kind != kind || pd_wiremap_decode(last->payload, last->payload_len, &map) != PD_WIREMAP_OK) {
+        return false;
+    }
+    pd_str text = {0};
+    bool ok = pd_wiremap_text(&map, key, &text) && pd_str_eq_c(text, expected);
+    pd_wiremap_free(&map);
+    return ok;
+}
+
+static void test_on_message_receives_the_origin_not_the_url(void) {
+    web_harness w;
+    web_harness_init(&w, "http://10.0.2.2:8000/app", NULL);
+    web_post(&w, "hello", 5, "http://10.0.2.2:8000/app/page?token=secret#x");
+    CHECK(w.h.events.len == 1);
+    CHECK(web_emitted(&w, PD_EVENT_WEBVIEW_MESSAGE, "message", "hello"));
+    CHECK(web_emitted(&w, PD_EVENT_WEBVIEW_MESSAGE, "url", "http://10.0.2.2:8000"));
+    web_post(&w, "x", 1, "https://example.com:443/");
+    CHECK(web_emitted(&w, PD_EVENT_WEBVIEW_MESSAGE, "url", "https://example.com"));
+    web_harness_free(&w);
+
+    web_harness_init(&w, "<p>inline</p>", NULL);
+    web_post(&w, "hi", 2, "about:blank");
+    CHECK(web_emitted(&w, PD_EVENT_WEBVIEW_MESSAGE, "url", "null"));
+    web_harness_free(&w);
+}
+
+static void test_with_allowed_hosts_only_their_pages_post(void) {
+    web_harness w;
+    web_harness_init(&w, "https://example.com/", "Example.com\nother.test");
+    web_post(&w, "ok", 2, "https://example.com/a");
+    CHECK(w.h.events.len == 1 && web_emitted(&w, PD_EVENT_WEBVIEW_MESSAGE, "url", "https://example.com"));
+    web_post(&w, "evil", 4, "https://evil.test/");
+    web_post(&w, "opened", 6, "data:text/html,<script>post()</script>");
+    web_post(&w, "blank", 5, "about:blank");
+    CHECK(w.h.events.len == 1);
+    web_harness_free(&w);
+
+    /* Inline HTML is the app's own page: it posts with the opaque origin. */
+    web_harness_init(&w, "<p>inline</p>", "example.com");
+    web_post(&w, "inline", 6, "about:blank");
+    CHECK(w.h.events.len == 1 && web_emitted(&w, PD_EVENT_WEBVIEW_MESSAGE, "url", "null"));
+    web_harness_free(&w);
+}
+
+/* A page message of `count` copies of `unit`, posted from `url`. */
+static void web_post_repeated(web_harness *w, const char *unit, size_t count, const char *url) {
+    size_t width = strlen(unit), length = width * count;
+    char *message = pd_xmalloc(length ? length : 1);
+    for (size_t i = 0; i < count; i++) {
+        memcpy(message + i * width, unit, width);
+    }
+    web_post(w, message, length, url);
+    free(message);
+}
+
+/* The bound is PHP's Wire::decodeMap one: 1 MiB of the encoded map, in
+ * bytes. The map is a u16 count, then per entry a u16 key length, the key,
+ * a tag byte and a u32 text length: 26 bytes plus the origin around the
+ * message. */
+static void test_the_message_payload_is_bounded_in_bytes_of_the_map(void) {
+    CHECK(PD_MAX_WIRE_MAP_BYTES == 1048576);
+    const char *origin = "https://example.com";
+    size_t fits = PD_MAX_WIRE_MAP_BYTES - 26 - strlen(origin);
+    char *big = pd_xmalloc(fits + 1);
+    memset(big, 'a', fits + 1);
+    size_t len = 0;
+    uint8_t *payload = pd_webview_message_payload((pd_str){big, fits}, pd_str_c(origin), &len);
+    CHECK(payload && len == PD_MAX_WIRE_MAP_BYTES);
+    pd_wiremap map = {0};
+    pd_str text = {0};
+    CHECK(payload && pd_wiremap_decode(payload, len, &map) == PD_WIREMAP_OK);
+    CHECK(pd_wiremap_text(&map, "message", &text) && text.len == fits);
+    CHECK(pd_wiremap_text(&map, "url", &text) && pd_str_eq_c(text, origin));
+    pd_wiremap_free(&map);
+    free(payload);
+
+    len = 7;
+    CHECK(pd_webview_message_payload((pd_str){big, fits + 1}, pd_str_c(origin), &len) == NULL && len == 0);
+    /* A longer origin leaves less room for the message. */
+    CHECK(pd_webview_message_payload((pd_str){big, fits}, pd_str_c("https://example.com:8443"), &len) == NULL);
+    free(big);
+}
+
+/* The QA's cases (push-in/pam-team#760): every message the host lets
+ * through decodes in PHP, and the rest reach onError instead of being lost
+ * in the worker. With the `https://example.com` origin, the room for the
+ * message is 1048576 - 45 = 1048531 bytes, whatever the characters. */
+static void test_a_message_over_the_limit_reaches_on_error(void) {
+    const char *url = "https://example.com/";
+    web_harness w;
+    web_harness_init(&w, url, NULL);
+    struct {
+        const char *unit;
+        size_t count;
+        bool delivered;
+    } cases[] = {
+        {"a", 1048531, true},          /* ASCII, at the limit */
+        {"a", 1048532, false},         /* one byte over */
+        {"a", 1048576, false},         /* 1,048,576 characters: the old limit let it through */
+        {"\xc3\xa9", 524265, true},   /* é: 1048530 bytes */
+        {"\xc3\xa9", 600000, false},  /* é: 600,000 characters, 1.2 MB */
+        {"\xf0\x9f\x98\x80", 262132, true},  /* emoji: 1048528 bytes */
+        {"\xf0\x9f\x98\x80", 262133, false}, /* emoji: 1048532 bytes */
+        {"\xf0\x9f\x98\x80", 300000, false}, /* emoji: 300,000 characters */
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        size_t before = w.h.events.len;
+        web_post_repeated(&w, cases[i].unit, cases[i].count, url);
+        CHECK(w.h.events.len == before + 1);
+        if (cases[i].delivered) {
+            const pd_out_event *last = &w.h.events.items[w.h.events.len - 1];
+            CHECK(last->kind == PD_EVENT_WEBVIEW_MESSAGE && last->payload_len <= PD_MAX_WIRE_MAP_BYTES);
+            CHECK(web_emitted(&w, PD_EVENT_WEBVIEW_MESSAGE, "url", "https://example.com"));
+        } else {
+            CHECK(web_emitted(&w, PD_EVENT_WEBVIEW_ERROR, "message", PD_WEBVIEW_MESSAGE_TOO_LARGE));
+        }
+    }
+    CHECK(pd_str_eq_c(pd_str_c(PD_WEBVIEW_MESSAGE_TOO_LARGE),
+                      "WebView dropped a page message larger than 1048576 bytes"));
+    web_harness_free(&w);
+
+    /* A page that may not post is not reported either. */
+    web_harness_init(&w, url, "example.com");
+    web_post_repeated(&w, "a", 1048576, "https://evil.test/");
+    CHECK(w.h.events.len == 0);
+    web_harness_free(&w);
 }
 
 /* ---- images.rs ------------------------------------------------------------------------------- */
@@ -454,6 +727,14 @@ const pd_test pd_media_tests[] = {
     {"drawing::the_content_rectangle_fits_the_image", test_the_content_rectangle_fits_the_image},
     {"webview::hosts_are_extracted_without_credentials_or_port", test_hosts_are_extracted_without_credentials_or_port},
     {"webview::the_allow_list_matches_hosts_exactly", test_the_allow_list_matches_hosts_exactly},
+    {"webview::a_page_origin_is_serialized_as_on_mobile", test_a_page_origin_is_serialized_as_on_mobile},
+    {"webview::only_pages_of_allowed_hosts_post_messages", test_only_pages_of_allowed_hosts_post_messages},
+    {"webview::the_inline_page_is_about_blank", test_the_inline_page_is_about_blank},
+    {"webview::the_injected_script_runs_only_on_covered_pages", test_the_injected_script_runs_only_on_covered_pages},
+    {"webview::on_message_receives_the_origin_not_the_url", test_on_message_receives_the_origin_not_the_url},
+    {"webview::with_allowed_hosts_only_their_pages_post", test_with_allowed_hosts_only_their_pages_post},
+    {"webview::the_message_payload_is_bounded_in_bytes_of_the_map", test_the_message_payload_is_bounded_in_bytes_of_the_map},
+    {"webview::a_message_over_the_limit_reaches_on_error", test_a_message_over_the_limit_reaches_on_error},
     {"images::source_sets_pick_the_closest_candidate", test_source_sets_pick_the_closest_candidate},
     {"images::data_uris_decode_base64_and_percent_forms", test_data_uris_decode_base64_and_percent_forms},
     {"images::asset_paths_stay_inside_the_bundle", test_asset_paths_stay_inside_the_bundle},
