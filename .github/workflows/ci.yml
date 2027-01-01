@@ -250,6 +250,12 @@ jobs:
           host=build/pam-desktop
           [ -x "$host" ] || host=build/pam-desktop.exe
           PAM_DESKTOP_HOST=$host scripts/e2e.sh
+      # A signed PKG build refuses an installer certificate that is not from
+      # the Developer ID G2 authority, here with self-signed test certificates
+      # in a temporary keychain; the G2 path is covered by fixtures.
+      - name: Signed PKG checks the installer certificate (macOS)
+        if: runner.os == 'macOS'
+        run: scripts/e2e-macos-pkg-signature.sh
       # On a machine without PHP the host installs the pinned official PHP,
       # and it replaces one it installed before that is older (8.5.12-1).
       - name: PHP installed by the host (Windows)
