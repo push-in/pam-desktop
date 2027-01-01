@@ -61,12 +61,39 @@ $assert($self['issuerName'] === $name && $self['issuerUnit'] === '', 'a self-sig
 $now = $soon['notAfter'] - 10 * 86400;
 $assert($g2['notAfter'] - $now === 365 * 86400 && $previous['notAfter'] - $now === 365 * 86400, 'the expiry is read');
 
-// One G2 certificate with the name: signed by name, no warning.
+// One G2 certificate with the name: no warning, and pkgbuild gets its SHA-1
+// hash, so it signs with the certificate checked here.
 $choice = InstallerIdentity::choose($name, [$other, $g2], $now, false);
-$assert($choice === ['sign' => $name, 'warnings' => []], 'a single G2 certificate signs by its name');
-// Also named by its SHA-1 hash, with spaces or colons and in lowercase.
+$assert($choice === ['sign' => $g2['sha1'], 'warnings' => []], 'a single G2 certificate is passed by its SHA-1 hash');
+// Also named by its SHA-1 hash, with spaces or colons and in lowercase:
+// pkgbuild gets the plain uppercase hash.
 $spaced = strtolower(implode(' ', str_split($g2['sha1'], 2)));
-$assert(InstallerIdentity::choose($spaced, $all, $now, false)['sign'] === $spaced, 'a SHA-1 hash names one certificate');
+$assert(InstallerIdentity::choose($spaced, $all, $now, false)['sign'] === $g2['sha1'], 'a SHA-1 hash with spaces names one certificate');
+$colons = implode(':', str_split($g2['sha1'], 2));
+$assert(InstallerIdentity::choose($colons, $all, $now, false)['sign'] === $g2['sha1'], 'a SHA-1 hash with colons is passed without them');
+
+// A part of the name, in any case, as pkgbuild --sign takes it: the
+// certificates with that one name, the G2 one by its SHA-1 hash.
+$choice = InstallerIdentity::choose('developer id installer: example corp', $all, $now, false);
+$assert($choice['sign'] === $g2['sha1'], 'a unique part of the name, in another case, resolves to the G2 certificate');
+$assert(count($choice['warnings']) === 1 && str_contains($choice['warnings'][0], "4 certificates are named '{$name}'"), 'the full name is reported');
+$assert(InstallerIdentity::choose('EXAMPLE CORP (ABCDE12345)', [$other, $g2], $now, false) === ['sign' => $g2['sha1'], 'warnings' => []], 'a part of the name with one certificate');
+// The same team's Developer ID Application certificate also contains the
+// part: the installer one is meant.
+$application = ['name' => 'Developer ID Application: Example Corp (ABCDE12345)', 'sha1' => str_repeat('A', 40)] + $g2;
+$assert(InstallerIdentity::choose('Example Corp (ABCDE12345)', [$application, $g2], $now, false)['sign'] === $g2['sha1'], 'an installer name wins over another kind of certificate');
+// A full name wins over a longer name that contains it.
+$short = ['name' => 'Developer ID Installer: Example Corp', 'sha1' => str_repeat('B', 40)] + $g2;
+$assert(InstallerIdentity::choose('developer id installer: EXAMPLE CORP', [$g2, $short], $now, false)['sign'] === $short['sha1'], 'a full name, in any case, wins over a name containing it');
+// A part of two installer names: refused, with the candidates.
+$labs = ['name' => 'Developer ID Installer: Example Corp Labs (FGHIJ67890)', 'sha1' => str_repeat('C', 40)] + $g2;
+$identityFails(static fn () => InstallerIdentity::choose('example corp', [$g2, $labs, $previous], $now, false),
+    "'example corp' is part of more than one certificate name",
+    "'{$name}' (SHA-1 {$g2['sha1']})", "'{$name}' (SHA-1 {$previous['sha1']})", "'{$labs['name']}' (SHA-1 {$labs['sha1']})",
+    "use the certificate's full Common Name or its SHA-1 (`security find-identity -v -p basic`)");
+// Two names and no installer among them: refused too.
+$development = ['name' => 'Apple Development: Example Corp (ABCDE12345)', 'sha1' => str_repeat('D', 40)] + $g2;
+$identityFails(static fn () => InstallerIdentity::choose('Example Corp', [$application, $development], $now, true), 'is part of more than one certificate name');
 
 // The old and the new certificate with the same name: the G2 one, by hash.
 $choice = InstallerIdentity::choose($name, [$previous, $g2], $now, false);
@@ -82,17 +109,18 @@ $identityFails(static fn () => InstallerIdentity::choose($name, [$previous], $no
 $identityFails(static fn () => InstallerIdentity::choose($name, [$self], $now, false), "is issued by '{$name}', not by the Developer ID Certification Authority G2");
 // With the escape variable: a warning, and the build goes on.
 $choice = InstallerIdentity::choose($name, [$self], $now, true);
-$assert($choice['sign'] === $name && count($choice['warnings']) === 1 && str_contains($choice['warnings'][0], 'macOS will not install the package from 2027-02-01; PAM_MACOS_INSTALLER_ALLOW_PREVIOUS_CA is set'), 'the escape variable turns the refusal into a warning');
+$assert($choice['sign'] === $self['sha1'] && count($choice['warnings']) === 1 && str_contains($choice['warnings'][0], 'macOS will not install the package from 2027-02-01; PAM_MACOS_INSTALLER_ALLOW_PREVIOUS_CA is set'), 'the escape variable turns the refusal into a warning');
 
 // Expiry: a warning within 30 days, with the date; expired is refused.
 $choice = InstallerIdentity::choose($name, [$soon], $now, false);
-$assert($choice['sign'] === $name && count($choice['warnings']) === 1 && str_contains($choice['warnings'][0], 'expires on '.gmdate('Y-m-d', $soon['notAfter'])) && str_contains($choice['warnings'][0], 'valid for one year'), 'a certificate expiring within 30 days is announced with its date');
+$assert($choice['sign'] === $soon['sha1'] && count($choice['warnings']) === 1 && str_contains($choice['warnings'][0], 'expires on '.gmdate('Y-m-d', $soon['notAfter'])) && str_contains($choice['warnings'][0], 'valid for one year'), 'a certificate expiring within 30 days is announced with its date');
 $identityFails(static fn () => InstallerIdentity::choose($name, [$soon], $soon['notAfter'] + 1, false), 'expired on '.gmdate('Y-m-d', $soon['notAfter']), 'renew the Developer ID Installer certificate');
 $identityFails(static fn () => InstallerIdentity::choose($name, [$self], $self['notAfter'] + 1, true), 'expired on');
 
 // Nothing named so.
-$identityFails(static fn () => InstallerIdentity::choose('Developer ID Installer: Nobody (ZZZZZZZZZZ)', $all, $now, false), "no certificate in the keychain search list is named or hashed 'Developer ID Installer: Nobody (ZZZZZZZZZZ)'");
-$identityFails(static fn () => InstallerIdentity::choose('Developer ID Installer: Example Corp', $all, $now, false), 'no certificate');
+$identityFails(static fn () => InstallerIdentity::choose('Developer ID Installer: Nobody (ZZZZZZZZZZ)', $all, $now, false), "no certificate in the keychain search list is named or hashed 'Developer ID Installer: Nobody (ZZZZZZZZZZ)'", InstallerIdentity::HINT);
+$identityFails(static fn () => InstallerIdentity::choose(str_repeat('0', 40), $all, $now, false), 'no certificate');
+$identityFails(static fn () => InstallerIdentity::choose('', $all, $now, false), 'no certificate');
 
 // After the build: the chain pkgutil prints.
 $pkgutil = static fn (string $name): string => (string) file_get_contents("{$identityFixtures}/pkgutil-{$name}.txt");

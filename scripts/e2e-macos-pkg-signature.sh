@@ -4,8 +4,9 @@
 # security, pkgbuild and pkgutil. A temporary keychain gets two self-signed
 # installer certificates with the same name; a self-signed certificate is
 # refused before the build, and with PAM_MACOS_INSTALLER_ALLOW_PREVIOUS_CA=1
-# the package is built (by SHA-1 hash, since the name is ambiguous) and its
-# chain is read back from pkgutil --check-signature. The G2 path needs an
+# the package is built (pkgbuild gets the SHA-1 hash of the certificate,
+# also when it is named by a part of its name or by a hash with colons) and
+# its chain is read back from pkgutil --check-signature. The G2 path needs an
 # Apple certificate, which CI does not have: tests/installer_identity.php
 # covers it with fixtures.
 #

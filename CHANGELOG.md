@@ -29,8 +29,11 @@
   previous Developer ID Certification Authority, and nothing checked which
   authority issued `PAM_MACOS_INSTALLER_IDENTITY`. `pam-desktop build --format
   pkg --sign` now reads the certificate from the keychain before `pkgbuild` and
-  stops unless the G2 authority issued it; when an old and a new certificate
-  share the name, it signs with the G2 one by its SHA-1 hash. It warns when the
+  stops unless the G2 authority issued it, and passes that certificate to
+  `pkgbuild` by its SHA-1 hash (when an old and a new certificate share the
+  name, the G2 one). The identity can still be a part of the name, in any
+  case, as `pkgbuild` takes it; a part that matches more than one certificate
+  name stops the build with the candidates. It warns when the
   certificate expires within 30 days (G2 certificates last one year), passes
   `--timestamp` to `pkgbuild`, and checks the G2 authority in the chain
   `pkgutil --check-signature` shows for the built package.

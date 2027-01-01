@@ -328,7 +328,7 @@ environment, outside the project.
 | Variable | Use |
 | --- | --- |
 | `PAM_MACOS_SIGNING_IDENTITY` | Developer ID identity for `codesign` (hardened runtime, timestamp) of the bundled binaries, the `.app` and the DMG |
-| `PAM_MACOS_INSTALLER_IDENTITY` | Developer ID Installer identity for `pkgbuild --sign` (timestamp), by name or SHA-1 hash; see [Installer certificate](#installer-certificate) |
+| `PAM_MACOS_INSTALLER_IDENTITY` | Developer ID Installer identity for `pkgbuild --sign` (timestamp): its common name, a part of it, or its SHA-1 hash; see [Installer certificate](#installer-certificate) |
 | `PAM_MACOS_NOTARY_PROFILE` | optional `notarytool` keychain profile: the DMG and the PKG are notarized and stapled |
 | `PAM_WINDOWS_CERTIFICATE_SHA1` | thumbprint of the Authenticode certificate for `signtool` (SHA-256, RFC 3161 timestamp) of every `.exe` and `.dll`, the MSIX and the MSI |
 | `PAM_WINDOWS_TIMESTAMP_URL` | timestamp server, DigiCert by default |
@@ -349,12 +349,19 @@ certificate with the same name, so a signed PKG build checks the certificate
 itself:
 
 - before `pkgbuild`, it reads the certificates of the keychain search list
-  (`security find-certificate -a -p`) that carry the name, or the SHA-1 hash,
-  in `PAM_MACOS_INSTALLER_IDENTITY`. Only one issued by the G2 authority
-  (issuer `Developer ID Certification Authority`, unit `G2`) is used; when
-  several carry the name, the G2 one valid the longest is passed to `pkgbuild`
-  by its SHA-1 hash, and the build says which. A certificate of the previous
-  authority, or of any other issuer, stops the build;
+  (`security find-certificate -a -p`) that `PAM_MACOS_INSTALLER_IDENTITY`
+  names: a SHA-1 hash (spaces and colons are fine), the full common name, or
+  a part of it, in any case. A part must belong to a single name (when it
+  also matches another kind of certificate of the team, such as
+  "Developer ID Application", the installer one is meant); otherwise the
+  build stops and lists the candidates with their SHA-1 hashes
+  (`security find-identity -v -p basic` shows them too);
+- only a certificate issued by the G2 authority (issuer `Developer ID
+  Certification Authority`, unit `G2`) is used, and `pkgbuild` gets it by its
+  SHA-1 hash, so it signs with the certificate checked. When several carry
+  the name, the G2 one valid the longest is chosen, and the build says which.
+  A certificate of the previous authority, or of any other issuer, stops the
+  build;
 - G2 certificates are valid for one year: the build warns, with the date, when
   the certificate expires within 30 days, and stops when it has expired;
 - after `pkgbuild`, `pkgutil --check-signature` must show the G2 authority in

@@ -47,12 +47,23 @@ $refused = static function (callable $run, string $needle) use ($fail): void {
 putenv(InstallerIdentity::ALLOW_VARIABLE);
 $refused(static fn () => InstallerIdentity::resolve($name), 'not by the Developer ID Certification Authority G2');
 
-// 2. With the escape variable the build goes on; two certificates carry the
-//    name, so pkgbuild gets the SHA-1 hash of one.
+// 2. With the escape variable the build goes on, and pkgbuild gets the
+//    SHA-1 hash of the certificate checked: from the full name, from a part
+//    of it in another case, and from the hash written with colons.
 putenv(InstallerIdentity::ALLOW_VARIABLE.'=1');
 $sign = InstallerIdentity::resolve($name);
 if (preg_match('/^[0-9A-F]{40}$/', $sign) !== 1) {
-    $fail("two certificates named '{$name}' should be passed by hash, got '{$sign}'");
+    $fail("'{$name}' should be passed by hash, got '{$sign}'");
+}
+$part = strtolower(substr($name, strlen('Developer ID Installer: ')));
+$fromPart = InstallerIdentity::resolve($part);
+if (preg_match('/^[0-9A-F]{40}$/', $fromPart) !== 1) {
+    $fail("'{$part}' should resolve to a hash, got '{$fromPart}'");
+}
+echo "'{$part}' resolves to {$fromPart}\n";
+$colons = implode(':', str_split(strtolower($sign), 2));
+if (($fromColons = InstallerIdentity::resolve($colons)) !== $sign) {
+    $fail("'{$colons}' should resolve to {$sign}, got '{$fromColons}'");
 }
 echo "pkgbuild --sign {$sign}\n";
 $root = "{$work}/root/Applications/Example.app/Contents";
@@ -74,9 +85,11 @@ if (count($chain) < 1 || $chain[0]['name'] !== $name || strlen($chain[0]['sha256
     $fail('the chain of pkgutil was not read: '.json_encode($chain));
 }
 $certificates = InstallerIdentity::certificates(Process::output(['security', 'find-certificate', '-a', '-p'])['stdout']);
-$signed = array_values(array_filter($certificates, static fn (array $certificate): bool => $certificate['sha1'] === $sign));
-if (count($signed) !== 1) {
-    $fail("the certificate {$sign} is not in the keychain list");
+foreach ([$sign, $fromPart] as $hash) {
+    $signed = array_values(array_filter($certificates, static fn (array $certificate): bool => $certificate['sha1'] === $hash && $certificate['name'] === $name));
+    if (count($signed) !== 1) {
+        $fail("the certificate {$hash} named '{$name}' is not in the keychain list");
+    }
 }
 InstallerIdentity::verifyPackage($package);
 echo "the escape variable lets the package through, with a warning\n";

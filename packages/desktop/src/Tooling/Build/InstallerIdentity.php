@@ -32,6 +32,8 @@ final class InstallerIdentity
     public const G2_SHA256 = 'f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a';
     /** SHA-256 of https://www.apple.com/certificateauthority/DeveloperIDCA.cer (expires 2027-02-01). */
     public const PREVIOUS_SHA256 = '7afc9d01a62f03a2de9637936d4afe68090d2de18d03f29c88cfb0b1ba63587f';
+    /** How to name the certificate when PAM_MACOS_INSTALLER_IDENTITY names none or several. */
+    public const HINT = "use the certificate's full Common Name or its SHA-1 (`security find-identity -v -p basic`)";
     /** G2 certificates are valid for one year: warn this long before the expiry. */
     public const EXPIRY_WARNING_SECONDS = 30 * 86400;
 
@@ -69,9 +71,17 @@ final class InstallerIdentity
     }
 
     /**
-     * Picks the certificate `identity` (a common name or a SHA-1 hash) names
-     * and returns what to pass to `pkgbuild --sign`: the identity as given
-     * when one certificate carries it, else the SHA-1 hash of the G2 one.
+     * Picks the certificate `identity` names and returns what to pass to
+     * `pkgbuild --sign`: always the SHA-1 hash of the chosen certificate, so
+     * `pkgbuild` signs with the one checked here.
+     *
+     * The identity is a SHA-1 hash (spaces and colons allowed) or a name, as
+     * `pkgbuild --sign` takes it: the full common name or a part of it, in
+     * any case. A full name wins; otherwise the part must belong to a single
+     * name (an installer name when it also matches other certificates, such
+     * as the "Developer ID Application" one of the same team). Several
+     * certificates with that name are an old and a renewed one: the G2 one
+     * valid the longest is chosen.
      *
      * @param list<array{sha1: string, name: string, issuerName: string, issuerUnit: string, notAfter: int}> $certificates
      * @return array{sign: string, warnings: list<string>}
@@ -80,24 +90,26 @@ final class InstallerIdentity
     public static function choose(string $identity, array $certificates, int $now, bool $allowOther): array
     {
         $hash = strtoupper(str_replace([' ', ':'], '', $identity));
-        $byHash = preg_match('/^[0-9A-F]{40}$/', $hash) === 1;
         $matches = [];
-        foreach ($certificates as $certificate) {
-            if ($byHash ? $certificate['sha1'] === $hash : $certificate['name'] === $identity) {
-                $matches[$certificate['sha1']] = $certificate;
+        if (preg_match('/^[0-9A-F]{40}$/', $hash) === 1) {
+            foreach ($certificates as $certificate) {
+                if ($certificate['sha1'] === $hash) {
+                    $matches[$certificate['sha1']] = $certificate;
+                }
             }
+        } else {
+            $matches = self::named($identity, $certificates);
         }
         if ($matches === []) {
-            throw new ToolingError("PAM_MACOS_INSTALLER_IDENTITY: no certificate in the keychain search list is named or hashed '{$identity}'");
+            throw new ToolingError("PAM_MACOS_INSTALLER_IDENTITY: no certificate in the keychain search list is named or hashed '{$identity}'; ".self::HINT);
         }
         $current = array_values(array_filter($matches, static fn (array $certificate): bool => self::isG2($certificate) && $certificate['notAfter'] > $now));
         usort($current, static fn (array $left, array $right): int => $right['notAfter'] <=> $left['notAfter']);
         $warnings = [];
         if ($current !== []) {
             $chosen = $current[0];
-            $sign = count($matches) === 1 ? $identity : $chosen['sha1'];
             if (count($matches) > 1) {
-                $warnings[] = count($matches)." certificates are named '{$identity}'; signing with the G2 one, SHA-1 {$chosen['sha1']}, valid until ".gmdate('Y-m-d', $chosen['notAfter']);
+                $warnings[] = count($matches)." certificates are named '{$chosen['name']}'; signing with the G2 one, SHA-1 {$chosen['sha1']}, valid until ".gmdate('Y-m-d', $chosen['notAfter']);
             }
         } elseif ($allowOther) {
             $valid = array_values(array_filter($matches, static fn (array $certificate): bool => $certificate['notAfter'] > $now));
@@ -105,7 +117,6 @@ final class InstallerIdentity
                 throw new ToolingError("the installer certificate '{$identity}' expired on ".gmdate('Y-m-d', max(array_column($matches, 'notAfter'))));
             }
             $chosen = $valid[0];
-            $sign = count($matches) === 1 ? $identity : $chosen['sha1'];
             $warnings[] = "the installer certificate '{$identity}' (SHA-1 {$chosen['sha1']}) is not issued by the ".self::AUTHORITY.' G2: macOS will not install the package from '.self::DEADLINE.'; '.self::ALLOW_VARIABLE.' is set, so the build goes on';
         } else {
             $expired = array_values(array_filter($matches, static fn (array $certificate): bool => self::isG2($certificate)));
@@ -123,7 +134,52 @@ final class InstallerIdentity
         if ($chosen['notAfter'] - $now < self::EXPIRY_WARNING_SECONDS) {
             $warnings[] = "the installer certificate '{$identity}' expires on ".gmdate('Y-m-d', $chosen['notAfter']).'; Developer ID certificates of the G2 authority are valid for one year, renew it before then';
         }
-        return ['sign' => $sign, 'warnings' => $warnings];
+        return ['sign' => $chosen['sha1'], 'warnings' => $warnings];
+    }
+
+    /**
+     * The certificates a name designates: those with that full common name
+     * (in any case), else those whose name contains it, when that is a single
+     * name (or a single installer name).
+     *
+     * @param list<array{sha1: string, name: string, issuerName: string, issuerUnit: string, notAfter: int}> $certificates
+     * @return array<string, array{sha1: string, name: string, issuerName: string, issuerUnit: string, notAfter: int}>
+     * @throws ToolingError
+     */
+    private static function named(string $identity, array $certificates): array
+    {
+        $needle = self::folded($identity);
+        if ($needle === '') {
+            return [];
+        }
+        $full = [];
+        $partial = [];
+        foreach ($certificates as $certificate) {
+            $name = self::folded($certificate['name']);
+            if ($name === $needle) {
+                $full[$certificate['sha1']] = $certificate;
+            } elseif ($name !== '' && str_contains($name, $needle)) {
+                $partial[$certificate['sha1']] = $certificate;
+            }
+        }
+        if ($full !== []) {
+            return $full;
+        }
+        $names = array_unique(array_column($partial, 'name'));
+        if (count($names) > 1) {
+            $installers = array_filter($partial, static fn (array $certificate): bool => str_contains(self::folded($certificate['name']), 'installer'));
+            if (count(array_unique(array_column($installers, 'name'))) === 1) {
+                return $installers;
+            }
+            $candidates = array_map(static fn (array $certificate): string => "'{$certificate['name']}' (SHA-1 {$certificate['sha1']})", array_values($partial));
+            throw new ToolingError("PAM_MACOS_INSTALLER_IDENTITY: '{$identity}' is part of more than one certificate name: ".implode(', ', $candidates).'; '.self::HINT);
+        }
+        return $partial;
+    }
+
+    private static function folded(string $text): string
+    {
+        return function_exists('mb_strtolower') ? mb_strtolower($text, 'UTF-8') : strtolower($text);
     }
 
     /**
