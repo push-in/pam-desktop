@@ -7757,5 +7757,6 @@ require __DIR__.'/terminal_element.php';
 require __DIR__.'/template_gaps.php';
 require __DIR__.'/tooling.php';
 require __DIR__.'/included_packages.php';
+require __DIR__.'/installer_identity.php';
 
 echo "Pam Desktop PHP SDK tests passed.\n";
