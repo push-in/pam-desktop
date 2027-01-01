@@ -336,12 +336,13 @@ Runs when a tag `v*` is pushed:
 
 1. Fails unless the tag is the version in `host/src/host.h` (`PAM_DESKTOP_VERSION`) and the `HOST_VERSION` of `packages/desktop/bin/pam-desktop`.
 2. Builds the host with `make` (release flags) for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin` and `x86_64-apple-darwin`, and with `make windows` in MSYS2 for `x86_64-pc-windows-msvc` (mingw-w64 GCC) and `aarch64-pc-windows-msvc` (llvm-mingw); the Windows archives keep the `msvc` names the launcher downloads. The Linux hosts are built on Ubuntu 22.04 (glibc 2.35, GTK 4.6), the oldest supported system, and the build fails if a host needs a newer glibc.
-3. Packs each one with `scripts/package-host.sh`.
+3. Packs each one with `scripts/package-host.sh`, uploads it, and reports the ID of its artifact and the SHA-256 of its archive as outputs of the job.
 4. Runs the checks of `ci.yml` beside the builds.
-5. Once every build passed, the `attest` job downloads the archives, requires exactly one archive and its `.sha256` per target, checks every checksum and attests the archives and their checksums.
-6. Once the checks and the attestations passed, publishes `pam-desktop-<version>-<target>.tar.gz` and its `.sha256` on the GitHub release of the tag. These are the files `vendor/bin/pam-desktop` downloads.
+5. Once every build passed, the `attest` job downloads the artifacts by the reported IDs, refuses a reported digest that is not for the exact release file name, checks the archives with `sha256sum --check --strict` against the digests the build legs reported (not against the `.sha256` that came in the same artifact) and attests only those archives, with a `.sha256` for each that it writes from the same digest line.
+6. Once the checks and the attestations passed, the publish job downloads the same artifacts one directory each and runs `scripts/release-assets.sh`. It fails unless there are exactly the six hosts of this version, each with its `.sha256`, and unless `gh attestation verify` finds for every archive a provenance attestation that `release.yml` made for this run's commit in this very run, naming that file with its digest. A file any other job of the run uploaded, or a genuine host of another run renamed, is refused. The `.sha256` files are computed again from the verified archives.
+7. Publishes `pam-desktop-<version>-<target>.tar.gz` and its `.sha256` from that verified directory on the GitHub release of the tag. These are the files `vendor/bin/pam-desktop` downloads. A manual run with `publish` unchecked stops before this step.
 
-The workflow token is read-only. Only the `attest` job gets OIDC and the attestations permission, and it checks nothing out and runs no code of the repository, of apt, MSYS2 or a toolchain: a compromised build tool cannot attest a file of its choosing. Only the publish job may write the release. No checkout keeps the token. Every action is pinned by commit, and Dependabot (`.github/dependabot.yml`) keeps the pins current.
+The workflow token is read-only. Only the `attest` job gets OIDC and the attestations permission, and it checks nothing out and runs no code of the repository, of apt, MSYS2 or a toolchain: a compromised build tool cannot attest a file of its choosing, and no other job can make an attestation the publish job accepts. Only the publish job may write the release and read attestations. No checkout keeps the token. Every action is pinned by commit, and Dependabot (`.github/dependabot.yml`) keeps the pins current.
 
 ### Packing a host by hand
 
@@ -354,6 +355,8 @@ scripts/package-host.sh <host binary> <output directory> <version> <target>
 `make package` builds `build/pam-desktop` and writes the archive to `build/dist`.
 
 The script writes `pam-desktop-<version>-<target>.tar.gz` and its `.sha256` in the output directory. The archive holds `pam-desktop-<version>-<target>/bin/pam-desktop` (`pam-desktop.exe` for a Windows target) next to `LICENSE` and `NOTICE`, with fixed owners, modes and dates (`SOURCE_DATE_EPOCH`, zero by default), so the same binary always gives the same archive. A binary that runs on the build machine must report the version it is packed as.
+
+`scripts/test-release-assets.sh` runs `scripts/release-assets.sh` against a stand-in `gh` (a swapped, extra, missing or symlinked host, a host attested by another run, a wrong checksum) and checks the contract of `release.yml`: only `attest` has OIDC and checks nothing out, the build legs report their artifact IDs and digests, `attest` and publish download by those IDs, and publish downloads, verifies and attaches in that order.
 
 `scripts/test-host-cache.sh` checks how the launcher prunes its cache: it keeps the host of the installed version and the two most recent other versions, and removes download directories left behind for more than a day.
 
