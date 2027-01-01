@@ -38,7 +38,7 @@ pam-native's for its startup):
   only win. The lead set the rule above for both hosts that day, and
   first frame joined the metrics.)
 
-Amendment of 13/12 (push-in/pam-team ADR 0029): "loss" needs the
+Amendment of 13/12: "loss" needs the
 interval's lower end above MARGIN percent of Rust's median, not just above
 0; between 0 and that it is a tie. MARGIN is 2%: the largest lower end a
 false loss reached (macOS Intel, run 48448166785 attempt 1, vscode content,

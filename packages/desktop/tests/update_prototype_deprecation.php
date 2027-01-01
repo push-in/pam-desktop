@@ -51,9 +51,9 @@ $assert(
 );
 
 /*
- * Today's behaviour, from the security report (push-in/pam-team#624). When the
- * anti-rollback of push-in/pam-team#225 is ported (sequence, expiry, expected
- * channel), these two expectations flip to a refusal.
+ * Today's behaviour, from the security report. When an anti-rollback check
+ * is ported (sequence, expiry, expected channel), these two expectations flip
+ * to a refusal.
  */
 $prototypeKeyPair = sodium_crypto_sign_keypair();
 $prototypeSecretKey = sodium_crypto_sign_secretkey($prototypeKeyPair);
@@ -79,13 +79,13 @@ $newerBuild = str_repeat('2', 64);
 $assert(
     UpdateVerifier::evaluate($olderJson, $olderSignature, $prototypePublicKey, $newerBuild, 0)->status
         === UpdateDecisionStatus::Approved,
-    'Known gap (#624): the prototype approves replaying an older signed manifest on a newer build.',
+    'Known gap: the prototype approves replaying an older signed manifest on a newer build.',
 );
 
 [$nightlyJson, $nightlySignature] = $prototypeSigned($newerBuild, UpdateChannel::Nightly);
 $assert(
     UpdateVerifier::evaluate($nightlyJson, $nightlySignature, $prototypePublicKey, $olderBuild, 0)->status
         === UpdateDecisionStatus::Approved,
-    'Known gap (#624): the prototype cannot be told the expected channel and approves any channel.',
+    'Known gap: the prototype cannot be told the expected channel and approves any channel.',
 );
 sodium_memzero($prototypeSecretKey);

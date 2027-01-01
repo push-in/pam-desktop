@@ -1,4 +1,4 @@
-"""Tests of abba.py's verdict and its margin (ADR 0029 in push-in/pam-team):
+"""Tests of abba.py's verdict and its margin:
 
     python3 -m unittest discover -s scripts/bench -p 'test_*.py'
 

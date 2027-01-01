@@ -6,7 +6,7 @@ use Pam\Desktop\Plugin\MovedToPlugin;
 use Pam\Desktop\Plugin\PluginException;
 
 // Phone-only capabilities are not part of the desktop core. No package
-// provides them on Packagist, so the message names none (card #591): it says
+// provides them on Packagist, so the message names none: it says
 // the capability is not in PAM Desktop and which class would provide it.
 $movedMessage = static function (string $legacy): string {
     try {

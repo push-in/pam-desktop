@@ -66,7 +66,7 @@ $assert(
 );
 // The same project in another directory (the CLI builds in a fresh
 // workspace each time) compiles to the same scope id in a dev run and packs
-// to the same bytes (push-in/pam-team#267).
+// to the same bytes.
 // The scope ids of the component's sheet and of its nested `@media` sheet.
 $scopeIdOf = static function (PamPhpComponent $component): string {
     $styles = json_decode((string) ($component->template->attributes['__pamStyles'] ?? ''), true);

@@ -1,5 +1,5 @@
 /* The bridge token of webview.c: only messages from the top frame's bridge
-   reach the application (push-in/pam-team#635). The live check, iframes in a
+   reach the application. The live check, iframes in a
    real WebKitGTK page, is examples/webview/tests/e2e.json. */
 #include "../src/gtk_backend.h"
 #include "test.h"

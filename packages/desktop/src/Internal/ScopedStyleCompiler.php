@@ -381,7 +381,7 @@ final class ScopedStyleCompiler
         ];
         // The source map names the project-relative path: the IR's
         // fingerprint, kept in the bundle, must not depend on where the
-        // project was built (push-in/pam-team#267).
+        // project was built.
         $compiledIr = StyleIrCompiler::compile($sheet, $irSource, self::scopeName($name));
 
         return [
@@ -602,8 +602,7 @@ final class ScopedStyleCompiler
      * to the project root (the directory holding composer.json), with `/`
      * separators, as the bundle's prebuilt components are keyed, followed by
      * the at-rule of a nested sheet. A dev run and a bundle built in any
-     * directory give the same id, and two builds of a project the same bytes
-     * (push-in/pam-team#267).
+     * directory give the same id, and two builds of a project the same bytes.
      */
     private static function scopeId(string $name): string
     {

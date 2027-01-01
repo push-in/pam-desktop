@@ -100,7 +100,7 @@ $application = Manifest::read($write('manifest-ok', ['applicationId' => 'com.exa
 $assert($application->version === '2' && $application->publisher === 'App' && $application->category === 'utility' && $application->executable() === 'app', 'shipping fills defaults');
 $assert($application->urlSchemes === ['app-link'], 'url schemes are kept');
 // A decimal version or build loses its trailing zeros in JSON (1.10 is 1.1):
-// refused, while a whole number keeps its digits (push-in/pam-team#267).
+// refused, while a whole number keeps its digits.
 foreach (['version' => ['1.10', '1.1'], 'build' => ['2.0', '2.0']] as $numberKey => [$numberText, $numberShown]) {
     $numberProject = "{$toolingDirectory}/manifest-decimal-{$numberKey}";
     @mkdir($numberProject, 0o700, true);
@@ -168,10 +168,10 @@ $pamInstallation = static function (string $layout) use ($toolingDirectory): str
     }
     if ($layout === 'static') {
         $files += ['libexec/pam-engine' => 'ELF engine', 'lib/libgcc_s.so.1' => 'ELF gcc', 'share/pam/icu/icudt70l.dat' => 'icu data',
-            // opened by the engine on first use (dlopen), so ldd does not list them (#613)
+            // opened by the engine on first use (dlopen), so ldd does not list them
             'lib/libavif.so.16' => 'ELF avif', 'lib/libsasl2.so.2' => 'ELF sasl', 'lib/libphp.a' => '!<arch>',
             'lib/php/extensions/ctype.so' => 'ELF ctype', 'lib/.hidden.so.1' => 'ELF hidden', 'lib/libavif.so.16.txt' => 'notes',
-            // PAM 2.2.34 and later (#614); THIRD-PARTY-NOTICES at the root is the same file
+            // PAM 2.2.34 and later; THIRD-PARTY-NOTICES at the root is the same file
             'share/pam/THIRD-PARTY-NOTICES' => "PHP License v3.01\nOpenSSL\n", 'THIRD-PARTY-NOTICES' => "PHP License v3.01\nOpenSSL\n"];
     }
     if ($layout !== '2.2.28') {
@@ -241,7 +241,7 @@ $assert(str_starts_with(Cli::usage('2.3.1'), "PAM Desktop 2.3.1\n\nusage:\n"), '
 // A data directory with a space, `%`, `$`, `"`, `` ` `` and `\` gets a quoted,
 // escaped Exec= path (Desktop Entry Specification), so `gio launch` and the
 // URL scheme work (but for the `%`, which GLib cannot start: a warning); one
-// with a line break is refused (push-in/pam-team#267).
+// with a line break is refused.
 if (PHP_OS_FAMILY !== 'Windows') {
     $installer = str_replace(
         ['@APP_ID@', '@EXECUTABLE@', '@ICON_THEME@', '@ICON_EXTENSION@'],
