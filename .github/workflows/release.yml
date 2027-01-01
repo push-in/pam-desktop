@@ -14,6 +14,10 @@ on:
       tag:
         description: "The tag to release (vX.Y.Z)"
         required: true
+      publish:
+        description: "Attach the hosts to the release (false: build, attest and verify only)"
+        type: boolean
+        default: true
 
 # Read-only by default. Only attest gets OIDC and attestations, and only
 # publish may write the release. The checks, apt, MSYS2, the toolchains and
@@ -56,6 +60,22 @@ jobs:
     needs: version
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    # Each leg reports the ID of its artifact and the SHA-256 line of its
+    # archive under keys of its own target: the outputs of a matrix job are
+    # shared by its legs, and a key two legs set keeps one of the values.
+    outputs:
+      x86_64_unknown_linux_gnu_artifact_id: ${{ steps.report.outputs.x86_64_unknown_linux_gnu_artifact_id }}
+      x86_64_unknown_linux_gnu_subject: ${{ steps.report.outputs.x86_64_unknown_linux_gnu_subject }}
+      aarch64_unknown_linux_gnu_artifact_id: ${{ steps.report.outputs.aarch64_unknown_linux_gnu_artifact_id }}
+      aarch64_unknown_linux_gnu_subject: ${{ steps.report.outputs.aarch64_unknown_linux_gnu_subject }}
+      aarch64_apple_darwin_artifact_id: ${{ steps.report.outputs.aarch64_apple_darwin_artifact_id }}
+      aarch64_apple_darwin_subject: ${{ steps.report.outputs.aarch64_apple_darwin_subject }}
+      x86_64_apple_darwin_artifact_id: ${{ steps.report.outputs.x86_64_apple_darwin_artifact_id }}
+      x86_64_apple_darwin_subject: ${{ steps.report.outputs.x86_64_apple_darwin_subject }}
+      x86_64_pc_windows_msvc_artifact_id: ${{ steps.report.outputs.x86_64_pc_windows_msvc_artifact_id }}
+      x86_64_pc_windows_msvc_subject: ${{ steps.report.outputs.x86_64_pc_windows_msvc_subject }}
+      aarch64_pc_windows_msvc_artifact_id: ${{ steps.report.outputs.aarch64_pc_windows_msvc_artifact_id }}
+      aarch64_pc_windows_msvc_subject: ${{ steps.report.outputs.aarch64_pc_windows_msvc_subject }}
     strategy:
       fail-fast: false
       matrix:
@@ -123,73 +143,141 @@ jobs:
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) scripts/package-host.sh \
             "${{ matrix.binary }}" dist \
             "${{ needs.version.outputs.version }}" "${{ matrix.target }}"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pam-desktop-${{ matrix.target }}
           path: dist/pam-desktop-*
           if-no-files-found: error
           retention-days: 14
+      - name: Report the archive to attest
+        id: report
+        working-directory: dist
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          archive="pam-desktop-${VERSION}-${TARGET}.tar.gz"
+          if command -v sha256sum >/dev/null 2>&1; then
+            digest=$(sha256sum "${archive}" | cut -d ' ' -f 1)
+          else
+            digest=$(shasum -a 256 "${archive}" | cut -d ' ' -f 1)
+          fi
+          key=${TARGET//-/_}
+          printf '%s_artifact_id=%s\n' "${key}" "${ARTIFACT_ID}" >>"${GITHUB_OUTPUT}"
+          printf '%s_subject=%s  %s\n' "${key}" "${digest}" "${archive}" >>"${GITHUB_OUTPUT}"
 
   attest:
     name: Attest the archives
     needs: [version, build]
     runs-on: ubuntu-24.04
     # The only job with OIDC and attestations. It checks nothing out and runs
-    # no code of this repository or of a build tool: it downloads the build
-    # artifacts, requires exactly one archive and its checksum per target of
-    # the build matrix, checks every checksum and attests the files.
+    # no code of this repository or of a build tool. Any job of the run can
+    # upload an artifact, or replace one by name, so it trusts only what the
+    # build legs reported: it downloads their artifacts by ID, checks the
+    # archives against the digests they computed (not against a .sha256 that
+    # came in the same artifact) and attests only those archives, and the
+    # .sha256 lines it writes from the same digests.
     permissions:
       contents: read
       id-token: write
       attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      X86_64_UNKNOWN_LINUX_GNU_SUBJECT: ${{ needs.build.outputs.x86_64_unknown_linux_gnu_subject }}
+      AARCH64_UNKNOWN_LINUX_GNU_SUBJECT: ${{ needs.build.outputs.aarch64_unknown_linux_gnu_subject }}
+      AARCH64_APPLE_DARWIN_SUBJECT: ${{ needs.build.outputs.aarch64_apple_darwin_subject }}
+      X86_64_APPLE_DARWIN_SUBJECT: ${{ needs.build.outputs.x86_64_apple_darwin_subject }}
+      X86_64_PC_WINDOWS_MSVC_SUBJECT: ${{ needs.build.outputs.x86_64_pc_windows_msvc_subject }}
+      AARCH64_PC_WINDOWS_MSVC_SUBJECT: ${{ needs.build.outputs.aarch64_pc_windows_msvc_subject }}
     steps:
+      - name: The build legs reported their artifacts and digests
+        env:
+          X86_64_UNKNOWN_LINUX_GNU_ARTIFACT_ID: ${{ needs.build.outputs.x86_64_unknown_linux_gnu_artifact_id }}
+          AARCH64_UNKNOWN_LINUX_GNU_ARTIFACT_ID: ${{ needs.build.outputs.aarch64_unknown_linux_gnu_artifact_id }}
+          AARCH64_APPLE_DARWIN_ARTIFACT_ID: ${{ needs.build.outputs.aarch64_apple_darwin_artifact_id }}
+          X86_64_APPLE_DARWIN_ARTIFACT_ID: ${{ needs.build.outputs.x86_64_apple_darwin_artifact_id }}
+          X86_64_PC_WINDOWS_MSVC_ARTIFACT_ID: ${{ needs.build.outputs.x86_64_pc_windows_msvc_artifact_id }}
+          AARCH64_PC_WINDOWS_MSVC_ARTIFACT_ID: ${{ needs.build.outputs.aarch64_pc_windows_msvc_artifact_id }}
+        run: |
+          for id in "${X86_64_UNKNOWN_LINUX_GNU_ARTIFACT_ID}" "${AARCH64_UNKNOWN_LINUX_GNU_ARTIFACT_ID}" "${AARCH64_APPLE_DARWIN_ARTIFACT_ID}" "${X86_64_APPLE_DARWIN_ARTIFACT_ID}" "${X86_64_PC_WINDOWS_MSVC_ARTIFACT_ID}" "${AARCH64_PC_WINDOWS_MSVC_ARTIFACT_ID}"; do
+            case "${id}" in
+              ''|*[!0-9]*) echo "::error::a build leg did not report the ID of its artifact"; exit 1 ;;
+            esac
+          done
+          # One "<sha256>  <archive>" line per target, the exact release name.
+          check() {
+            if ! [[ "$1" =~ ^[0-9a-f]{64}\ \ (.+)$ ]] || [ "${BASH_REMATCH[1]}" != "$2" ]; then
+              echo "::error::the build leg did not report the digest of $2"
+              exit 1
+            fi
+          }
+          check "${X86_64_UNKNOWN_LINUX_GNU_SUBJECT}" "pam-desktop-${VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          check "${AARCH64_UNKNOWN_LINUX_GNU_SUBJECT}" "pam-desktop-${VERSION}-aarch64-unknown-linux-gnu.tar.gz"
+          check "${AARCH64_APPLE_DARWIN_SUBJECT}" "pam-desktop-${VERSION}-aarch64-apple-darwin.tar.gz"
+          check "${X86_64_APPLE_DARWIN_SUBJECT}" "pam-desktop-${VERSION}-x86_64-apple-darwin.tar.gz"
+          check "${X86_64_PC_WINDOWS_MSVC_SUBJECT}" "pam-desktop-${VERSION}-x86_64-pc-windows-msvc.tar.gz"
+          check "${AARCH64_PC_WINDOWS_MSVC_SUBJECT}" "pam-desktop-${VERSION}-aarch64-pc-windows-msvc.tar.gz"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: pam-desktop-*
+          artifact-ids: ${{ needs.build.outputs.x86_64_unknown_linux_gnu_artifact_id }},${{ needs.build.outputs.aarch64_unknown_linux_gnu_artifact_id }},${{ needs.build.outputs.aarch64_apple_darwin_artifact_id }},${{ needs.build.outputs.x86_64_apple_darwin_artifact_id }},${{ needs.build.outputs.x86_64_pc_windows_msvc_artifact_id }},${{ needs.build.outputs.aarch64_pc_windows_msvc_artifact_id }}
           path: dist
           merge-multiple: true
-      - name: One archive and its checksum per target, and nothing else
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
+      - name: The downloaded archives are the ones the build legs hashed
+        id: subjects
         run: |
-          expected=$(
-            for target in \
-              x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu \
-              aarch64-apple-darwin x86_64-apple-darwin \
-              x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
-              printf 'pam-desktop-%s-%s.tar.gz\n' "${VERSION}" "${target}"
-              printf 'pam-desktop-%s-%s.tar.gz.sha256\n' "${VERSION}" "${target}"
-            done | LC_ALL=C sort
-          )
-          found=$(cd dist && find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort)
-          if [ "${found}" != "${expected}" ]; then
-            echo "::error::the build artifacts are not one archive and its checksum per target"
-            diff <(printf '%s\n' "${expected}") <(printf '%s\n' "${found}") || true
-            exit 1
-          fi
-          (cd dist && sha256sum --check --strict -- *.sha256)
+          printf '%s\n' "${X86_64_UNKNOWN_LINUX_GNU_SUBJECT}" "${AARCH64_UNKNOWN_LINUX_GNU_SUBJECT}" "${AARCH64_APPLE_DARWIN_SUBJECT}" "${X86_64_APPLE_DARWIN_SUBJECT}" "${X86_64_PC_WINDOWS_MSVC_SUBJECT}" "${AARCH64_PC_WINDOWS_MSVC_SUBJECT}" >"${RUNNER_TEMP}/archives.sha256"
+          (cd dist && sha256sum --check --strict -- "${RUNNER_TEMP}/archives.sha256")
+          # The .sha256 to attest are written from the reported lines, not
+          # taken from the artifacts: the same bytes publish attaches.
+          mkdir checksums
+          while IFS= read -r line; do
+            printf '%s\n' "${line}" >"checksums/${line:66}.sha256"
+          done <"${RUNNER_TEMP}/archives.sha256"
+          {
+            echo 'paths<<EOF_PATHS'
+            cut -c67- "${RUNNER_TEMP}/archives.sha256" | sed 's,^\(.*\)$,dist/\1\nchecksums/\1.sha256,'
+            echo 'EOF_PATHS'
+          } >>"${GITHUB_OUTPUT}"
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: |
-            dist/*.tar.gz
-            dist/*.sha256
+          subject-path: ${{ steps.subjects.outputs.paths }}
 
+  # The hosts are downloaded one directory per artifact, by the IDs the build
+  # legs reported, and attached only after scripts/release-assets.sh finds,
+  # for each, a provenance attestation of release.yml for this commit made in
+  # this run (only attest has id-token) that names the file with its digest.
+  # The .sha256 files it attaches are computed from the verified archives.
   publish:
     name: Publish the release
-    needs: [checks, build, attest]
+    needs: [version, checks, build, attest]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      attestations: read
     steps:
+      # scripts/release-assets.sh of the workflow's own commit (the one the
+      # attestations name), not of the tag: an older tag has none.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          path: dist
-          merge-multiple: true
+          artifact-ids: ${{ needs.build.outputs.x86_64_unknown_linux_gnu_artifact_id }},${{ needs.build.outputs.aarch64_unknown_linux_gnu_artifact_id }},${{ needs.build.outputs.aarch64_apple_darwin_artifact_id }},${{ needs.build.outputs.x86_64_apple_darwin_artifact_id }},${{ needs.build.outputs.x86_64_pc_windows_msvc_artifact_id }},${{ needs.build.outputs.aarch64_pc_windows_msvc_artifact_id }}
+          path: artifacts
+      - name: Only hosts this run built and attested
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: scripts/release-assets.sh artifacts "${VERSION}" release
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        if: github.event_name != 'workflow_dispatch' || inputs.publish
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            dist/pam-desktop-*.tar.gz
-            dist/pam-desktop-*.tar.gz.sha256
+            release/pam-desktop-*.tar.gz
+            release/pam-desktop-*.tar.gz.sha256
