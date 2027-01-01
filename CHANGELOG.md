@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.4.8 - 2026-12-31
 
 ### Fixed
 
@@ -30,7 +30,6 @@
 - **A decimal `version` or `build` in `pam-desktop.json` stops the build.**
   `"version": 1.10` shipped as version 1.1, older than 1.9 to the update
   feed. `pam desktop build` now asks for a string; whole numbers keep working.
-
 - **Linux bundles ship the libraries the PAM engine opens on first use.**
   From PAM 2.2.29, the engine opens some libraries of the installation's
   `lib/` only when a feature first needs them (`libavif.so.16` for
@@ -114,7 +113,6 @@
   state) is opened with `O_EXCL | O_NOFOLLOW`, so a link planted in its
   place fails the write instead of being followed. Secrets were already
   private (`SecureStorage`, `0700`/`0600`). Windows is unchanged.
-  push-in/pam-team#193
 - **`Pam\Desktop\Update\UpdateVerifier`, `SignedUpdateManifest` and
   `UpdateSlotManager` are now `@internal` and `@deprecated`.** They are a PHP
   prototype of bundle updates, copied from PAM Native, that PAM Desktop
@@ -123,7 +121,7 @@
   channel check, which makes them unsafe for an application to build its own
   updates on. Application updates are the host's native updater, driven by
   `Pam\Desktop\Updates`; `docs/updates.md` now says so. Nothing is removed
-  and no signature changes. push-in/pam-team#624
+  and no signature changes.
 - **Release: host archives are attested in a job of their own.** The build
   jobs, which run apt, MSYS2, the toolchains and `make`, no longer get an
   OIDC token. A new `attest` job, which checks nothing out, downloads the
@@ -131,7 +129,7 @@
   checks every checksum and attests them; publishing waits for it. A
   compromised build tool can no longer request a provenance attestation of
   `push-in/pam-desktop` for a file of its choosing. The archives, their
-  names and `gh attestation verify` are unchanged. push-in/pam-team#217
+  names and `gh attestation verify` are unchanged.
 
 ## 2.4.7 - 2026-12-18
 
@@ -146,7 +144,7 @@
   replaced after the same question as a first install (`--yes` or
   `PAM_DESKTOP_AUTO_INSTALL=1` answer it), with nothing downloaded before the
   answer. The archive's OpenSSL (`libcrypto-3-x64.dll`) moves from 3.5.9 to
-  3.5.10. push-in/pam-team#867
+  3.5.10.
 
 ## 2.4.6 - 2026-12-15
 
