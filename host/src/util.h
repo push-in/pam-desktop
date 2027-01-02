@@ -174,7 +174,7 @@ bool pam_is_file(const char *path); /* follows symlinks */
 bool pam_is_symlink(const char *path);
 /* `fs::create_dir_all`; 0 or an errno. */
 int pam_mkdir_all(const char *path, unsigned mode);
-/* A directory of the app's own data (board #193): created 0700 with any
+/* A directory of the app's own data: created 0700 with any
  * missing parents (the XDG base directory rule), and on POSIX an existing
  * one the user owns that group or others can enter becomes 0700. Existing
  * parents and directories of other owners are left alone. 0 or an errno. */

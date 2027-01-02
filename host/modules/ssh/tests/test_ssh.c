@@ -1107,7 +1107,7 @@ static void disconnect_session(pam_module *m, pam_wiremap *session)
     free(id);
 }
 
-/* requireKnownHostKey (board #372): the application gets the key of a server
+/* requireKnownHostKey: the application gets the key of a server
  * it has not confirmed, and the server gets no credential. */
 static void test_require_known_host_key(void)
 {
@@ -1193,7 +1193,7 @@ static void test_require_known_host_key(void)
     pam_terminal_hub_free(hub);
 }
 
-/* A disconnected session gives its place back at once (board #514): 16
+/* A disconnected session gives its place back at once: 16
  * sessions, a disconnect of each, then 17 connects right away: 16 open and
  * the 17th is refused, in each of 10 waves, while the closing sessions are still
  * saying goodbye. Threads stay bounded by SSH_MAX_THREADS. */

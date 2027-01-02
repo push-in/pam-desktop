@@ -22,7 +22,7 @@ CFLAGS_VENDOR = -std=c11 -D_DEFAULT_SOURCE -w -ffp-contract=off -fno-fast-math -
 	-Ivendor/monocypher -Ivendor/bearssl/inc -Ivendor/bearssl/src -Ivendor/sqlite $(OPT) $(SANITIZE) \
 	$(NO_FUNCTION_SANITIZER) $(CFLAGS)
 # The flags libsqlite3-sys 0.36 (`bundled`) compiles SQLite with, plus 0600
-# for the files SQLite creates (databases, journals; board #193).
+# for the files SQLite creates (databases, journals).
 SQLITE_FLAGS = -DSQLITE_DEFAULT_FILE_PERMISSIONS=0600 -DSQLITE_CORE -DSQLITE_DEFAULT_FOREIGN_KEYS=1 -DSQLITE_ENABLE_API_ARMOR \
 	-DSQLITE_ENABLE_COLUMN_METADATA -DSQLITE_ENABLE_DBSTAT_VTAB -DSQLITE_ENABLE_FTS3 \
 	-DSQLITE_ENABLE_FTS3_PARENTHESIS -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_JSON1 \

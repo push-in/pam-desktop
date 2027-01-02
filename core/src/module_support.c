@@ -844,7 +844,7 @@ static bool make_directory(const char *path) {
     return ok;
 #else
     /* Everything the core creates lives under the app's data or cache
-     * directory: private to the user, whatever the umask (board #193). */
+     * directory: private to the user, whatever the umask. */
     if (mkdir(path, 0700) == 0) {
         return true;
     }
@@ -1006,7 +1006,7 @@ bool pd_write_atomically(const char *path, const uint8_t *bytes, size_t len) {
     return ok;
 #else
     /* 0600 whatever the umask, and never through a link planted where the
-     * temporary goes (board #193). */
+     * temporary goes. */
     int flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC;
     int fd = open(temporary, flags, 0600);
     struct stat stale;

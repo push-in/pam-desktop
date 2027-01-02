@@ -752,7 +752,7 @@ static unsigned mode_of(const char *path) {
     return stat(path, &info) == 0 ? (unsigned)(info.st_mode & 07777) : 0xffffu;
 }
 
-/* Board #193: with umask 022, what the app stores is the user's alone:
+/* With umask 022, what the app stores is the user's alone:
  * storage.json 0600, the data directory and pam-files (and what Files
  * creates in it) 0700, a pam-files an older release left 0755 tightened,
  * and the parent the app did not create keeps its 0755. */

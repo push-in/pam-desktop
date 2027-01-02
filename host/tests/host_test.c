@@ -464,7 +464,7 @@ static unsigned mode_of(const char *path) {
     return stat(path, &status) == 0 ? (unsigned)(status.st_mode & 07777) : 0xffffu;
 }
 
-/* Board #193: data, cache and state are 0700 whatever the umask; a missing
+/* Data, cache and state are 0700 whatever the umask; a missing
  * parent is created 0700 (XDG base directory rule), an existing parent keeps
  * its mode, and a directory an older release left 0755 is tightened. */
 static void app_directories_are_private_to_the_user(void) {

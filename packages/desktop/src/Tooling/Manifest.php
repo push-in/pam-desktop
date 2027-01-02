@@ -330,7 +330,7 @@ final class Manifest
     /**
      * A string, or a whole number as its digits. A decimal number is refused:
      * JSON drops its trailing zeros, so `1.10` would ship as version 1.1, older
-     * than 1.9 to the update feed (push-in/pam-team#267).
+     * than 1.9 to the update feed.
      *
      * @throws ToolingError
      */
