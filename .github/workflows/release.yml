@@ -23,7 +23,7 @@ on:
 # publish may write the release. The checks, apt, MSYS2, the toolchains and
 # make run with a read-only token and no OIDC: a compromised build tool cannot
 # request a provenance attestation of this repository for a file of its
-# choosing (push-in/pam-team#217).
+# choosing.
 permissions:
   contents: read
 
