@@ -122,6 +122,18 @@
 
 ### Security
 
+- **A page in a `WebView` can no longer write files to disk.** On Linux
+  (WebKitGTK) a page saved files with a name and content of its choosing to
+  `~/Downloads` (or the home directory), with no prompt and nothing on screen:
+  `<a download>` with a `data:`, `blob:` or same-site URL, or a navigation to an
+  attachment. On Windows WebView2 downloaded to Downloads and offered "Open"
+  in its flyout. Every platform now refuses downloads as macOS already did,
+  and reports each to `onError` as "WebView blocked a download" (also on
+  macOS, which refused them silently). On Linux a navigation that turns into a
+  refused download no longer also reports "Frame load interrupted", as on
+  macOS. Windows needs WebView2 Runtime 92 or newer (`ICoreWebView2_4`); an
+  older runtime keeps its default and logs it. (push-in/pam-team#1379)
+
 - **Linux and macOS: the app's data is private to the user.** The data,
   cache and state directories, `pam-files/` and `pam-databases/` were
   created `0777` and `storage.json` and the SQLite databases `0666`/`0644`,

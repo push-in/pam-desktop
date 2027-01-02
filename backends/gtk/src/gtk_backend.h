@@ -471,6 +471,8 @@ void pgtk_media_destroy(PgtkMediaHost *host);
 /* ---- webview.rs ------------------------------------------------------------ */
 
 extern const char PGTK_WEBVIEW_UNAVAILABLE[];
+/* The onError message of a refused download (push-in/pam-team#1379). */
+extern const char PGTK_WEB_DOWNLOAD_BLOCKED[];
 typedef struct PgtkWebHost PgtkWebHost;
 PgtkWebHost *pgtk_web_new(pam_desktop_node_id id, PamView *container, pam_desktop_event_queue *events);
 GtkWidget *pgtk_web_widget(PgtkWebHost *host);

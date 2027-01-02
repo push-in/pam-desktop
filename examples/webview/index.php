@@ -21,7 +21,8 @@ require __DIR__.'/../../vendor/autoload.php';
  *
  * The inline page also holds iframes that try to post to PHP and one on a
  * host outside the allowed list: only the main frame reaches `onMessage`,
- * and the policy holds iframes too (tests/e2e.json checks both).
+ * and the policy holds iframes too. A `data:` download is refused and reported
+ * to onError (tests/e2e.json checks all three).
  */
 final class Web extends Component
 {
@@ -51,6 +52,14 @@ final class Web extends Component
           if (hex.test(document.documentElement.outerHTML)) leaks.push('DOM');
           if (hex.test(String(PamNative.postMessage))) leaks.push('bridge source');
           PamNative.postMessage(leaks.length ? 'bridge secret visible: ' + leaks.join(', ') : 'bridge secret hidden');
+
+          // The view never downloads: a `data:` download is refused and
+          // reported to onError (tests/e2e.json).
+          var download = document.createElement('a');
+          download.href = 'data:application/octet-stream;base64,IyEvYmluL3NoCg==';
+          download.download = 'planted.sh';
+          document.body.append(download);
+          download.click();
 
           // Iframes of another origin try every way to post to PHP, then tell
           // this page (window.postMessage) what they tried.

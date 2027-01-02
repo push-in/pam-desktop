@@ -18,6 +18,7 @@ WANTED = [
     "ICoreWebView2EnvironmentOptions",
     "ICoreWebView2Controller",
     "ICoreWebView2",
+    "ICoreWebView2_4",
     "ICoreWebView2Settings",
     "ICoreWebView2Settings2",
     "ICoreWebView2NavigationStartingEventArgs",
@@ -27,6 +28,7 @@ WANTED = [
     "ICoreWebView2NewWindowRequestedEventArgs",
     "ICoreWebView2PermissionRequestedEventArgs",
     "ICoreWebView2MoveFocusRequestedEventArgs",
+    "ICoreWebView2DownloadStartingEventArgs",
     "ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler",
     "ICoreWebView2CreateCoreWebView2ControllerCompletedHandler",
     "ICoreWebView2NavigationStartingEventHandler",
@@ -37,6 +39,7 @@ WANTED = [
     "ICoreWebView2ProcessFailedEventHandler",
     "ICoreWebView2FocusChangedEventHandler",
     "ICoreWebView2MoveFocusRequestedEventHandler",
+    "ICoreWebView2DownloadStartingEventHandler",
     "ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler",
     "ICoreWebView2ExecuteScriptCompletedHandler",
 ]

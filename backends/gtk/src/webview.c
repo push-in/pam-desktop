@@ -9,6 +9,8 @@
 #include <string.h>
 #include <sys/random.h>
 
+const char PGTK_WEB_DOWNLOAD_BLOCKED[] = "WebView blocked a download";
+
 const char PGTK_WEBVIEW_UNAVAILABLE[] = "WebView needs WebKitGTK 6 (libwebkitgtk-6.0.so.4), which is not installed";
 
 #define LIBRARY "libwebkitgtk-6.0.so.4"
@@ -23,8 +25,9 @@ const char PGTK_WEBVIEW_UNAVAILABLE[] = "WebView needs WebKitGTK 6 (libwebkitgtk
 /* WebKitPolicyDecisionType. */
 #define POLICY_NAVIGATION_ACTION 0
 #define POLICY_NEW_WINDOW_ACTION 1
-/* WebKitNetworkError. */
+/* WebKitNetworkError, WebKitPolicyError. */
 #define NETWORK_ERROR_CANCELLED 302
+#define POLICY_ERROR_FRAME_LOAD_INTERRUPTED 102
 
 typedef const char *const *Strings;
 
@@ -33,6 +36,7 @@ typedef struct {
     GType web_view_type;
     GType navigation_decision_type;
     GQuark network_error;
+    GQuark policy_error;
     GObject *(*content_manager_new)(void);
     void (*add_script)(GObject *, void *);
     gboolean (*register_handler)(GObject *, const char *, const char *);
@@ -52,6 +56,9 @@ typedef struct {
     GObject *(*action_request)(void *);
     const char *(*request_uri)(GObject *);
     void (*permission_deny)(GObject *);
+    GObject *(*network_session)(GObject *);
+    GObject *(*download_web_view)(GObject *);
+    void (*download_cancel)(GObject *);
     char *(*value_to_string)(GObject *);
 } WebKit;
 
@@ -69,10 +76,11 @@ static bool load(WebKit *webkit)
         memcpy(&field, &pointer, sizeof pointer);                                                                      \
     } while (0)
     GType (*web_view_type)(void), (*navigation_decision_type)(void);
-    GQuark (*network_error)(void);
+    GQuark (*network_error)(void), (*policy_error)(void);
     SYMBOL(web_view_type, "webkit_web_view_get_type");
     SYMBOL(navigation_decision_type, "webkit_navigation_policy_decision_get_type");
     SYMBOL(network_error, "webkit_network_error_quark");
+    SYMBOL(policy_error, "webkit_policy_error_quark");
     SYMBOL(webkit->content_manager_new, "webkit_user_content_manager_new");
     SYMBOL(webkit->add_script, "webkit_user_content_manager_add_script");
     SYMBOL(webkit->register_handler, "webkit_user_content_manager_register_script_message_handler");
@@ -92,12 +100,16 @@ static bool load(WebKit *webkit)
     SYMBOL(webkit->action_request, "webkit_navigation_action_get_request");
     SYMBOL(webkit->request_uri, "webkit_uri_request_get_uri");
     SYMBOL(webkit->permission_deny, "webkit_permission_request_deny");
+    SYMBOL(webkit->network_session, "webkit_web_view_get_network_session");
+    SYMBOL(webkit->download_web_view, "webkit_download_get_web_view");
+    SYMBOL(webkit->download_cancel, "webkit_download_cancel");
     /* Also found in the libraries WebKitGTK depends on (libjavascriptcoregtk). */
     SYMBOL(webkit->value_to_string, "jsc_value_to_string");
 #undef SYMBOL
     webkit->web_view_type = web_view_type();
     webkit->navigation_decision_type = navigation_decision_type();
     webkit->network_error = network_error();
+    webkit->policy_error = policy_error();
     return true;
 }
 
@@ -132,6 +144,10 @@ typedef struct {
 struct PgtkWebHost {
     Shared *shared;
     GObject *view;
+    /* The network session's download-started handler, removed on destroy:
+       the session outlives the view. */
+    GObject *session;
+    gulong download_handler;
     GtkWidget *widget;
     GObject *content;
     bool has_state;
@@ -286,8 +302,12 @@ static gboolean load_failed(GObject *view, int load_event, const char *uri, GErr
     Shared *shared = data;
     if (!error)
         return FALSE;
-    /* A stopped load (timeout, new source) is not a failure of the page. */
-    bool cancelled = error->domain == shared->webkit->network_error && error->code == NETWORK_ERROR_CANCELLED;
+    /* A stopped load (timeout, new source) is not a failure of the page, nor
+       a navigation that became a refused download (reported on its own), as
+       on macOS. */
+    bool cancelled = (error->domain == shared->webkit->network_error && error->code == NETWORK_ERROR_CANCELLED) ||
+                     (error->domain == shared->webkit->policy_error &&
+                      error->code == POLICY_ERROR_FRAME_LOAD_INTERRUPTED);
     if (!cancelled)
         push_web(shared, PAM_DESKTOP_WEB_VIEW_FAILED, error->message, "");
     return FALSE;
@@ -334,6 +354,28 @@ static gboolean permission_request(GObject *view, GObject *request, gpointer dat
         return FALSE;
     shared->webkit->permission_deny(request);
     return TRUE;
+}
+
+/* The view never downloads, as on macOS and Windows (push-in/pam-team#1379).
+   Every way a page starts one ends here: `<a download>` with a `data:`,
+   `blob:` or http URL, and a response WebKit would not show (an attachment,
+   an unknown type), which the default response policy turns into a
+   download. Each is cancelled before it picks a destination and reported to
+   onError. The network session may be shared with other views: each handler
+   only takes its own view's downloads. */
+static void download_started(GObject *session, GObject *download, gpointer data)
+{
+    Shared *shared = data;
+    if (!download)
+        return;
+    GObject *view = g_weak_ref_get(&shared->view);
+    bool ours = view && shared->webkit->download_web_view(download) == view;
+    if (view)
+        g_object_unref(view);
+    if (!ours)
+        return;
+    shared->webkit->download_cancel(download);
+    push_web(shared, PAM_DESKTOP_WEB_VIEW_FAILED, PGTK_WEB_DOWNLOAD_BLOCKED, "");
 }
 
 /* NULL when WebKitGTK is not installed. */
@@ -384,6 +426,12 @@ PgtkWebHost *pgtk_web_new(pam_desktop_node_id id, PamView *container, pam_deskto
     g_signal_connect_data(view, "permission-request", G_CALLBACK(permission_request), shared_ref(shared),
                           shared_unref, 0);
     PgtkWebHost *host = g_new0(PgtkWebHost, 1);
+    GObject *session = webkit->network_session(view);
+    if (session) {
+        host->session = g_object_ref(session);
+        host->download_handler = g_signal_connect_data(session, "download-started", G_CALLBACK(download_started),
+                                                       shared_ref(shared), shared_unref, 0);
+    }
     host->shared = shared;
     host->view = view;
     host->widget = GTK_WIDGET(view);
@@ -398,6 +446,10 @@ static void stop(PgtkWebHost *host) { host->shared->webkit->stop_loading(host->v
 void pgtk_web_destroy(PgtkWebHost *host)
 {
     stop(host);
+    if (host->session) {
+        g_signal_handler_disconnect(host->session, host->download_handler);
+        g_object_unref(host->session);
+    }
     gtk_widget_unparent(host->widget);
     g_object_unref(host->view);
     g_object_unref(host->content);

@@ -126,6 +126,87 @@ typedef struct pd_ICoreWebView2_Vtbl {
 } pd_ICoreWebView2_Vtbl;
 static const GUID PD_IID_ICoreWebView2 = {0x76eceacb, 0x0462, 0x4d94, {0xac, 0x83, 0x42, 0x3a, 0x67, 0x93, 0x77, 0x5e}};
 
+typedef struct pd_ICoreWebView2_4_Vtbl {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *This, const GUID *, void **);
+    ULONG (STDMETHODCALLTYPE *AddRef)(void *This);
+    ULONG (STDMETHODCALLTYPE *Release)(void *This);
+    HRESULT (STDMETHODCALLTYPE *Settings)(void *This, void * *);
+    HRESULT (STDMETHODCALLTYPE *Source)(void *This, LPWSTR *);
+    HRESULT (STDMETHODCALLTYPE *Navigate)(void *This, LPCWSTR);
+    HRESULT (STDMETHODCALLTYPE *NavigateToString)(void *This, LPCWSTR);
+    HRESULT (STDMETHODCALLTYPE *add_NavigationStarting)(void *This, void *, INT64 *);
+    HRESULT (STDMETHODCALLTYPE *remove_NavigationStarting)(void *This, INT64);
+    HRESULT (STDMETHODCALLTYPE *add_ContentLoading)(void *This, void *, INT64 *);
+    HRESULT (STDMETHODCALLTYPE *remove_ContentLoading)(void *This, INT64);
+    HRESULT (STDMETHODCALLTYPE *add_SourceChanged)(void *This, void *, INT64 *);
+    HRESULT (STDMETHODCALLTYPE *remove_SourceChanged)(void *This, INT64);
+    HRESULT (STDMETHODCALLTYPE *add_HistoryChanged)(void *This, void *, INT64 *);
+    HRESULT (STDMETHODCALLTYPE *remove_HistoryChanged)(void *This, INT64);
+    HRESULT (STDMETHODCALLTYPE *add_NavigationCompleted)(void *This, void *, INT64 *);
+    HRESULT (STDMETHODCALLTYPE *remove_NavigationCompleted)(void *This, INT64);
+    HRESULT (STDMETHODCALLTYPE *add_FrameNavigationStarting)(void *This, void *, INT64 *);
+    HRESULT (STDMETHODCALLTYPE *remove_FrameNavigationStarting)(void *This, INT64);
+    HRESULT (STDMETHODCALLTYPE *add_FrameNavigationCompleted)(void *This, void *, INT64 *);
+    HRESULT (STDMETHODCALLTYPE *remove_FrameNavigationCompleted)(void *This, INT64);
+    HRESULT (STDMETHODCALLTYPE *add_ScriptDialogOpening)(void *This, void *, INT64 *);
+    HRESULT (STDMETHODCALLTYPE *remove_ScriptDialogOpening)(void *This, INT64);
+    HRESULT (STDMETHODCALLTYPE *add_PermissionRequested)(void *This, void *, INT64 *);
+    HRESULT (STDMETHODCALLTYPE *remove_PermissionRequested)(void *This, INT64);
+    HRESULT (STDMETHODCALLTYPE *add_ProcessFailed)(void *This, void *, INT64 *);
+    HRESULT (STDMETHODCALLTYPE *remove_ProcessFailed)(void *This, INT64);
+    HRESULT (STDMETHODCALLTYPE *AddScriptToExecuteOnDocumentCreated)(void *This, LPCWSTR, void *);
+    HRESULT (STDMETHODCALLTYPE *RemoveScriptToExecuteOnDocumentCreated)(void *This, LPCWSTR);
+    HRESULT (STDMETHODCALLTYPE *ExecuteScript)(void *This, LPCWSTR, void *);
+    HRESULT (STDMETHODCALLTYPE *CapturePreview)(void *This, INT32, void *, void *);
+    HRESULT (STDMETHODCALLTYPE *Reload)(void *This);
+    HRESULT (STDMETHODCALLTYPE *PostWebMessageAsJson)(void *This, LPCWSTR);
+    HRESULT (STDMETHODCALLTYPE *PostWebMessageAsString)(void *This, LPCWSTR);
+    HRESULT (STDMETHODCALLTYPE *add_WebMessageReceived)(void *This, void *, INT64 *);
+    HRESULT (STDMETHODCALLTYPE *remove_WebMessageReceived)(void *This, INT64);
+    HRESULT (STDMETHODCALLTYPE *CallDevToolsProtocolMethod)(void *This, LPCWSTR, LPCWSTR, void *);
+    HRESULT (STDMETHODCALLTYPE *BrowserProcessId)(void *This, UINT32 *);
+    HRESULT (STDMETHODCALLTYPE *CanGoBack)(void *This, BOOL *);
+    HRESULT (STDMETHODCALLTYPE *CanGoForward)(void *This, BOOL *);
+    HRESULT (STDMETHODCALLTYPE *GoBack)(void *This);
+    HRESULT (STDMETHODCALLTYPE *GoForward)(void *This);
+    HRESULT (STDMETHODCALLTYPE *GetDevToolsProtocolEventReceiver)(void *This, LPCWSTR, void * *);
+    HRESULT (STDMETHODCALLTYPE *Stop)(void *This);
+    HRESULT (STDMETHODCALLTYPE *add_NewWindowRequested)(void *This, void *, INT64 *);
+    HRESULT (STDMETHODCALLTYPE *remove_NewWindowRequested)(void *This, INT64);
+    HRESULT (STDMETHODCALLTYPE *add_DocumentTitleChanged)(void *This, void *, INT64 *);
+    HRESULT (STDMETHODCALLTYPE *remove_DocumentTitleChanged)(void *This, INT64);
+    HRESULT (STDMETHODCALLTYPE *DocumentTitle)(void *This, LPWSTR *);
+    void *AddHostObjectToScript;
+    HRESULT (STDMETHODCALLTYPE *RemoveHostObjectFromScript)(void *This, LPCWSTR);
+    HRESULT (STDMETHODCALLTYPE *OpenDevToolsWindow)(void *This);
+    HRESULT (STDMETHODCALLTYPE *add_ContainsFullScreenElementChanged)(void *This, void *, INT64 *);
+    HRESULT (STDMETHODCALLTYPE *remove_ContainsFullScreenElementChanged)(void *This, INT64);
+    HRESULT (STDMETHODCALLTYPE *ContainsFullScreenElement)(void *This, BOOL *);
+    HRESULT (STDMETHODCALLTYPE *add_WebResourceRequested)(void *This, void *, INT64 *);
+    HRESULT (STDMETHODCALLTYPE *remove_WebResourceRequested)(void *This, INT64);
+    HRESULT (STDMETHODCALLTYPE *AddWebResourceRequestedFilter)(void *This, LPCWSTR, INT32);
+    HRESULT (STDMETHODCALLTYPE *RemoveWebResourceRequestedFilter)(void *This, LPCWSTR, INT32);
+    HRESULT (STDMETHODCALLTYPE *add_WindowCloseRequested)(void *This, void *, INT64 *);
+    HRESULT (STDMETHODCALLTYPE *remove_WindowCloseRequested)(void *This, INT64);
+    HRESULT (STDMETHODCALLTYPE *add_WebResourceResponseReceived)(void *This, void *, INT64 *);
+    HRESULT (STDMETHODCALLTYPE *remove_WebResourceResponseReceived)(void *This, INT64);
+    HRESULT (STDMETHODCALLTYPE *NavigateWithWebResourceRequest)(void *This, void *);
+    HRESULT (STDMETHODCALLTYPE *add_DOMContentLoaded)(void *This, void *, INT64 *);
+    HRESULT (STDMETHODCALLTYPE *remove_DOMContentLoaded)(void *This, INT64);
+    HRESULT (STDMETHODCALLTYPE *CookieManager)(void *This, void * *);
+    HRESULT (STDMETHODCALLTYPE *Environment)(void *This, void * *);
+    HRESULT (STDMETHODCALLTYPE *TrySuspend)(void *This, void *);
+    HRESULT (STDMETHODCALLTYPE *Resume)(void *This);
+    HRESULT (STDMETHODCALLTYPE *IsSuspended)(void *This, BOOL *);
+    HRESULT (STDMETHODCALLTYPE *SetVirtualHostNameToFolderMapping)(void *This, LPCWSTR, LPCWSTR, INT32);
+    HRESULT (STDMETHODCALLTYPE *ClearVirtualHostNameToFolderMapping)(void *This, LPCWSTR);
+    HRESULT (STDMETHODCALLTYPE *add_FrameCreated)(void *This, void *, INT64 *);
+    HRESULT (STDMETHODCALLTYPE *remove_FrameCreated)(void *This, INT64);
+    HRESULT (STDMETHODCALLTYPE *add_DownloadStarting)(void *This, void *, INT64 *);
+    HRESULT (STDMETHODCALLTYPE *remove_DownloadStarting)(void *This, INT64);
+} pd_ICoreWebView2_4_Vtbl;
+static const GUID PD_IID_ICoreWebView2_4 = {0x20d02d59, 0x6df2, 0x42dc, {0xbd, 0x06, 0xf9, 0x8a, 0x69, 0x4b, 0x13, 0x02}};
+
 typedef struct pd_ICoreWebView2Settings_Vtbl {
     HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *This, const GUID *, void **);
     ULONG (STDMETHODCALLTYPE *AddRef)(void *This);
@@ -261,6 +342,21 @@ typedef struct pd_ICoreWebView2MoveFocusRequestedEventArgs_Vtbl {
 } pd_ICoreWebView2MoveFocusRequestedEventArgs_Vtbl;
 static const GUID PD_IID_ICoreWebView2MoveFocusRequestedEventArgs = {0x2d6aa13b, 0x3839, 0x4a15, {0x92, 0xfc, 0xd8, 0x8b, 0x3c, 0x0d, 0x9c, 0x9d}};
 
+typedef struct pd_ICoreWebView2DownloadStartingEventArgs_Vtbl {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *This, const GUID *, void **);
+    ULONG (STDMETHODCALLTYPE *AddRef)(void *This);
+    ULONG (STDMETHODCALLTYPE *Release)(void *This);
+    HRESULT (STDMETHODCALLTYPE *DownloadOperation)(void *This, void * *);
+    HRESULT (STDMETHODCALLTYPE *Cancel)(void *This, BOOL *);
+    HRESULT (STDMETHODCALLTYPE *SetCancel)(void *This, BOOL);
+    HRESULT (STDMETHODCALLTYPE *ResultFilePath)(void *This, LPWSTR *);
+    HRESULT (STDMETHODCALLTYPE *SetResultFilePath)(void *This, LPCWSTR);
+    HRESULT (STDMETHODCALLTYPE *Handled)(void *This, BOOL *);
+    HRESULT (STDMETHODCALLTYPE *SetHandled)(void *This, BOOL);
+    HRESULT (STDMETHODCALLTYPE *GetDeferral)(void *This, void * *);
+} pd_ICoreWebView2DownloadStartingEventArgs_Vtbl;
+static const GUID PD_IID_ICoreWebView2DownloadStartingEventArgs = {0xe99bbe21, 0x43e9, 0x4544, {0xa7, 0x32, 0x28, 0x27, 0x64, 0xea, 0xfa, 0x60}};
+
 typedef struct pd_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler_Vtbl {
     HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *This, const GUID *, void **);
     ULONG (STDMETHODCALLTYPE *AddRef)(void *This);
@@ -340,6 +436,14 @@ typedef struct pd_ICoreWebView2MoveFocusRequestedEventHandler_Vtbl {
     HRESULT (STDMETHODCALLTYPE *Invoke)(void *This, void *, void *);
 } pd_ICoreWebView2MoveFocusRequestedEventHandler_Vtbl;
 static const GUID PD_IID_ICoreWebView2MoveFocusRequestedEventHandler = {0x69035451, 0x6dc7, 0x4cb8, {0x9b, 0xce, 0xb2, 0xbd, 0x70, 0xad, 0x28, 0x9f}};
+
+typedef struct pd_ICoreWebView2DownloadStartingEventHandler_Vtbl {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *This, const GUID *, void **);
+    ULONG (STDMETHODCALLTYPE *AddRef)(void *This);
+    ULONG (STDMETHODCALLTYPE *Release)(void *This);
+    HRESULT (STDMETHODCALLTYPE *Invoke)(void *This, void *, void *);
+} pd_ICoreWebView2DownloadStartingEventHandler_Vtbl;
+static const GUID PD_IID_ICoreWebView2DownloadStartingEventHandler = {0xefedc989, 0xc396, 0x41ca, {0x83, 0xf7, 0x07, 0xf8, 0x45, 0xa5, 0x57, 0x24}};
 
 typedef struct pd_ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler_Vtbl {
     HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *This, const GUID *, void **);

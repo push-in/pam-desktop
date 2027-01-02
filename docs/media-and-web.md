@@ -251,6 +251,8 @@ The application talks to the page through `injectedJavaScript($script)`. The scr
 
 `allowedHosts(...$hosts)` limits navigation to those hosts, in the main frame and in iframes alike: exact matches, no wildcards. A navigation to another host is refused and reported through `onError` as "WebView blocked navigation to <host>". An iframe of a third party (an ad, a widget, a video) is blocked too, so list every host the page embeds. Without hosts, every page is allowed. `about:` and `data:` URLs always pass.
 
+The web view never downloads, on any platform: a download (`<a download>`, a `data:` or `blob:` link, a response it cannot show such as an attachment) is refused and reported through `onError` as "WebView blocked a download".
+
 A page that neither finishes nor fails within 30 seconds is stopped and reported through `onError`.
 
 ### Options

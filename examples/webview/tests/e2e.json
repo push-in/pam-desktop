@@ -2,6 +2,7 @@
     {"wait": "Message: page ready"},
     {"expect": "Message: bridge secret hidden"},
     {"expect": "Error: WebView blocked navigation to blocked.invalid"},
+    {"wait": "Error: WebView blocked a download"},
     {"wait": "Message: iframes tried:"},
     {"sleep": 500},
     {"expectNot": "from an iframe"},
